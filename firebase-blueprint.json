@@ -77,7 +77,7 @@
     },
     "LearningResource": {
       "title": "LearningResource",
-      "description": "Bilingual study note, formula summary, or downloadable PDF in Advice Mission Learning Hub.",
+      "description": "Bilingual study note, formula summary, or downloadable PDF in Advice Coaching Classes Learning Hub.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },

@@ -55,7 +55,7 @@ export function Footer({
             </div>
             <div>
               <a href="#learning-hub" className="hover:text-blue-400 transition-colors">
-                Advice Mission Learning Hub
+                Advice Coaching Classes Learning Hub
               </a>
             </div>
             <div>

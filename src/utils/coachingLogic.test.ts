@@ -750,7 +750,7 @@ test('Mission AI response cache normalizes identical prompts, serves in-memory h
   assert.equal(getCachedMissionAiResponse(keyHindi, { now: 6000 }), null);
 });
 
-test('replaceLegacyCoachingBrand and normalizeSiteBrandData convert Advice Mission Point to Advice Coaching Classes everywhere', () => {
+test('replaceLegacyCoachingBrand and normalizeSiteBrandData convert Advice Mission Point variants to Advice Coaching Classes everywhere', () => {
   assert.equal(
     replaceLegacyCoachingBrand('Welcome to Advice Mission Point, Ramauli'),
     'Welcome to Advice Coaching Classes, Ramauli',
@@ -759,29 +759,43 @@ test('replaceLegacyCoachingBrand and normalizeSiteBrandData convert Advice Missi
     replaceLegacyCoachingBrand('advice mission point'),
     'Advice Coaching Classes',
   );
+  assert.equal(
+    replaceLegacyCoachingBrand('Advice Mission Learning Hub'),
+    'Advice Coaching Classes Learning Hub',
+  );
+  assert.equal(
+    replaceLegacyCoachingBrand('Welcome to Advice Mission'),
+    'Welcome to Advice Coaching Classes',
+  );
+  assert.equal(
+    replaceLegacyCoachingBrand('एडवाइस मिशन पॉइंट में आपका हार्दिक स्वागत है!'),
+    'एडवाइस कोचिंग क्लासेस में आपका हार्दिक स्वागत है!',
+  );
 
   const normalized = normalizeSiteBrandData({
     ...DEFAULT_SITE_DATA,
     coaching: {
       ...DEFAULT_SITE_DATA.coaching,
       name: 'Advice Mission Point',
-      aboutDescription: 'Advice Mission Point offers Class 1 to 12 guidance.',
+      aboutDescription: 'Advice Mission Point & एडवाइस मिशन पॉइंट offers Class 1 to 12 guidance.',
       address: 'Ramauli, Advice Mission Point Campus',
     },
     teacher: {
       ...DEFAULT_SITE_DATA.teacher,
       roleTitle: 'Founder — Advice Mission Point',
-      skills: ['📚 ADVICE MISSION POINT में शिक्षा', '❤️ ADVICE MISSION POINT'],
+      introduction: 'एडवाइस मिशन पॉइंट में आपका स्वागत है।',
+      skills: ['📚 ADVICE MISSION POINT में शिक्षा', '❤️ ADVICE MISSION'],
     },
   });
 
   assert.equal(normalized.coaching.name, 'Advice Coaching Classes');
   assert.equal(
     normalized.coaching.aboutDescription,
-    'Advice Coaching Classes offers Class 1 to 12 guidance.',
+    'Advice Coaching Classes & एडवाइस कोचिंग क्लासेस offers Class 1 to 12 guidance.',
   );
   assert.equal(normalized.coaching.address, 'Ramauli, Advice Coaching Classes Campus');
   assert.equal(normalized.teacher.roleTitle, 'Founder — Advice Coaching Classes');
+  assert.equal(normalized.teacher.introduction, 'एडवाइस कोचिंग क्लासेस में आपका स्वागत है।');
   assert.deepEqual(normalized.teacher.skills, [
     '📚 Advice Coaching Classes में शिक्षा',
     '❤️ Advice Coaching Classes',

@@ -39,7 +39,7 @@ export function LearningHubSection({
               Study Notes &amp; Concept Sheets
             </p>
             <h2 className="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-white text-balance">
-              Advice Mission Learning Hub
+              Advice Coaching Classes Learning Hub
             </h2>
             <p className="mt-2 text-base text-slate-300 leading-relaxed">
               Curated bilingual study summaries, core formulas, and quick revision guides prepared for clear understanding.

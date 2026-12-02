@@ -478,7 +478,12 @@ export function mergeSiteDataPreserveExisting(
 
 export function replaceLegacyCoachingBrand(value: string): string {
   if (!value) return value;
-  return value.replace(/advice\s+mission\s+point/gi, 'Advice Coaching Classes');
+  return value
+    .replace(/advice\s+mission\s+point/gi, 'Advice Coaching Classes')
+    .replace(/advice\s+mission\s+learning\s+hub/gi, 'Advice Coaching Classes Learning Hub')
+    .replace(/advice\s+mission/gi, 'Advice Coaching Classes')
+    .replace(/एडवाइस\s*मिशन\s*पॉइंट/g, 'एडवाइस कोचिंग क्लासेस')
+    .replace(/एडवाइस\s*मिशन/g, 'एडवाइस कोचिंग क्लासेस');
 }
 
 export function normalizeSiteBrandData(data: SiteData): SiteData {
@@ -890,7 +895,7 @@ export function formatFriendlyAiError(rawMessage: string): string {
     lower.includes('permission_denied') ||
     lower.includes('403')
   ) {
-    return 'Gemini API key needs attention in Settings > Secrets (or Vercel Environment Variables) before Mission AI can answer.';
+    return 'Gemini API key needs attention in Settings > Secrets (or Vercel Environment Variables) before the assistant can answer.';
   }
   if (
     lower.includes('resource_exhausted') ||
