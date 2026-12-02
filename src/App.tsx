@@ -1,20 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AboutSection } from './components/AboutSection';
 import { AdminPanel, type AdminTab } from './components/AdminPanel';
-import { ContactSection } from './components/ContactSection';
-import { DailyUpdatesSection } from './components/DailyUpdatesSection';
-import { FeedbackRatingSection } from './components/FeedbackRatingSection';
-import { Footer } from './components/Footer';
-import { GallerySection } from './components/GallerySection';
-import { HeroSection } from './components/HeroSection';
-import { LearningHubSection } from './components/LearningHubSection';
-import { Navbar } from './components/Navbar';
-import { TeacherProfileSection } from './components/TeacherProfileSection';
 import type { SiteData } from './types/coaching';
 import {
   applyRealtimeCloudUpdate,
   mergeSiteDataPreserveExisting,
-  normalizeSiteBrandData,
+  normalizeExternalUrl,
+  normalizeWhatsAppUrl,
 } from './utils/coachingLogic';
 import {
   loadPublicSiteFromFirestore,
@@ -24,7 +15,11 @@ import { DEFAULT_SITE_DATA } from './utils/seedData';
 
 export default function App() {
   const [siteData, setSiteData] = useState<SiteData>(DEFAULT_SITE_DATA);
-  const [adminOpen, setAdminOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return window.location.hash === '#admin' || params.get('admin') === '1';
+  });
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('coaching');
 
   const openAdminTab = useCallback((tab: AdminTab = 'coaching') => {
@@ -91,48 +86,161 @@ export default function App() {
     return () => unsubscribe();
   }, [loadSiteData]);
 
+  const { coaching, socialLinks } = siteData;
+  const mapsUrl = normalizeExternalUrl(coaching.googleMapsUrl);
+  const whatsappUrl = normalizeWhatsAppUrl(socialLinks.whatsapp);
+  const facebookUrl = normalizeExternalUrl(socialLinks.facebook);
+  const instagramUrl = normalizeExternalUrl(socialLinks.instagram);
+  const youtubeUrl = normalizeExternalUrl(socialLinks.youtube);
+
   return (
     <div className="min-h-screen flex flex-col bg-[#09090B] text-slate-100">
-      <Navbar
-        coachingName={siteData.coaching.name}
-        onOpenAdminClick={() => openAdminTab('coaching')}
-      />
+      <header className="border-b border-zinc-800">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <span className="text-base sm:text-lg font-semibold text-white tracking-tight">
+            {coaching.name}
+          </span>
+          <button
+            type="button"
+            onClick={() => openAdminTab('coaching')}
+            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-200 border border-zinc-700 hover:bg-zinc-900 rounded-md transition-colors cursor-pointer"
+          >
+            Admin Panel
+          </button>
+        </div>
+      </header>
 
-      <main className="flex-1">
-        <HeroSection coaching={siteData.coaching} />
+      <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-12 space-y-10">
+        <section aria-labelledby="site-foundation-heading" className="space-y-3">
+          <h1
+            id="site-foundation-heading"
+            className="text-2xl sm:text-3xl font-bold text-white tracking-tight"
+          >
+            {coaching.name}
+          </h1>
+          <p className="text-sm text-slate-400">
+            Website cleanup complete. A fresh design will be introduced in Phase 2.
+          </p>
+        </section>
 
-        <AboutSection coaching={siteData.coaching} />
+        <section
+          aria-labelledby="preserved-contact-heading"
+          className="pt-8 border-t border-zinc-800 space-y-5"
+        >
+          <h2 id="preserved-contact-heading" className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+            Contact &amp; Official Links
+          </h2>
 
-        <TeacherProfileSection teacher={siteData.teacher} />
+          <dl className="space-y-3 text-sm">
+            {coaching.address && (
+              <div className="flex flex-col sm:flex-row sm:gap-4">
+                <dt className="w-32 shrink-0 text-slate-400">Address</dt>
+                <dd className="text-slate-100">{coaching.address}</dd>
+              </div>
+            )}
 
-        <DailyUpdatesSection
-          updates={siteData.dailyUpdates || []}
-          onManageUpdatesClick={() => openAdminTab('updates')}
-        />
+            {coaching.phone && (
+              <div className="flex flex-col sm:flex-row sm:gap-4">
+                <dt className="w-32 shrink-0 text-slate-400">Phone</dt>
+                <dd>
+                  <a
+                    href={`tel:${coaching.phone.replace(/[^\d+]/g, '')}`}
+                    className="text-slate-100 hover:underline underline-offset-4"
+                  >
+                    {coaching.phone}
+                  </a>
+                </dd>
+              </div>
+            )}
 
-        <LearningHubSection
-          resources={siteData.learningHub}
-          onManageHubClick={() => openAdminTab('hub')}
-        />
+            {coaching.email && (
+              <div className="flex flex-col sm:flex-row sm:gap-4">
+                <dt className="w-32 shrink-0 text-slate-400">Email</dt>
+                <dd>
+                  <a
+                    href={`mailto:${coaching.email}`}
+                    className="text-slate-100 hover:underline underline-offset-4 break-all"
+                  >
+                    {coaching.email}
+                  </a>
+                </dd>
+              </div>
+            )}
 
-        <GallerySection
-          items={siteData.gallery}
-          onManageMediaClick={() => openAdminTab('gallery')}
-        />
+            {coaching.officeHours && (
+              <div className="flex flex-col sm:flex-row sm:gap-4">
+                <dt className="w-32 shrink-0 text-slate-400">Hours</dt>
+                <dd className="text-slate-100">{coaching.officeHours}</dd>
+              </div>
+            )}
 
-        <FeedbackRatingSection />
+            {mapsUrl && (
+              <div className="flex flex-col sm:flex-row sm:gap-4">
+                <dt className="w-32 shrink-0 text-slate-400">Google Maps</dt>
+                <dd>
+                  <a
+                    href={mapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-400 hover:underline underline-offset-4"
+                  >
+                    View Location on Google Maps
+                  </a>
+                </dd>
+              </div>
+            )}
+          </dl>
 
-        <ContactSection
-          coaching={siteData.coaching}
-          socialLinks={siteData.socialLinks}
-        />
+          <div className="pt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+            {whatsappUrl && (
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-400 hover:underline underline-offset-4"
+              >
+                WhatsApp
+              </a>
+            )}
+            {facebookUrl && (
+              <a
+                href={facebookUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-400 hover:underline underline-offset-4"
+              >
+                Facebook
+              </a>
+            )}
+            {instagramUrl && (
+              <a
+                href={instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-400 hover:underline underline-offset-4"
+              >
+                Instagram
+              </a>
+            )}
+            {youtubeUrl && (
+              <a
+                href={youtubeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-400 hover:underline underline-offset-4"
+              >
+                YouTube
+              </a>
+            )}
+          </div>
+        </section>
       </main>
 
-      <Footer
-        coaching={siteData.coaching}
-        socialLinks={siteData.socialLinks}
-        onOpenAdminClick={() => openAdminTab('coaching')}
-      />
+      <footer className="border-t border-zinc-800 py-6">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 text-xs text-slate-500">
+          © {new Date().getFullYear()} {coaching.name}.
+        </div>
+      </footer>
 
       <AdminPanel
         isOpen={adminOpen}
