@@ -10,6 +10,8 @@ export type MediaType = 'image' | 'video' | 'pdf';
 
 export type DailyUpdateMediaType = 'none' | 'image' | 'video' | 'pdf';
 
+export type LearningResourceKind = 'note' | 'pdf';
+
 export interface CoachingInfo {
   name: string;
   tagline: string;
@@ -18,6 +20,7 @@ export interface CoachingInfo {
   aboutHeading: string;
   aboutDescription: string;
   classesRangeText: string;
+  features?: string[];
   address: string;
   googleMapsUrl: string;
   phone: string;
@@ -57,6 +60,10 @@ export interface GalleryItem {
   mediaType: MediaType;
   mediaUrl: string;
   thumbnailUrl?: string;
+  classLevel?: string;
+  subject?: string;
+  chapter?: string;
+  topic?: string;
   published: boolean;
   createdAt: string;
 }
@@ -65,6 +72,11 @@ export interface LearningResource {
   id: string;
   title: string;
   topicArea: string;
+  resourceKind?: LearningResourceKind;
+  classLevel?: string;
+  subject?: string;
+  chapter?: string;
+  topic?: string;
   summary: string;
   content: string;
   languageNote: string;
@@ -86,12 +98,19 @@ export interface EnquiryItem {
 export interface FeedbackRatingItem {
   id: string;
   fullName: string;
-  email: string;
-  emailHash: string;
+  email?: string;
+  emailHash?: string;
   rating: number;
+  suggestions?: string[];
   feedback: string;
+  approvedForPublic?: boolean;
   createdAt: string;
 }
+
+export type PublicFeedbackItem = Pick<
+  FeedbackRatingItem,
+  'id' | 'fullName' | 'rating' | 'suggestions' | 'feedback' | 'approvedForPublic' | 'createdAt'
+>;
 
 export interface DailyUpdateItem {
   id: string;
@@ -115,6 +134,7 @@ export interface SiteData {
   dailyUpdates: DailyUpdateItem[];
   enquiries?: EnquiryItem[];
   feedbacks?: FeedbackRatingItem[];
+  publicFeedbacks?: PublicFeedbackItem[];
 }
 
 export interface ChatMessage {

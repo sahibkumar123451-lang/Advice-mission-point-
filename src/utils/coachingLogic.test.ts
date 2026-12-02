@@ -19,10 +19,15 @@ import {
   formatFriendlyAiError,
   formatTitleFromFilename,
   getCachedMissionAiResponse,
+  getPublicNoteItems,
+  getPublicPdfItems,
+  getPublicPhotoItems,
+  getPublicVideoItems,
   getUploadLimitForMediaType,
   getYouTubeEmbedUrl,
   hasDuplicateFeedbackEmail,
   hashNormalizedEmail,
+  isClass12EnglishResource,
   isPdfFileOrUrl,
   isTransientFirebaseNetworkError,
   isTransientGeminiApiError,
@@ -35,6 +40,7 @@ import {
   normalizeSiteBrandData,
   normalizeWhatsAppUrl,
   replaceLegacyCoachingBrand,
+  resolveGalleryMediaKind,
   resolveHeroCaptionDisplay,
   retryWithExponentialBackoff,
   saveAdminDraftToStorage,
@@ -50,6 +56,125 @@ import {
   verifyAdminPasscodeHash,
 } from './coachingLogic';
 import { DEFAULT_SITE_DATA } from './seedData';
+import type { GalleryItem, LearningResource } from '../types/coaching';
+
+const SAMPLE_GALLERY: GalleryItem[] = [
+  {
+    id: 'gal-1',
+    title: 'Main Classroom',
+    caption: 'Interactive session',
+    category: 'classroom',
+    mediaType: 'image',
+    mediaUrl: '/uploads/class1.jpg',
+    published: true,
+    createdAt: '2026-11-10T00:00:00.000Z',
+  },
+  {
+    id: 'gal-2',
+    title: 'Annual Prize Ceremony',
+    caption: '',
+    category: 'events',
+    mediaType: 'image',
+    mediaUrl: '/uploads/event1.jpg',
+    published: true,
+    createdAt: '2026-11-11T00:00:00.000Z',
+  },
+  {
+    id: 'gal-3',
+    title: 'Coaching Campus',
+    caption: '',
+    category: 'coaching',
+    mediaType: 'image',
+    mediaUrl: '/uploads/campus.jpg',
+    published: true,
+    createdAt: '2026-11-12T00:00:00.000Z',
+  },
+  {
+    id: 'gal-4',
+    title: 'Science Activity',
+    caption: '',
+    category: 'activities',
+    mediaType: 'image',
+    mediaUrl: '/uploads/activity.jpg',
+    published: true,
+    createdAt: '2026-11-13T00:00:00.000Z',
+  },
+  {
+    id: 'gal-5',
+    title: 'Class 12 English Lecture',
+    caption: 'Indian Civilization and Culture',
+    category: 'videos',
+    mediaType: 'video',
+    mediaUrl: 'https://www.youtube.com/watch?v=abc123XYZ',
+    classLevel: 'Class 12',
+    subject: 'English',
+    chapter: 'Prose Ch 1: Indian Civilization and Culture',
+    published: true,
+    createdAt: '2026-11-14T00:00:00.000Z',
+  },
+];
+
+const SAMPLE_HUB: LearningResource[] = [
+  {
+    id: 'hub-1',
+    title: 'Newton Laws of Motion',
+    topicArea: 'Physics',
+    classLevel: 'Class 11',
+    subject: 'Physics',
+    summary: 'Complete explanation of inertia and force.',
+    content: 'Newton first, second, and third laws with examples.',
+    languageNote: 'Bilingual',
+    keyFormulas: ['F = ma'],
+    published: true,
+    updatedAt: '2026-11-10T00:00:00.000Z',
+  },
+  {
+    id: 'hub-2',
+    title: 'Quadratic Equations & Algebra',
+    topicArea: 'Mathematics',
+    classLevel: 'Class 10',
+    subject: 'Mathematics',
+    summary: 'Factorization and discriminant algebra rules.',
+    content: 'Solve ax^2 + bx + c = 0 cleanly.',
+    languageNote: 'Bilingual',
+    keyFormulas: ['D = b^2 - 4ac'],
+    published: true,
+    updatedAt: '2026-11-11T00:00:00.000Z',
+  },
+  {
+    id: 'hub-3',
+    title: 'Prose Ch 1 Summary',
+    topicArea: 'English',
+    classLevel: 'Class 12',
+    subject: 'English',
+    chapter: 'Prose Ch 1: Indian Civilization and Culture',
+    topic: 'Mahatma Gandhi essay points',
+    summary: 'Key summary and objective points for board exam.',
+    content: 'Gandhiji compares Indian and Western civilization.',
+    languageNote: 'English + Hindi',
+    keyFormulas: [],
+    resourceKind: 'note',
+    published: true,
+    updatedAt: '2026-11-15T00:00:00.000Z',
+  },
+  {
+    id: 'hub-4',
+    title: 'Bharat Is My Home PDF Sheet',
+    topicArea: 'English',
+    classLevel: 'Class 12',
+    subject: 'English',
+    chapter: 'Prose Ch 2: Bharat Is My Home',
+    summary: 'Downloadable question bank',
+    content: '',
+    languageNote: 'English + Hindi',
+    keyFormulas: [],
+    resourceKind: 'pdf',
+    pdfUrl: '/uploads/bharat-is-my-home.pdf',
+    pdfName: 'bharat_is_my_home.pdf',
+    published: true,
+    updatedAt: '2026-11-16T00:00:00.000Z',
+  },
+];
 
 test('normalizeExternalUrl blocks unsafe schemes and prepends https', () => {
   assert.equal(normalizeExternalUrl('javascript:alert(1)'), '');
@@ -81,8 +206,8 @@ test('getYouTubeEmbedUrl parses watch, short, and youtu.be URLs', () => {
 });
 
 test('filterGalleryItems filters by category and published state', () => {
-  const items = [
-    ...DEFAULT_SITE_DATA.gallery,
+  const items: GalleryItem[] = [
+    ...SAMPLE_GALLERY,
     {
       id: 'draft-1',
       title: 'Unpublished Draft',
@@ -101,11 +226,11 @@ test('filterGalleryItems filters by category and published state', () => {
 });
 
 test('filterLearningResources filters by search query and topic area', () => {
-  const results = filterLearningResources(DEFAULT_SITE_DATA.learningHub, 'newton', 'all', false);
+  const results = filterLearningResources(SAMPLE_HUB, 'newton', 'all', false);
   assert.equal(results.length, 1);
   assert.equal(results[0].id, 'hub-1');
 
-  const mathResults = filterLearningResources(DEFAULT_SITE_DATA.learningHub, '', 'Mathematics', false);
+  const mathResults = filterLearningResources(SAMPLE_HUB, '', 'Mathematics', false);
   assert.equal(mathResults.length, 1);
   assert.equal(mathResults[0].id, 'hub-2');
 });
@@ -145,6 +270,10 @@ test('validation helpers catch missing required fields and allow PDF resources',
   );
   assert.equal(
     validateCoachingInfo({ ...DEFAULT_SITE_DATA.coaching, googleMapsUrl: '' }, DEFAULT_SITE_DATA.socialLinks).valid,
+    true,
+  );
+  assert.equal(
+    validateCoachingInfo({ ...DEFAULT_SITE_DATA.coaching, address: '' }, DEFAULT_SITE_DATA.socialLinks).valid,
     false,
   );
 
@@ -183,8 +312,8 @@ test('validation helpers catch missing required fields and allow PDF resources',
 });
 
 test('filterAdminGalleryItems and filterAdminLearningResources support search and media-type tabs', () => {
-  const items = [
-    ...DEFAULT_SITE_DATA.gallery,
+  const items: GalleryItem[] = [
+    ...SAMPLE_GALLERY,
     {
       id: 'gal-pdf-1',
       title: 'Class 10 Trigonometry Sheet',
@@ -204,8 +333,8 @@ test('filterAdminGalleryItems and filterAdminLearningResources support search an
   assert.equal(filterAdminGalleryItems(items, 'all', 'trigonometry').length, 1);
   assert.equal(filterAdminGalleryItems(items, 'image', 'trigonometry').length, 0);
 
-  const hubWithPdf = [
-    ...DEFAULT_SITE_DATA.learningHub,
+  const hubWithPdf: LearningResource[] = [
+    ...SAMPLE_HUB,
     {
       id: 'hub-pdf-1',
       title: 'Bihar Board Model Set',
@@ -278,14 +407,16 @@ test('mergeSiteDataPreserveExisting preserves previous items while applying inco
   };
 
   const merged = mergeSiteDataPreserveExisting(
-    { ...DEFAULT_SITE_DATA, gallery: [customOldItem, ...DEFAULT_SITE_DATA.gallery] },
+    { ...DEFAULT_SITE_DATA, gallery: [customOldItem, ...SAMPLE_GALLERY] },
     {
+      coaching: { ...DEFAULT_SITE_DATA.coaching, features: ['Small batches', 'Weekly tests'] },
       teacher: { ...DEFAULT_SITE_DATA.teacher, name: 'Surendra Sir' },
       gallery: [newItem],
     },
   );
 
   assert.equal(merged.teacher.name, 'Surendra Sir');
+  assert.deepEqual(merged.coaching.features, ['Small batches', 'Weekly tests']);
   assert.ok(merged.gallery.some((g) => g.id === 'gal-old-custom'));
   assert.ok(merged.gallery.some((g) => g.id === 'gal-new-custom'));
   assert.ok(merged.gallery.some((g) => g.id === 'gal-1'));
@@ -320,15 +451,20 @@ test('verifyAdminPasscodeHash rejects empty and old/invalid passcodes', async ()
 });
 
 test('applyRealtimeCloudUpdate updates live fields and preserves unchanged sections', () => {
-  const updated = applyRealtimeCloudUpdate(DEFAULT_SITE_DATA, {
+  const baseWithContent = {
+    ...DEFAULT_SITE_DATA,
+    gallery: SAMPLE_GALLERY,
+    learningHub: SAMPLE_HUB,
+  };
+  const updated = applyRealtimeCloudUpdate(baseWithContent, {
     teacher: { ...DEFAULT_SITE_DATA.teacher, name: 'Hariom Sir' },
-    gallery: [DEFAULT_SITE_DATA.gallery[0]],
+    gallery: [SAMPLE_GALLERY[0]],
   });
 
   assert.equal(updated.teacher.name, 'Hariom Sir');
   assert.equal(updated.coaching.name, DEFAULT_SITE_DATA.coaching.name);
   assert.equal(updated.gallery.length, 1);
-  assert.equal(updated.learningHub.length, DEFAULT_SITE_DATA.learningHub.length);
+  assert.equal(updated.learningHub.length, SAMPLE_HUB.length);
 });
 
 test('isTransientFirebaseNetworkError identifies transient network failures and skips user/permission errors', () => {
@@ -507,11 +643,10 @@ test('executeMultiModelWithFallback performs instant failover to secondary model
   assert.equal(authAttempts, 1);
 });
 
-test('feedback rating validation, email normalization, duplicate detection, and stats', async () => {
+test('feedback rating validation requires name + 1-5 rating, supports optional email/suggestions, and computes stats', async () => {
   assert.equal(
     validateFeedbackInput({
       fullName: 'A',
-      email: 'student@example.com',
       rating: 5,
       feedback: 'Good coaching!',
     }).valid,
@@ -522,19 +657,27 @@ test('feedback rating validation, email normalization, duplicate detection, and 
       fullName: 'Rohan Kumar',
       email: 'not-an-email',
       rating: 5,
-      feedback: 'Good coaching!',
     }).valid,
     false,
   );
   assert.equal(
     validateFeedbackInput({
       fullName: 'Rohan Kumar',
-      email: 'rohan@example.com',
       rating: 6,
-      feedback: 'Good coaching!',
     }).valid,
     false,
   );
+
+  // Name + star rating only (no email, no written feedback required)
+  const nameOnlyCheck = validateFeedbackInput({
+    fullName: 'Rohan Kumar',
+    rating: 5,
+    suggestions: ['Clear concept teaching', 'Clear concept teaching', 'Helpful doubt clearing'],
+  });
+  assert.equal(nameOnlyCheck.valid, true);
+  assert.equal(nameOnlyCheck.normalizedEmail, undefined);
+  assert.equal(nameOnlyCheck.rating, 5);
+  assert.deepEqual(nameOnlyCheck.suggestions, ['Clear concept teaching', 'Helpful doubt clearing']);
 
   const validCheck = validateFeedbackInput({
     fullName: 'Rohan Kumar',
@@ -802,15 +945,15 @@ test('replaceLegacyCoachingBrand and normalizeSiteBrandData convert Advice Missi
   ]);
 });
 
-test('resolveHeroCaptionDisplay handles legacy fallback, custom edits, and explicit removal', () => {
-  const legacy = resolveHeroCaptionDisplay({
+test('resolveHeroCaptionDisplay keeps undefined/blank hidden and supports explicit custom edits', () => {
+  const unset = resolveHeroCaptionDisplay({
     ...DEFAULT_SITE_DATA.coaching,
     heroCaptionTitle: undefined,
     heroCaptionText: undefined,
   });
-  assert.equal(legacy.visible, true);
-  assert.equal(legacy.title, 'Campus & Classroom Mentorship');
-  assert.ok(legacy.text.includes(DEFAULT_SITE_DATA.coaching.address));
+  assert.equal(unset.visible, false);
+  assert.equal(unset.title, '');
+  assert.equal(unset.text, '');
 
   const custom = resolveHeroCaptionDisplay({
     ...DEFAULT_SITE_DATA.coaching,
@@ -886,3 +1029,51 @@ test('mergeSiteDataPreserveExisting and applyRealtimeCloudUpdate ignore undefine
   assert.equal(mergedRealtime.teacher.photoCaption, '');
   assert.equal(resolveHeroCaptionDisplay(mergedRealtime.coaching).visible, false);
 });
+
+test('public study & gallery selectors separate photos, videos, PDFs, notes, and Class 12 English items cleanly', () => {
+  const mixedGallery: GalleryItem[] = [
+    ...SAMPLE_GALLERY,
+    {
+      id: 'gal-pdf-2',
+      title: 'Indian Civilization PDF Notes',
+      caption: 'Handout',
+      category: 'pdfs',
+      mediaType: 'pdf',
+      mediaUrl: '/uploads/indian-civ.pdf',
+      classLevel: 'Class 12',
+      subject: 'English',
+      chapter: 'Prose Ch 1: Indian Civilization and Culture',
+      published: true,
+      createdAt: '2026-11-19T00:00:00.000Z',
+    },
+    {
+      id: 'gal-unpublished',
+      title: 'Draft Video',
+      caption: '',
+      category: 'videos',
+      mediaType: 'video',
+      mediaUrl: 'https://youtu.be/draft123',
+      published: false,
+      createdAt: '2026-11-20T00:00:00.000Z',
+    },
+  ];
+
+  assert.equal(resolveGalleryMediaKind(mixedGallery[4]), 'video');
+  assert.equal(getPublicPhotoItems(mixedGallery).length, 4);
+  assert.equal(getPublicVideoItems(mixedGallery).length, 1);
+
+  const pdfs = getPublicPdfItems(mixedGallery, SAMPLE_HUB);
+  assert.equal(pdfs.length, 2);
+  assert.equal(pdfs[0].id, 'gal-pdf-2');
+  assert.equal(pdfs[1].id, 'hub-4');
+
+  const notes = getPublicNoteItems(SAMPLE_HUB);
+  assert.equal(notes.length, 3);
+  assert.equal(notes.some((n) => n.id === 'hub-4'), false);
+  assert.equal(notes[0].id, 'hub-3');
+
+  assert.equal(isClass12EnglishResource(SAMPLE_HUB[2]), true);
+  assert.equal(isClass12EnglishResource(SAMPLE_HUB[0]), false);
+  assert.equal(isClass12EnglishResource(mixedGallery[4]), true);
+});
+

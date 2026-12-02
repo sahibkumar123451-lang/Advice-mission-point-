@@ -11,6 +11,7 @@ import type {
   FeedbackRatingItem,
   GalleryItem,
   LearningResource,
+  PublicFeedbackItem,
   SiteData,
   SocialLinks,
   TeacherProfile,
@@ -22,6 +23,7 @@ import {
   executeMultiModelWithFallback,
   formatFriendlyAiError,
   getUploadLimitForMediaType,
+  getYouTubeEmbedUrl,
   hasDuplicateFeedbackEmail,
   isPdfFileOrUrl,
   isTransientGeminiApiError,
@@ -183,9 +185,22 @@ async function startServer() {
   app.use(express.json({ limit: '60mb' }));
   app.use('/uploads', express.static(UPLOADS_DIR));
 
-  // Public site data (only published gallery, learning hub & daily updates; NEVER private feedbacks)
+  // Public site data (only published items & admin-approved public reviews without PII)
   app.get('/api/site', (_req: Request, res: Response) => {
     const data = readStore();
+    const publicFeedbacks: PublicFeedbackItem[] = (data.feedbacks || [])
+      .filter((f) => f.approvedForPublic === true)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((f) => ({
+        id: f.id,
+        fullName: f.fullName,
+        rating: f.rating,
+        suggestions: Array.isArray(f.suggestions) ? f.suggestions : undefined,
+        feedback: f.feedback || '',
+        approvedForPublic: true as const,
+        createdAt: f.createdAt,
+      }));
+
     res.json({
       coaching: data.coaching,
       socialLinks: data.socialLinks,
@@ -195,46 +210,62 @@ async function startServer() {
       dailyUpdates: sortDailyUpdatesByDate(
         (data.dailyUpdates || []).filter((item) => item.published),
       ),
+      publicFeedbacks,
     });
   });
 
-  // Public User Rating & Feedback submission (strict anti-duplicate email check; private PII never exposed publicly)
+  // Public User Rating & Feedback submission (name + 1-5 rating required; optional suggestions/email/comment)
   app.post('/api/feedback', (req: Request, res: Response) => {
     const body = req.body as {
+      id?: string;
       fullName?: string;
       email?: string;
       rating?: unknown;
+      suggestions?: string[];
       feedback?: string;
     };
 
     const validation = validateFeedbackInput(body);
-    if (!validation.valid || !validation.normalizedEmail || !validation.rating) {
-      res.status(400).json({ error: validation.error || 'Invalid feedback details.' });
+    if (!validation.valid || !validation.rating) {
+      res.status(400).json({ error: validation.error || 'Please enter your name and star rating.' });
       return;
     }
 
     const store = readStore();
     const existingFeedbacks = store.feedbacks || [];
-    if (hasDuplicateFeedbackEmail(existingFeedbacks, validation.normalizedEmail)) {
+    if (
+      validation.normalizedEmail &&
+      hasDuplicateFeedbackEmail(existingFeedbacks, validation.normalizedEmail)
+    ) {
       res.status(409).json({
         error:
-          'Feedback and rating have already been submitted with this email address. Duplicate ratings from the same email are not allowed.',
+          'Feedback and rating have already been submitted with this email address.',
       });
       return;
     }
 
-    const emailHash = crypto
-      .createHash('sha256')
-      .update(validation.normalizedEmail)
-      .digest('hex');
+    const emailHash = validation.normalizedEmail
+      ? crypto
+          .createHash('sha256')
+          .update(validation.normalizedEmail)
+          .digest('hex')
+      : undefined;
+
+    const cleanId =
+      body.id && /^[a-zA-Z0-9_-]{3,80}$/.test(body.id)
+        ? body.id
+        : emailHash || `fb-${crypto.randomUUID().slice(0, 16)}`;
 
     const item: FeedbackRatingItem = {
-      id: emailHash,
+      id: cleanId,
       fullName: body.fullName!.trim(),
-      email: validation.normalizedEmail,
-      emailHash,
+      ...(validation.normalizedEmail && emailHash
+        ? { email: validation.normalizedEmail, emailHash }
+        : {}),
       rating: validation.rating,
-      feedback: body.feedback!.trim(),
+      suggestions: validation.suggestions || [],
+      feedback: (body.feedback || '').trim(),
+      approvedForPublic: false,
       createdAt: new Date().toISOString(),
     };
 
@@ -781,9 +812,17 @@ STRICT RESPONSE RULES:
       coaching?.heroMediaUrl !== undefined ? coaching.heroMediaUrl.trim() : store.coaching.heroMediaUrl;
     const nextHeroUrl = rawHeroUrl ? normalizeSafeMediaOrExternalUrl(rawHeroUrl) : '';
 
+    const nextFeatures = Array.isArray(coaching?.features)
+      ? coaching.features
+          .map((f) => String(f || '').trim().slice(0, 240))
+          .filter(Boolean)
+          .slice(0, 30)
+      : store.coaching.features || [];
+
     const nextCoaching: CoachingInfo = {
       ...store.coaching,
       ...(coaching || {}),
+      features: nextFeatures,
       heroMediaUrl: nextHeroUrl,
       heroMediaType:
         coaching?.heroMediaType === 'video' || isVideoFileOrUrl(nextHeroUrl || '')
@@ -927,10 +966,14 @@ STRICT RESPONSE RULES:
       return;
     }
 
+    const rawMediaUrl = body.mediaUrl!.trim();
     const resolvedMediaType: GalleryItem['mediaType'] =
-      body.mediaType === 'pdf' || body.category === 'pdfs' || isPdfFileOrUrl(body.mediaUrl || '')
+      body.mediaType === 'pdf' || body.category === 'pdfs' || isPdfFileOrUrl(rawMediaUrl)
         ? 'pdf'
-        : body.mediaType === 'video' || body.category === 'videos'
+        : body.mediaType === 'video' ||
+            body.category === 'videos' ||
+            isVideoFileOrUrl(rawMediaUrl) ||
+            Boolean(getYouTubeEmbedUrl(rawMediaUrl))
           ? 'video'
           : 'image';
 
@@ -941,8 +984,12 @@ STRICT RESPONSE RULES:
       caption: (body.caption || '').trim(),
       category: body.category!,
       mediaType: resolvedMediaType,
-      mediaUrl: body.mediaUrl!.trim(),
+      mediaUrl: rawMediaUrl,
       thumbnailUrl: body.thumbnailUrl?.trim() || undefined,
+      classLevel: body.classLevel?.trim() || undefined,
+      subject: body.subject?.trim() || undefined,
+      chapter: body.chapter?.trim() || undefined,
+      topic: body.topic?.trim() || undefined,
       published: body.published ?? true,
       createdAt: new Date().toISOString(),
     };
@@ -967,7 +1014,10 @@ STRICT RESPONSE RULES:
     const resolvedMediaType: GalleryItem['mediaType'] =
       body.mediaType === 'pdf' || nextCategory === 'pdfs' || isPdfFileOrUrl(nextMediaUrl)
         ? 'pdf'
-        : body.mediaType === 'video' || nextCategory === 'videos' || isVideoFileOrUrl(nextMediaUrl)
+        : body.mediaType === 'video' ||
+            nextCategory === 'videos' ||
+            isVideoFileOrUrl(nextMediaUrl) ||
+            Boolean(getYouTubeEmbedUrl(nextMediaUrl))
           ? 'video'
           : 'image';
 
@@ -980,6 +1030,22 @@ STRICT RESPONSE RULES:
       title: (body.title ?? store.gallery[idx].title).trim(),
       caption: (body.caption ?? store.gallery[idx].caption).trim(),
       mediaUrl: nextMediaUrl,
+      classLevel:
+        body.classLevel !== undefined
+          ? body.classLevel.trim() || undefined
+          : store.gallery[idx].classLevel,
+      subject:
+        body.subject !== undefined
+          ? body.subject.trim() || undefined
+          : store.gallery[idx].subject,
+      chapter:
+        body.chapter !== undefined
+          ? body.chapter.trim() || undefined
+          : store.gallery[idx].chapter,
+      topic:
+        body.topic !== undefined
+          ? body.topic.trim() || undefined
+          : store.gallery[idx].topic,
     };
 
     const validation = validateGalleryInput(updated);
@@ -1017,18 +1083,26 @@ STRICT RESPONSE RULES:
 
     const cleanPdfUrl = body.pdfUrl?.trim() || undefined;
     const cleanPdfName = body.pdfName?.trim() || undefined;
+    const resolvedTopicArea = (body.topicArea || body.subject || 'General').trim();
+    const resolvedKind =
+      body.resourceKind === 'pdf' || body.resourceKind === 'note'
+        ? body.resourceKind
+        : cleanPdfUrl && !(body.content || '').trim()
+          ? 'pdf'
+          : 'note';
 
     const store = readStore();
     const resource: LearningResource = {
       id: `hub-${crypto.randomUUID().slice(0, 8)}`,
       title: body.title!.trim(),
-      topicArea: body.topicArea!.trim(),
-      summary:
-        (body.summary || '').trim() ||
-        (cleanPdfUrl ? 'Downloadable PDF study guide and reference notes.' : ''),
-      content:
-        (body.content || '').trim() ||
-        (cleanPdfUrl ? 'Open or download the attached PDF document below to study this topic.' : ''),
+      topicArea: resolvedTopicArea,
+      resourceKind: resolvedKind,
+      classLevel: body.classLevel?.trim() || undefined,
+      subject: body.subject?.trim() || undefined,
+      chapter: body.chapter?.trim() || undefined,
+      topic: body.topic?.trim() || undefined,
+      summary: (body.summary || '').trim(),
+      content: (body.content || '').trim(),
       languageNote: (body.languageNote || 'Hindi + English Bilingual').trim(),
       keyFormulas: Array.isArray(body.keyFormulas)
         ? body.keyFormulas.map((f) => f.trim()).filter(Boolean)
@@ -1058,6 +1132,23 @@ STRICT RESPONSE RULES:
       ...store.learningHub[idx],
       ...body,
       id,
+      topicArea: (body.topicArea ?? body.subject ?? store.learningHub[idx].topicArea).trim(),
+      classLevel:
+        body.classLevel !== undefined
+          ? body.classLevel.trim() || undefined
+          : store.learningHub[idx].classLevel,
+      subject:
+        body.subject !== undefined
+          ? body.subject.trim() || undefined
+          : store.learningHub[idx].subject,
+      chapter:
+        body.chapter !== undefined
+          ? body.chapter.trim() || undefined
+          : store.learningHub[idx].chapter,
+      topic:
+        body.topic !== undefined
+          ? body.topic.trim() || undefined
+          : store.learningHub[idx].topic,
       pdfUrl: body.pdfUrl !== undefined ? body.pdfUrl.trim() || undefined : store.learningHub[idx].pdfUrl,
       pdfName: body.pdfName !== undefined ? body.pdfName.trim() || undefined : store.learningHub[idx].pdfName,
       updatedAt: new Date().toISOString(),
@@ -1086,7 +1177,7 @@ STRICT RESPONSE RULES:
     res.json({ ok: true });
   });
 
-  // Admin User Feedback & Ratings (View & Delete only)
+  // Admin User Feedback & Ratings (View, Approve/Hide for Public, & Delete)
   app.get('/api/admin/feedback', requireAdmin, (_req: Request, res: Response) => {
     const store = readStore();
     const sorted = [...(store.feedbacks || [])].sort((a, b) =>
@@ -1094,6 +1185,29 @@ STRICT RESPONSE RULES:
     );
     res.json({ feedbacks: sorted });
   });
+
+  const handleUpdateFeedbackApproval = (req: Request, res: Response) => {
+    const { id } = req.params;
+    const { approvedForPublic } = req.body as { approvedForPublic?: boolean };
+    const store = readStore();
+    const current = store.feedbacks || [];
+    const idx = current.findIndex((f) => f.id === id || f.emailHash === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Feedback entry not found.' });
+      return;
+    }
+    const updated: FeedbackRatingItem = {
+      ...current[idx],
+      approvedForPublic: Boolean(approvedForPublic),
+    };
+    current[idx] = updated;
+    store.feedbacks = current;
+    writeStore(store);
+    res.json({ ok: true, feedback: updated });
+  };
+
+  app.patch('/api/admin/feedback/:id', requireAdmin, handleUpdateFeedbackApproval);
+  app.put('/api/admin/feedback/:id', requireAdmin, handleUpdateFeedbackApproval);
 
   app.delete('/api/admin/feedback/:id', requireAdmin, (req: Request, res: Response) => {
     const { id } = req.params;

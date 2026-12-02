@@ -1,27 +1,27 @@
-# Security Specification — Advice Mission Point Firestore
+# Security Specification — Advice Coaching Classes Firestore Rules
 
 ## 1. Data Invariants
-1. Public website configuration (`coachingConfig`, `socialLinksConfig`, `teacherConfig`) can be read by visitors so the landing page renders without login, but ONLY an authenticated, email-verified Admin (`isAdmin()`) can create, update, or delete configuration documents.
-2. Public visitors can ONLY read/list `galleryItems` and `learningHubItems` where `published == true`. Draft/unpublished items (`published == false`) are strictly restricted to verified Admins (`isAdmin()`).
-3. All document IDs (`configId`, `itemId`, `uid`) on single-document operations (`get`, `create`, `update`, `delete`) must match `^[a-zA-Z0-9_-]+$` and `<= 128` characters.
-4. All arrays (`skills`, `subjectsTaught`, `keyFormulas`) are strictly bounded (`<= 25` elements) and first-element type checked when non-empty.
-5. Every string field enforces strict `.size()` boundaries matching `firebase-blueprint.json` to prevent resource exhaustion ("Denial of Wallet").
-6. Temporal integrity (`updatedAt == request.time`, `createdAt == request.time` on creates, and `createdAt` immutable on updates) prevents forged timestamps.
-7. Strict key allowlists (`hasAll` + `hasOnly` on create, `affectedKeys().hasOnly(...)` on update) block shadow/ghost fields like `isAdmin` or `role`.
-8. Student enquiries containing PII (`phoneOrEmail`) remain server-side or Admin-only, never exposed in public Firestore collections.
-9. `dailyUpdates` is publicly readable ONLY when `published == true`; create, update, and delete are strictly restricted to verified Admins (`isAdmin()`).
-10. `feedbackRatings/{emailHash}` enforces deterministic SHA-256 email-hash doc IDs so a public visitor can `create` once per email address (cannot overwrite via `update: if false`), and `get`/`list`/`delete` are strictly restricted to verified Admins so user PII (`email`, `fullName`, `feedback`) is never leaked publicly.
+1. All collections deny read/write by default unless explicitly permitted.
+2. Document IDs match `^[a-zA-Z0-9_\-]+$` (1..128 chars).
+3. Every string field has strict `.size()` bounds; every array field has `.size() <= MAX` bounds and validates index 0 element type/size.
+4. `coachingConfig/main`, `socialLinksConfig/main`, `teacherConfig/main`, `galleryItems`, `learningHubItems`, and `dailyUpdates` can ONLY be created, modified, or deleted by verified Admins (`isAdmin()`).
+5. Client-supplied timestamps are ignored; `createdAt == request.time` on create and `updatedAt == request.time` on write, with `createdAt` immutable on update.
+6. Public visitors submitting to `/feedbackRatings/{feedbackId}`:
+   - Do not need email or phone number (only `fullName` 2..120 chars and integer `rating` 1..5 are required).
+   - Cannot self-approve (`approvedForPublic` must be absent or `false` on `create`).
+   - Can NEVER view unapproved feedback or any legacy document containing an `email` field.
+   - Only `isAdmin()` may update `/feedbackRatings/{feedbackId}` (strictly `affectedKeys().hasOnly(['approvedForPublic'])`) or delete it.
 
-## 2. The "Dirty Dozen" Attack Payloads (Must Return PERMISSION_DENIED)
-1. Unauthenticated write to `coachingConfig/main` changing coaching name/maps link -> DENIED (`isAdmin()` required).
-2. Signed-in non-admin user (`other@gmail.com`) writing to `teacherConfig/main` -> DENIED (`isAdmin()` required).
-3. Signed-in user with `email_verified: false` spoofing admin email -> DENIED (`email_verified == true` required).
-4. Public user listing all `galleryItems` or `dailyUpdates` without `where('published', '==', true)` -> DENIED (`resource.data.published == true || isBootstrappedAdmin()`).
-5. Public user `get` on an unpublished draft `galleryItems/draft1` or `dailyUpdates/draft1` (`published: false`) -> DENIED.
-6. Self-escalation: signed-in non-admin creating `/admins/<ownUid>` -> DENIED (`isBootstrappedAdmin()` required).
-7. Shadow Update: admin-like payload injecting ghost key `isSuperAdmin: true` into `galleryItems/gal-1` or `dailyUpdates/upd-1` -> DENIED (`keys().hasOnly(...)` / `affectedKeys().hasOnly(...)`).
-8. ID Poisoning: requesting `galleryItems/../../secret`, `dailyUpdates/..`, or non-64-hex `feedbackRatings/bad-id` -> DENIED (`isValidId()` / hex hash match).
-9. Resource Exhaustion: uploading 2MB string into `coachingConfig/main.name` or `feedbackRatings/{id}.feedback` -> DENIED (`size()` bounds).
-10. Immortal Field Tamper: modifying `createdAt` on an existing `galleryItems` or `dailyUpdates` update -> DENIED (`incoming().createdAt == existing().createdAt`).
-11. Unbounded Array Injection: passing 50 items into `teacherConfig/main.skills` -> DENIED (`size() <= 25`).
-12. Enum & Duplicate Rating Tampering: setting `dailyUpdates` `mediaType` to `"executable"`, setting `rating` to `99`, overwriting/updating `feedbackRatings/{emailHash}`, or reading `feedbackRatings` as a non-admin -> DENIED.
+## 2. Adversarial Payloads Blocked ("Dirty Dozen")
+1. Self-approving feedback on create (`approvedForPublic: true`).
+2. Listing unapproved feedbacks publicly (`getDocs(collection(db, 'feedbackRatings'))` without `where('approvedForPublic', '==', true)`).
+3. Reading/listing legacy feedback document containing `email` publicly even if mutated.
+4. Feedback rating out of bounds (`rating: 0` or `rating: 6` or float `4.5`).
+5. Visitor update attempt on feedback (`feedback: "hacked"`, `rating: 5`).
+6. Non-admin write to `coachingConfig/main` (`features: [...]` injection or defacement).
+7. Shadow field injection (`isVerified: true` on `coachingConfig/main`, `galleryItems`, or `feedbackRatings`).
+8. Unbounded array injection (`features` with 50 items or non-string entry).
+9. Unverified auth token spoofing admin email (`email_verified: false`).
+10. Oversized ID poisoning on `{itemId}` or `{feedbackId}` (>128 chars or `/../`).
+11. Backdated/forged `createdAt` or `updatedAt` timestamp mismatching `request.time`.
+12. Mutating immutable `createdAt` during `galleryItems` / `dailyUpdates` update.

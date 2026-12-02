@@ -7,10 +7,59 @@ import type {
   GalleryCategory,
   GalleryItem,
   LearningResource,
+  PublicFeedbackItem,
   SiteData,
   SocialLinks,
   TeacherProfile,
 } from '../types/coaching.ts';
+
+export const CLASS_LEVEL_OPTIONS = [
+  'Class 1',
+  'Class 2',
+  'Class 3',
+  'Class 4',
+  'Class 5',
+  'Class 6',
+  'Class 7',
+  'Class 8',
+  'Class 9',
+  'Class 10',
+  'Class 11',
+  'Class 12',
+] as const;
+
+export const CLASS_12_ENGLISH_CHAPTERS = [
+  'Prose Ch 1: Indian Civilization and Culture',
+  'Prose Ch 2: Bharat Is My Home',
+  'Prose Ch 3: A Pinch of Snuff',
+  'Prose Ch 4: I Have a Dream',
+  'Prose Ch 5: Ideas That Have Helped Mankind',
+  'Prose Ch 6: The Artist',
+  'Prose Ch 7: A Child Is Born',
+  'Prose Ch 8: How Free Is the Press',
+  'Prose Ch 9: The Earth',
+  'Prose Ch 10: India Through a Traveller’s Eyes',
+  'Prose Ch 11: A Marriage Proposal',
+  'Poetry Ch 1: Sweetest Love, I Do Not Goe',
+  'Poetry Ch 2: Song of Myself',
+  'Poetry Ch 3: Now the Leaves Are Falling Fast',
+  'Poetry Ch 4: Ode to Autumn',
+  'Poetry Ch 5: An Epitaph',
+  'Poetry Ch 6: The Soldier',
+  'Poetry Ch 7: Macavity: The Mystery Cat',
+  'Poetry Ch 8: Fire-Hymn',
+  'Poetry Ch 9: Snake',
+  'Poetry Ch 10: My Grandmother’s House',
+  'Grammar & Composition',
+] as const;
+
+export const PREDEFINED_FEEDBACK_SUGGESTIONS = [
+  'Clear concept teaching',
+  'Best Class 12 English notes',
+  'Helpful doubt clearing',
+  'Disciplined study environment',
+  'Regular practice & tests',
+] as const;
 
 export function normalizeExternalUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -69,6 +118,113 @@ export function getYouTubeEmbedUrl(rawUrl: string): string | null {
   return null;
 }
 
+export function isClass12EnglishResource(item: {
+  classLevel?: string;
+  subject?: string;
+  topicArea?: string;
+  title?: string;
+  chapter?: string;
+  topic?: string;
+}): boolean {
+  const cls = (item.classLevel || '').trim().toLowerCase();
+  const sub = (item.subject || item.topicArea || '').trim().toLowerCase();
+  const text = `${cls} ${sub} ${item.title || ''} ${item.chapter || ''} ${item.topic || ''}`.toLowerCase();
+  const hasClass12 = cls.includes('12') || /\bclass\s*12\b/i.test(text);
+  const hasEnglish = sub.includes('english') || /\benglish\b/i.test(text);
+  return hasClass12 && hasEnglish;
+}
+
+export function resolveGalleryMediaKind(item: Pick<GalleryItem, 'mediaType' | 'category' | 'mediaUrl'>): 'image' | 'video' | 'pdf' {
+  if (item.mediaType === 'pdf' || item.category === 'pdfs' || isPdfFileOrUrl(item.mediaUrl)) {
+    return 'pdf';
+  }
+  if (
+    item.mediaType === 'video' ||
+    item.category === 'videos' ||
+    isVideoFileOrUrl(item.mediaUrl) ||
+    Boolean(getYouTubeEmbedUrl(item.mediaUrl))
+  ) {
+    return 'video';
+  }
+  return 'image';
+}
+
+export function getPublicPhotoItems(gallery: GalleryItem[]): GalleryItem[] {
+  return gallery.filter((item) => item.published && resolveGalleryMediaKind(item) === 'image');
+}
+
+export function getPublicVideoItems(gallery: GalleryItem[]): GalleryItem[] {
+  return gallery.filter((item) => item.published && resolveGalleryMediaKind(item) === 'video');
+}
+
+export interface UnifiedPdfItem {
+  id: string;
+  source: 'gallery' | 'hub';
+  title: string;
+  description: string;
+  pdfUrl: string;
+  pdfName?: string;
+  classLevel?: string;
+  subject?: string;
+  chapter?: string;
+  topic?: string;
+  updatedAt: string;
+}
+
+export function getPublicPdfItems(
+  gallery: GalleryItem[],
+  learningHub: LearningResource[],
+): UnifiedPdfItem[] {
+  const fromGallery: UnifiedPdfItem[] = gallery
+    .filter((item) => item.published && resolveGalleryMediaKind(item) === 'pdf' && Boolean(item.mediaUrl?.trim()))
+    .map((item) => ({
+      id: item.id,
+      source: 'gallery',
+      title: item.title,
+      description: item.caption || '',
+      pdfUrl: item.mediaUrl,
+      classLevel: item.classLevel,
+      subject: item.subject,
+      chapter: item.chapter,
+      topic: item.topic,
+      updatedAt: item.createdAt,
+    }));
+
+  const fromHub: UnifiedPdfItem[] = learningHub
+    .filter(
+      (res) =>
+        res.published &&
+        Boolean(res.pdfUrl?.trim()) &&
+        (res.resourceKind === 'pdf' || !res.content?.trim()),
+    )
+    .map((res) => ({
+      id: res.id,
+      source: 'hub',
+      title: res.title,
+      description: res.summary || '',
+      pdfUrl: res.pdfUrl!,
+      pdfName: res.pdfName,
+      classLevel: res.classLevel,
+      subject: res.subject || res.topicArea,
+      chapter: res.chapter,
+      topic: res.topic,
+      updatedAt: res.updatedAt,
+    }));
+
+  return [...fromGallery, ...fromHub].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function getPublicNoteItems(learningHub: LearningResource[]): LearningResource[] {
+  return learningHub
+    .filter(
+      (res) =>
+        res.published &&
+        res.resourceKind !== 'pdf' &&
+        Boolean((res.content || '').trim() || (res.summary || '').trim()),
+    )
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
 export function filterGalleryItems(
   items: GalleryItem[],
   category: GalleryCategory | 'all',
@@ -105,6 +261,10 @@ export function filterLearningResources(
     return (
       item.title.toLowerCase().includes(normalizedQuery) ||
       item.topicArea.toLowerCase().includes(normalizedQuery) ||
+      (item.classLevel || '').toLowerCase().includes(normalizedQuery) ||
+      (item.subject || '').toLowerCase().includes(normalizedQuery) ||
+      (item.chapter || '').toLowerCase().includes(normalizedQuery) ||
+      (item.topic || '').toLowerCase().includes(normalizedQuery) ||
       item.summary.toLowerCase().includes(normalizedQuery) ||
       item.content.toLowerCase().includes(normalizedQuery)
     );
@@ -118,11 +278,7 @@ export function filterAdminGalleryItems(
 ): GalleryItem[] {
   const normalizedQuery = query.trim().toLowerCase();
   return items.filter((item) => {
-    const isPdf = item.mediaType === 'pdf' || item.category === 'pdfs' || isPdfFileOrUrl(item.mediaUrl);
-    const isVideo =
-      !isPdf &&
-      (item.mediaType === 'video' || item.category === 'videos' || isVideoFileOrUrl(item.mediaUrl));
-    const resolvedType: 'image' | 'video' | 'pdf' = isPdf ? 'pdf' : isVideo ? 'video' : 'image';
+    const resolvedType = resolveGalleryMediaKind(item);
 
     if (mediaFilter !== 'all' && resolvedType !== mediaFilter) {
       return false;
@@ -133,7 +289,11 @@ export function filterAdminGalleryItems(
     return (
       item.title.toLowerCase().includes(normalizedQuery) ||
       item.caption.toLowerCase().includes(normalizedQuery) ||
-      item.category.toLowerCase().includes(normalizedQuery)
+      item.category.toLowerCase().includes(normalizedQuery) ||
+      (item.classLevel || '').toLowerCase().includes(normalizedQuery) ||
+      (item.subject || '').toLowerCase().includes(normalizedQuery) ||
+      (item.chapter || '').toLowerCase().includes(normalizedQuery) ||
+      (item.topic || '').toLowerCase().includes(normalizedQuery)
     );
   });
 }
@@ -150,6 +310,10 @@ export function filterAdminLearningResources(
     (item) =>
       item.title.toLowerCase().includes(normalizedQuery) ||
       item.topicArea.toLowerCase().includes(normalizedQuery) ||
+      (item.classLevel || '').toLowerCase().includes(normalizedQuery) ||
+      (item.subject || '').toLowerCase().includes(normalizedQuery) ||
+      (item.chapter || '').toLowerCase().includes(normalizedQuery) ||
+      (item.topic || '').toLowerCase().includes(normalizedQuery) ||
       item.summary.toLowerCase().includes(normalizedQuery) ||
       (item.pdfName || '').toLowerCase().includes(normalizedQuery),
   );
@@ -162,24 +326,18 @@ export function validateTeacherProfile(profile: Partial<TeacherProfile>): {
   if (!profile.name?.trim()) {
     return { valid: false, error: 'Teacher name is required.' };
   }
-  if (!profile.introduction?.trim()) {
-    return { valid: false, error: 'Teacher introduction is required.' };
-  }
   if (!profile.qualifications?.trim()) {
     return { valid: false, error: 'Qualifications are required.' };
   }
   if (!profile.experience?.trim()) {
     return { valid: false, error: 'Teaching experience is required.' };
   }
-  if (!profile.classesTaught?.trim()) {
-    return { valid: false, error: 'Classes taught field is required.' };
-  }
   return { valid: true };
 }
 
 export function validateCoachingInfo(
   coaching: Partial<CoachingInfo>,
-  socialLinks: Partial<SocialLinks>,
+  _socialLinks: Partial<SocialLinks>,
 ): { valid: boolean; error?: string } {
   if (!coaching.name?.trim()) {
     return { valid: false, error: 'Coaching name is required.' };
@@ -189,17 +347,6 @@ export function validateCoachingInfo(
   }
   if (!coaching.address?.trim()) {
     return { valid: false, error: 'Coaching address is required.' };
-  }
-  if (!coaching.googleMapsUrl?.trim()) {
-    return { valid: false, error: 'Google Maps link is required.' };
-  }
-  if (
-    !socialLinks.whatsapp?.trim() ||
-    !socialLinks.instagram?.trim() ||
-    !socialLinks.facebook?.trim() ||
-    !socialLinks.youtube?.trim()
-  ) {
-    return { valid: false, error: 'All four social media links are required.' };
   }
   return { valid: true };
 }
@@ -249,10 +396,10 @@ export function validateGalleryInput(input: Partial<GalleryItem>): {
   error?: string;
 } {
   if (!input.title?.trim()) {
-    return { valid: false, error: 'Gallery item title is required.' };
+    return { valid: false, error: 'Title is required.' };
   }
   if (!input.mediaUrl?.trim()) {
-    return { valid: false, error: 'Please provide an image, video, or PDF URL/file.' };
+    return { valid: false, error: 'Please provide an image, video, YouTube link, or PDF URL/file.' };
   }
   const allowedCategories: GalleryCategory[] = [
     'coaching',
@@ -263,7 +410,7 @@ export function validateGalleryInput(input: Partial<GalleryItem>): {
     'pdfs',
   ];
   if (!input.category || !allowedCategories.includes(input.category)) {
-    return { valid: false, error: 'Please select a valid gallery category.' };
+    return { valid: false, error: 'Please select a valid category.' };
   }
   return { valid: true };
 }
@@ -275,12 +422,13 @@ export function validateLearningResourceInput(input: Partial<LearningResource>):
   if (!input.title?.trim()) {
     return { valid: false, error: 'Resource title is required.' };
   }
-  if (!input.topicArea?.trim()) {
-    return { valid: false, error: 'Topic area is required.' };
+  if (!input.topicArea?.trim() && !input.subject?.trim()) {
+    return { valid: false, error: 'Subject / Topic area is required.' };
   }
   const hasPdf = Boolean(input.pdfUrl?.trim());
-  if (!hasPdf && (!input.summary?.trim() || !input.content?.trim())) {
-    return { valid: false, error: 'Summary and detailed study notes (or a PDF file) are required.' };
+  const hasNoteText = Boolean(input.summary?.trim() || input.content?.trim());
+  if (!hasPdf && !hasNoteText) {
+    return { valid: false, error: 'Please enter study notes content or attach a PDF file.' };
   }
   return { valid: true };
 }
@@ -392,22 +540,44 @@ export function mergeSiteDataPreserveExisting(
   const safeSocials = omitUndefinedKeys<SocialLinks>(incoming.socialLinks);
   const safeTeacher = omitUndefinedKeys<TeacherProfile>(incoming.teacher);
 
+  const mergedFeatures = Array.isArray(incoming.coaching?.features)
+    ? incoming.coaching.features.map((f) => String(f).trim()).filter(Boolean)
+    : Array.isArray(base.coaching.features)
+      ? base.coaching.features
+      : [];
+
   const mergedCoaching: CoachingInfo = {
     ...base.coaching,
     ...safeCoaching,
     name: incoming.coaching?.name?.trim() || base.coaching.name,
     tagline: incoming.coaching?.tagline?.trim() || base.coaching.tagline,
     address: incoming.coaching?.address?.trim() || base.coaching.address,
-    googleMapsUrl: incoming.coaching?.googleMapsUrl?.trim() || base.coaching.googleMapsUrl,
+    googleMapsUrl:
+      incoming.coaching?.googleMapsUrl !== undefined
+        ? incoming.coaching.googleMapsUrl.trim()
+        : base.coaching.googleMapsUrl,
+    features: mergedFeatures,
   };
 
   const mergedSocials: SocialLinks = {
     ...base.socialLinks,
     ...safeSocials,
-    whatsapp: incoming.socialLinks?.whatsapp?.trim() || base.socialLinks.whatsapp,
-    instagram: incoming.socialLinks?.instagram?.trim() || base.socialLinks.instagram,
-    facebook: incoming.socialLinks?.facebook?.trim() || base.socialLinks.facebook,
-    youtube: incoming.socialLinks?.youtube?.trim() || base.socialLinks.youtube,
+    whatsapp:
+      incoming.socialLinks?.whatsapp !== undefined
+        ? incoming.socialLinks.whatsapp.trim()
+        : base.socialLinks.whatsapp,
+    instagram:
+      incoming.socialLinks?.instagram !== undefined
+        ? incoming.socialLinks.instagram.trim()
+        : base.socialLinks.instagram,
+    facebook:
+      incoming.socialLinks?.facebook !== undefined
+        ? incoming.socialLinks.facebook.trim()
+        : base.socialLinks.facebook,
+    youtube:
+      incoming.socialLinks?.youtube !== undefined
+        ? incoming.socialLinks.youtube.trim()
+        : base.socialLinks.youtube,
   };
 
   const mergedTeacher: TeacherProfile = {
@@ -415,17 +585,15 @@ export function mergeSiteDataPreserveExisting(
     ...safeTeacher,
     name: incoming.teacher?.name?.trim() || base.teacher.name,
     skills:
-      Array.isArray(incoming.teacher?.skills) && incoming.teacher.skills.length > 0
+      Array.isArray(incoming.teacher?.skills)
         ? incoming.teacher.skills
         : base.teacher.skills,
     subjectsTaught:
-      Array.isArray(incoming.teacher?.subjectsTaught) && incoming.teacher.subjectsTaught.length > 0
+      Array.isArray(incoming.teacher?.subjectsTaught)
         ? incoming.teacher.subjectsTaught
         : base.teacher.subjectsTaught,
   };
 
-  // Non-destructive union by id: incoming items update matching IDs & prepend new ones,
-  // while existing items in base are preserved unless explicitly replaced by same ID.
   const incomingGallery = Array.isArray(incoming.gallery) ? incoming.gallery : [];
   const incomingGalleryMap = new Map(incomingGallery.map((g) => [g.id, g]));
   const mergedGallery: GalleryItem[] = [
@@ -464,6 +632,16 @@ export function mergeSiteDataPreserveExisting(
     ...baseFeedbacks.filter((f) => !incomingFbMap.has(f.id)),
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
+  const incomingPublic = Array.isArray(incoming.publicFeedbacks) ? incoming.publicFeedbacks : [];
+  const basePublic = Array.isArray(base.publicFeedbacks) ? base.publicFeedbacks : [];
+  const incomingPubMap = new Map(incomingPublic.map((f) => [f.id, f]));
+  const mergedPublic: PublicFeedbackItem[] = [
+    ...incomingPublic,
+    ...basePublic.filter((f) => !incomingPubMap.has(f.id)),
+  ]
+    .filter((f) => f.approvedForPublic === true)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
   return normalizeSiteBrandData({
     coaching: mergedCoaching,
     socialLinks: mergedSocials,
@@ -473,6 +651,7 @@ export function mergeSiteDataPreserveExisting(
     dailyUpdates: mergedUpdates,
     enquiries: mergedEnquiries,
     feedbacks: mergedFeedbacks,
+    publicFeedbacks: mergedPublic,
   });
 }
 
@@ -498,6 +677,9 @@ export function normalizeSiteBrandData(data: SiteData): SiteData {
       aboutHeading: replaceLegacyCoachingBrand(data.coaching.aboutHeading),
       aboutDescription: replaceLegacyCoachingBrand(data.coaching.aboutDescription),
       classesRangeText: replaceLegacyCoachingBrand(data.coaching.classesRangeText),
+      features: Array.isArray(data.coaching.features)
+        ? data.coaching.features.map(replaceLegacyCoachingBrand)
+        : [],
       address: replaceLegacyCoachingBrand(data.coaching.address),
       officeHours: replaceLegacyCoachingBrand(data.coaching.officeHours),
       heroCaptionTitle:
@@ -540,6 +722,7 @@ export function normalizeSiteBrandData(data: SiteData): SiteData {
       title: replaceLegacyCoachingBrand(upd.title),
       description: replaceLegacyCoachingBrand(upd.description),
     })),
+    publicFeedbacks: (data.publicFeedbacks || []).filter((f) => f.approvedForPublic === true),
   };
 }
 
@@ -974,6 +1157,8 @@ export function applyRealtimeCloudUpdate(
     dailyUpdates: cloud.dailyUpdates !== undefined ? cloud.dailyUpdates : base.dailyUpdates,
     enquiries: base.enquiries,
     feedbacks: base.feedbacks,
+    publicFeedbacks:
+      cloud.publicFeedbacks !== undefined ? cloud.publicFeedbacks : base.publicFeedbacks,
   });
 }
 
@@ -1200,6 +1385,7 @@ export function buildSiteDataWithDraftEdits(
     dailyUpdates: base.dailyUpdates,
     enquiries: base.enquiries,
     feedbacks: base.feedbacks,
+    publicFeedbacks: base.publicFeedbacks,
   };
 }
 
@@ -1312,33 +1498,55 @@ export function validateFeedbackInput(input: {
   fullName?: string;
   email?: string;
   rating?: unknown;
+  suggestions?: string[];
   feedback?: string;
 }): {
   valid: boolean;
   error?: string;
   normalizedEmail?: string;
   rating?: number;
+  suggestions?: string[];
 } {
   const fullName = (input.fullName || '').trim();
   if (fullName.length < 2 || fullName.length > 120) {
-    return { valid: false, error: 'Please enter your full name (at least 2 characters).' };
+    return { valid: false, error: 'Please enter your name (at least 2 characters).' };
   }
-  const normalizedEmail = normalizeFeedbackEmail(input.email || '');
-  if (!isValidEmailAddress(normalizedEmail)) {
+
+  const rawEmail = (input.email || '').trim();
+  const normalizedEmail = rawEmail ? normalizeFeedbackEmail(rawEmail) : undefined;
+  if (normalizedEmail && !isValidEmailAddress(normalizedEmail)) {
     return { valid: false, error: 'Please enter a valid email address.' };
   }
+
   const numericRating = Number(input.rating);
   if (!Number.isInteger(numericRating) || numericRating < 1 || numericRating > 5) {
     return { valid: false, error: 'Please select a star rating between 1 and 5.' };
   }
+
+  const cleanSuggestions = Array.isArray(input.suggestions)
+    ? Array.from(
+        new Set(
+          input.suggestions
+            .map((s) => String(s || '').trim())
+            .filter((s) => s.length > 0 && s.length <= 120),
+        ),
+      ).slice(0, 10)
+    : [];
+
   const feedback = (input.feedback || '').trim();
-  if (feedback.length < 5 || feedback.length > 2000) {
+  if (feedback.length > 2000) {
     return {
       valid: false,
-      error: 'Please write your feedback, suggestion, or concern (at least 5 characters).',
+      error: 'Written feedback must be under 2000 characters.',
     };
   }
-  return { valid: true, normalizedEmail, rating: numericRating };
+
+  return {
+    valid: true,
+    normalizedEmail,
+    rating: numericRating,
+    suggestions: cleanSuggestions,
+  };
 }
 
 export function hasDuplicateFeedbackEmail(
@@ -1347,7 +1555,9 @@ export function hasDuplicateFeedbackEmail(
 ): boolean {
   const target = normalizeFeedbackEmail(email);
   if (!target) return false;
-  return existing.some((item) => normalizeFeedbackEmail(item.email) === target);
+  return existing.some(
+    (item) => item.email && normalizeFeedbackEmail(item.email) === target,
+  );
 }
 
 export function filterAdminFeedbacks(
@@ -1365,8 +1575,9 @@ export function filterAdminFeedbacks(
       if (!q) return true;
       return (
         item.fullName.toLowerCase().includes(q) ||
-        item.email.toLowerCase().includes(q) ||
-        item.feedback.toLowerCase().includes(q)
+        (item.email || '').toLowerCase().includes(q) ||
+        (item.suggestions || []).some((s) => s.toLowerCase().includes(q)) ||
+        (item.feedback || '').toLowerCase().includes(q)
       );
     });
 }
@@ -1469,25 +1680,8 @@ export function resolveHeroCaptionDisplay(coaching: CoachingInfo): {
   text: string;
   visible: boolean;
 } {
-  const hasExplicitCaptionFields =
-    coaching.heroCaptionTitle !== undefined || coaching.heroCaptionText !== undefined;
-
-  if (hasExplicitCaptionFields) {
-    const title = (coaching.heroCaptionTitle ?? '').trim();
-    const text = (coaching.heroCaptionText ?? '').trim();
-    return {
-      title,
-      text,
-      visible: Boolean(title || text),
-    };
-  }
-
-  const title = 'Campus & Classroom Mentorship';
-  const text = [coaching.officeHours, coaching.address]
-    .map((part) => (part || '').trim())
-    .filter(Boolean)
-    .join(' · ');
-
+  const title = (coaching.heroCaptionTitle ?? '').trim();
+  const text = (coaching.heroCaptionText ?? '').trim();
   return {
     title,
     text,

@@ -20,6 +20,7 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -29,6 +30,8 @@ import type {
   FeedbackRatingItem,
   GalleryItem,
   LearningResource,
+  LearningResourceKind,
+  PublicFeedbackItem,
   SiteData,
   SocialLinks,
   TeacherProfile,
@@ -185,6 +188,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
         aboutHeading: String(data.aboutHeading || ''),
         aboutDescription: String(data.aboutDescription || ''),
         classesRangeText: String(data.classesRangeText || ''),
+        features: Array.isArray(data.features) ? data.features.map(String) : [],
         address: String(data.address || ''),
         googleMapsUrl: String(data.googleMapsUrl || ''),
         phone: String(data.phone || ''),
@@ -255,6 +259,10 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
             mediaType: data.mediaType as GalleryItem['mediaType'],
             mediaUrl: String(data.mediaUrl || ''),
             thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
+            classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
+            subject: typeof data.subject === 'string' ? data.subject : undefined,
+            chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
+            topic: typeof data.topic === 'string' ? data.topic : undefined,
             published: Boolean(data.published),
             createdAt: toIsoString(data.createdAt),
           };
@@ -282,6 +290,17 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
             id: String(data.id || d.id),
             title: String(data.title || ''),
             topicArea: String(data.topicArea || ''),
+            resourceKind: (
+              data.resourceKind === 'pdf'
+                ? 'pdf'
+                : data.resourceKind === 'note'
+                  ? 'note'
+                  : undefined
+            ) as LearningResourceKind | undefined,
+            classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
+            subject: typeof data.subject === 'string' ? data.subject : undefined,
+            chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
+            topic: typeof data.topic === 'string' ? data.topic : undefined,
             summary: String(data.summary || ''),
             content: String(data.content || ''),
             languageNote: String(data.languageNote || 'Hindi + English Bilingual'),
@@ -333,6 +352,37 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
     handleFirestoreError(error, OperationType.LIST, 'dailyUpdates');
   }
 
+  try {
+    const pubFbQuery = query(
+      collection(db, 'feedbackRatings'),
+      where('approvedForPublic', '==', true),
+    );
+    const pubFbSnap = await retryWithExponentialBackoff(
+      () => getDocs(pubFbQuery),
+      { maxRetries: 2, baseDelayMs: 400, maxDelayMs: 1800 },
+    );
+    if (!pubFbSnap.empty) {
+      result.publicFeedbacks = pubFbSnap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id || d.id),
+            fullName: String(data.fullName || ''),
+            rating: Number(data.rating || 5),
+            suggestions: Array.isArray(data.suggestions)
+              ? data.suggestions.map(String)
+              : undefined,
+            feedback: String(data.feedback || ''),
+            approvedForPublic: true,
+            createdAt: toIsoString(data.createdAt),
+          } satisfies PublicFeedbackItem;
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+  } catch {
+    // Public approved feedback query ignores legacy docs or unpopulated collections gracefully
+  }
+
   return result;
 }
 
@@ -344,6 +394,7 @@ export function subscribeToPublicSiteFromFirestore(
   let hasSeenCloudGallery = false;
   let hasSeenCloudHub = false;
   let hasSeenCloudUpdates = false;
+  let hasSeenCloudPublicFeedbacks = false;
 
   const emitIfPopulated = () => {
     if (
@@ -352,7 +403,8 @@ export function subscribeToPublicSiteFromFirestore(
       currentCloud.teacher ||
       currentCloud.gallery !== undefined ||
       currentCloud.learningHub !== undefined ||
-      currentCloud.dailyUpdates !== undefined
+      currentCloud.dailyUpdates !== undefined ||
+      currentCloud.publicFeedbacks !== undefined
     ) {
       onCloudChange({ ...currentCloud });
     }
@@ -381,6 +433,7 @@ export function subscribeToPublicSiteFromFirestore(
           aboutHeading: String(data.aboutHeading || ''),
           aboutDescription: String(data.aboutDescription || ''),
           classesRangeText: String(data.classesRangeText || ''),
+          features: Array.isArray(data.features) ? data.features.map(String) : [],
           address: String(data.address || ''),
           googleMapsUrl: String(data.googleMapsUrl || ''),
           phone: String(data.phone || ''),
@@ -462,6 +515,10 @@ export function subscribeToPublicSiteFromFirestore(
               mediaUrl: String(data.mediaUrl || ''),
               thumbnailUrl:
                 typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
+              classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
+              subject: typeof data.subject === 'string' ? data.subject : undefined,
+              chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
+              topic: typeof data.topic === 'string' ? data.topic : undefined,
               published: Boolean(data.published),
               createdAt: toIsoString(data.createdAt),
             };
@@ -485,6 +542,17 @@ export function subscribeToPublicSiteFromFirestore(
               id: String(data.id || d.id),
               title: String(data.title || ''),
               topicArea: String(data.topicArea || ''),
+              resourceKind: (
+                data.resourceKind === 'pdf'
+                  ? 'pdf'
+                  : data.resourceKind === 'note'
+                    ? 'note'
+                    : undefined
+              ) as LearningResourceKind | undefined,
+              classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
+              subject: typeof data.subject === 'string' ? data.subject : undefined,
+              chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
+              topic: typeof data.topic === 'string' ? data.topic : undefined,
               summary: String(data.summary || ''),
               content: String(data.content || ''),
               languageNote: String(data.languageNote || 'Hindi + English Bilingual'),
@@ -533,6 +601,35 @@ export function subscribeToPublicSiteFromFirestore(
     (error) => reportError(error, OperationType.LIST, 'dailyUpdates'),
   );
 
+  const unsubPublicFeedbacks = onSnapshot(
+    query(collection(db, 'feedbackRatings'), where('approvedForPublic', '==', true)),
+    (snap) => {
+      if (!snap.empty || hasSeenCloudPublicFeedbacks) {
+        hasSeenCloudPublicFeedbacks = true;
+        currentCloud.publicFeedbacks = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: String(data.id || d.id),
+              fullName: String(data.fullName || ''),
+              rating: Number(data.rating || 5),
+              suggestions: Array.isArray(data.suggestions)
+                ? data.suggestions.map(String)
+                : undefined,
+              feedback: String(data.feedback || ''),
+              approvedForPublic: true,
+              createdAt: toIsoString(data.createdAt),
+            } satisfies PublicFeedbackItem;
+          })
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        emitIfPopulated();
+      }
+    },
+    () => {
+      // Ignore quietly if rule rejects legacy docs or unpopulated feedback collection
+    },
+  );
+
   return () => {
     unsubCoaching();
     unsubSocial();
@@ -540,6 +637,7 @@ export function subscribeToPublicSiteFromFirestore(
     unsubGallery();
     unsubHub();
     unsubUpdates();
+    unsubPublicFeedbacks();
   };
 }
 
@@ -566,6 +664,10 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
             mediaType: data.mediaType as GalleryItem['mediaType'],
             mediaUrl: String(data.mediaUrl || ''),
             thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
+            classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
+            subject: typeof data.subject === 'string' ? data.subject : undefined,
+            chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
+            topic: typeof data.topic === 'string' ? data.topic : undefined,
             published: Boolean(data.published),
             createdAt: toIsoString(data.createdAt),
           };
@@ -589,6 +691,17 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
             id: String(data.id || d.id),
             title: String(data.title || ''),
             topicArea: String(data.topicArea || ''),
+            resourceKind: (
+              data.resourceKind === 'pdf'
+                ? 'pdf'
+                : data.resourceKind === 'note'
+                  ? 'note'
+                  : undefined
+            ) as LearningResourceKind | undefined,
+            classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
+            subject: typeof data.subject === 'string' ? data.subject : undefined,
+            chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
+            topic: typeof data.topic === 'string' ? data.topic : undefined,
             summary: String(data.summary || ''),
             content: String(data.content || ''),
             languageNote: String(data.languageNote || 'Hindi + English Bilingual'),
@@ -648,10 +761,12 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
           return {
             id: String(data.id || d.id),
             fullName: String(data.fullName || ''),
-            email: String(data.email || ''),
-            emailHash: String(data.emailHash || d.id),
+            email: typeof data.email === 'string' && data.email ? data.email : undefined,
+            emailHash: typeof data.emailHash === 'string' && data.emailHash ? data.emailHash : undefined,
             rating: Number(data.rating || 5),
+            suggestions: Array.isArray(data.suggestions) ? data.suggestions.map(String) : undefined,
             feedback: String(data.feedback || ''),
+            approvedForPublic: Boolean(data.approvedForPublic),
             createdAt: toIsoString(data.createdAt),
           };
         })
@@ -684,6 +799,9 @@ export async function saveCoachingAndSocialsToCloud(
             aboutHeading: (coaching.aboutHeading || '').slice(0, 200),
             aboutDescription: (coaching.aboutDescription || '').slice(0, 3000),
             classesRangeText: (coaching.classesRangeText || '').slice(0, 300),
+            features: Array.isArray(coaching.features)
+              ? coaching.features.slice(0, 30).map((f) => String(f).slice(0, 240))
+              : [],
             address: coaching.address.slice(0, 300),
             googleMapsUrl: coaching.googleMapsUrl.slice(0, 600),
             phone: (coaching.phone || '').slice(0, 80),
@@ -782,6 +900,18 @@ export async function saveGalleryItemToCloud(item: GalleryItem): Promise<void> {
       if (item.thumbnailUrl?.trim()) {
         payload.thumbnailUrl = item.thumbnailUrl.trim().slice(0, 800000);
       }
+      if (item.classLevel?.trim()) {
+        payload.classLevel = item.classLevel.trim().slice(0, 60);
+      }
+      if (item.subject?.trim()) {
+        payload.subject = item.subject.trim().slice(0, 120);
+      }
+      if (item.chapter?.trim()) {
+        payload.chapter = item.chapter.trim().slice(0, 160);
+      }
+      if (item.topic?.trim()) {
+        payload.topic = item.topic.trim().slice(0, 160);
+      }
 
       await setDoc(ref, payload);
     }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
@@ -819,6 +949,21 @@ export async function saveLearningResourceToCloud(resource: LearningResource): P
       published: Boolean(resource.published),
       updatedAt: serverTimestamp(),
     };
+    if (resource.resourceKind === 'pdf' || resource.resourceKind === 'note') {
+      payload.resourceKind = resource.resourceKind;
+    }
+    if (resource.classLevel?.trim()) {
+      payload.classLevel = resource.classLevel.trim().slice(0, 60);
+    }
+    if (resource.subject?.trim()) {
+      payload.subject = resource.subject.trim().slice(0, 120);
+    }
+    if (resource.chapter?.trim()) {
+      payload.chapter = resource.chapter.trim().slice(0, 160);
+    }
+    if (resource.topic?.trim()) {
+      payload.topic = resource.topic.trim().slice(0, 160);
+    }
     if (resource.pdfUrl?.trim()) {
       payload.pdfUrl = resource.pdfUrl.trim().slice(0, 800000);
     }
@@ -897,32 +1042,46 @@ export async function deleteDailyUpdateFromCloud(id: string): Promise<void> {
 }
 
 export async function submitFeedbackToCloud(input: {
+  id?: string;
   fullName: string;
-  email: string;
+  email?: string;
   rating: number;
+  suggestions?: string[];
   feedback: string;
 }): Promise<{ ok: boolean; duplicate?: boolean; error?: string; id?: string }> {
   const validation = validateFeedbackInput(input);
-  if (!validation.valid || !validation.normalizedEmail || !validation.rating) {
-    return { ok: false, error: validation.error || 'Please complete all feedback fields.' };
+  if (!validation.valid || !validation.rating) {
+    return { ok: false, error: validation.error || 'Please complete your name and rating.' };
   }
 
-  const emailHash = await hashNormalizedEmail(validation.normalizedEmail);
+  const emailHash = validation.normalizedEmail
+    ? await hashNormalizedEmail(validation.normalizedEmail)
+    : undefined;
+  const docId = (input.id && /^[a-zA-Z0-9_-]{3,80}$/.test(input.id))
+    ? input.id
+    : emailHash || `fb-${crypto.randomUUID().slice(0, 16)}`;
+
+  const payload: Record<string, unknown> = {
+    id: docId,
+    fullName: input.fullName.trim().slice(0, 120),
+    rating: validation.rating,
+    suggestions: (validation.suggestions || []).slice(0, 10).map((s) => s.slice(0, 120)),
+    feedback: (input.feedback || '').trim().slice(0, 2000),
+    approvedForPublic: false,
+    createdAt: serverTimestamp(),
+  };
+
+  if (validation.normalizedEmail && emailHash) {
+    payload.email = validation.normalizedEmail.slice(0, 160);
+    payload.emailHash = emailHash;
+  }
+
   try {
     await retryWithExponentialBackoff(
-      () =>
-        setDoc(doc(db, 'feedbackRatings', emailHash), {
-          id: emailHash,
-          fullName: input.fullName.trim().slice(0, 120),
-          email: validation.normalizedEmail!.slice(0, 160),
-          emailHash,
-          rating: validation.rating!,
-          feedback: input.feedback.trim().slice(0, 2000),
-          createdAt: serverTimestamp(),
-        }),
+      () => setDoc(doc(db, 'feedbackRatings', docId), payload),
       { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 },
     );
-    return { ok: true, id: emailHash };
+    return { ok: true, id: docId };
   } catch (error) {
     const errText = extractFirebaseErrorText(error).toLowerCase();
     if (errText.includes('permission-denied') || errText.includes('already-exists')) {
@@ -930,13 +1089,32 @@ export async function submitFeedbackToCloud(input: {
         ok: false,
         duplicate: true,
         error:
-          'Feedback and rating have already been submitted with this email address. Duplicate ratings from the same email are not allowed.',
+          'Feedback and rating could not be recorded due to a duplicate submission.',
       };
     }
     return {
       ok: false,
       error: 'Unable to submit feedback right now due to a connection issue. Please try again.',
     };
+  }
+}
+
+export async function updateFeedbackApprovalInCloud(
+  id: string,
+  approvedForPublic: boolean,
+): Promise<void> {
+  if (!auth.currentUser) return;
+  await refreshAdminAuthSession(false);
+  try {
+    await retryWithExponentialBackoff(
+      () =>
+        updateDoc(doc(db, 'feedbackRatings', id), {
+          approvedForPublic: Boolean(approvedForPublic),
+        }),
+      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `feedbackRatings/${id}`);
   }
 }
 

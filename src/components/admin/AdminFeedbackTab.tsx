@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Calendar, Mail, RefreshCw, Search, Star, Trash2, User } from 'lucide-react';
+import { Calendar, Eye, EyeOff, Mail, RefreshCw, Search, Star, Trash2, User } from 'lucide-react';
 import type { FeedbackRatingItem } from '../../types/coaching';
 import {
   computeFeedbackStats,
@@ -9,6 +9,7 @@ import {
 
 interface AdminFeedbackTabProps {
   feedbacks: FeedbackRatingItem[];
+  onToggleApproval: (id: string, approvedForPublic: boolean) => Promise<void>;
   onDeleteFeedback: (id: string) => Promise<void>;
   onRefreshFeedbacks: () => Promise<void>;
   refreshing?: boolean;
@@ -16,6 +17,7 @@ interface AdminFeedbackTabProps {
 
 export function AdminFeedbackTab({
   feedbacks,
+  onToggleApproval,
   onDeleteFeedback,
   onRefreshFeedbacks,
   refreshing = false,
@@ -38,7 +40,7 @@ export function AdminFeedbackTab({
             User Feedback &amp; Ratings
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Private feedback, complaints, suggestions, and star ratings visible strictly to Coaching Admin.
+            Feedback stays private in Admin Panel unless you click Approve for Public display.
           </p>
         </div>
 
@@ -103,7 +105,7 @@ export function AdminFeedbackTab({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search name, email, or feedback..."
+            placeholder="Search name, highlight, or comment..."
             aria-label="Search user feedback and ratings"
             className="w-full pl-8 pr-3 py-2 text-xs sm:text-sm bg-[#09090B] border border-zinc-700 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
@@ -131,9 +133,19 @@ export function AdminFeedbackTab({
                     <span>{fb.fullName}</span>
                   </span>
 
-                  <span className="inline-flex items-center gap-1.5 text-xs font-mono text-slate-300 break-all">
-                    <Mail className="w-3.5 h-3.5 text-red-400 shrink-0" aria-hidden="true" />
-                    <span>{fb.email}</span>
+                  {fb.email && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-mono text-slate-300 break-all">
+                      <Mail className="w-3.5 h-3.5 text-red-400 shrink-0" aria-hidden="true" />
+                      <span>{fb.email}</span>
+                    </span>
+                  )}
+
+                  <span
+                    className={`text-xs font-semibold ${
+                      fb.approvedForPublic ? 'text-amber-400' : 'text-slate-400'
+                    }`}
+                  >
+                    {fb.approvedForPublic ? 'Publicly Approved' : 'Private (Admin Only)'}
                   </span>
                 </div>
 
@@ -164,20 +176,53 @@ export function AdminFeedbackTab({
                   </span>
                 </div>
 
-                <p className="text-sm text-slate-200 whitespace-pre-line leading-relaxed pt-1">
-                  {fb.feedback}
-                </p>
+                {fb.suggestions && fb.suggestions.length > 0 && (
+                  <p className="text-xs font-mono text-amber-300">
+                    Highlights: {fb.suggestions.join(' · ')}
+                  </p>
+                )}
+
+                {fb.feedback && (
+                  <p className="text-sm text-slate-200 whitespace-pre-line leading-relaxed pt-1">
+                    {fb.feedback}
+                  </p>
+                )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => void onDeleteFeedback(fb.id)}
-                aria-label={`Delete feedback from ${fb.fullName}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-400 border border-red-500/40 hover:bg-red-950/40 rounded-lg cursor-pointer shrink-0 self-start"
-              >
-                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Delete</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
+                <button
+                  type="button"
+                  onClick={() => void onToggleApproval(fb.id, !fb.approvedForPublic)}
+                  aria-label={`${fb.approvedForPublic ? 'Hide from public' : 'Approve for public'}: ${fb.fullName}`}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded-lg cursor-pointer ${
+                    fb.approvedForPublic
+                      ? 'text-amber-300 border-amber-500/40 bg-amber-950/30 hover:bg-amber-950/50'
+                      : 'text-blue-300 border-blue-500/40 bg-blue-950/30 hover:bg-blue-950/50'
+                  }`}
+                >
+                  {fb.approvedForPublic ? (
+                    <>
+                      <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Hide Public</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Approve Public</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void onDeleteFeedback(fb.id)}
+                  aria-label={`Delete feedback from ${fb.fullName}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-400 border border-red-500/40 hover:bg-red-950/40 rounded-lg cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Delete</span>
+                </button>
+              </div>
             </div>
           ))}
         </div>

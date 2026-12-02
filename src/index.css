@@ -11,8 +11,16 @@
     scroll-behavior: smooth;
     font-family: var(--font-sans);
     color-scheme: dark;
-    background-color: #09090b;
-    color: #f1f5f9;
+    background-color: #060E1F;
+    color: #F8FAFC;
+    overflow-x: clip;
+  }
+
+  body {
+    background-color: #060E1F;
+    color: #F8FAFC;
+    overflow-x: clip;
+    max-width: 100%;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -21,6 +29,27 @@
 
   .text-balance {
     text-wrap: balance;
+  }
+
+  .nav-underline {
+    position: relative;
+  }
+  .nav-underline::after {
+    content: "";
+    position: absolute;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.35rem;
+    height: 2px;
+    border-radius: 9999px;
+    background-color: #D4AF37;
+    transform: scaleX(0);
+    transform-origin: center;
+    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .nav-underline:hover::after,
+  .nav-underline:focus-visible::after {
+    transform: scaleX(1);
   }
 
   @media (prefers-reduced-motion: reduce) {

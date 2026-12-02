@@ -1,11 +1,25 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import { X } from 'lucide-react';
+import { modalBackdrop, modalCard } from './utils/motionPresets';
 import { AdminPanel, type AdminTab } from './components/AdminPanel';
+import { AboutSection } from './components/site/AboutSection';
+import { ContactSection } from './components/site/ContactSection';
+import { FeaturesSection } from './components/site/FeaturesSection';
+import { FeedbackSection } from './components/site/FeedbackSection';
+import { FooterSection } from './components/site/FooterSection';
+import { HeaderBanner, type NavCardTarget } from './components/site/HeaderBanner';
+import { PhotoGallerySection } from './components/site/PhotoGallerySection';
+import { SocialLinksSection } from './components/site/SocialLinksSection';
+import { StudyResourcesSection } from './components/site/StudyResourcesSection';
+import { TeacherSection } from './components/site/TeacherSection';
 import type { SiteData } from './types/coaching';
 import {
   applyRealtimeCloudUpdate,
+  getPublicNoteItems,
+  getPublicPdfItems,
+  getPublicVideoItems,
   mergeSiteDataPreserveExisting,
-  normalizeExternalUrl,
-  normalizeWhatsAppUrl,
 } from './utils/coachingLogic';
 import {
   loadPublicSiteFromFirestore,
@@ -21,6 +35,10 @@ export default function App() {
     return window.location.hash === '#admin' || params.get('admin') === '1';
   });
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('coaching');
+  const [emptyNotice, setEmptyNotice] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
 
   const openAdminTab = useCallback((tab: AdminTab = 'coaching') => {
     setAdminInitialTab(tab);
@@ -47,7 +65,8 @@ export default function App() {
           cloudData.teacher ||
           (cloudData.gallery && cloudData.gallery.length > 0) ||
           (cloudData.learningHub && cloudData.learningHub.length > 0) ||
-          (cloudData.dailyUpdates && cloudData.dailyUpdates.length > 0),
+          (cloudData.dailyUpdates && cloudData.dailyUpdates.length > 0) ||
+          (cloudData.publicFeedbacks && cloudData.publicFeedbacks.length > 0),
       );
       if (hasCloudData) {
         setSiteData(
@@ -67,6 +86,10 @@ export default function App() {
               cloudData.dailyUpdates && cloudData.dailyUpdates.length > 0
                 ? cloudData.dailyUpdates
                 : baseData.dailyUpdates,
+            publicFeedbacks:
+              cloudData.publicFeedbacks && cloudData.publicFeedbacks.length > 0
+                ? cloudData.publicFeedbacks
+                : baseData.publicFeedbacks,
           }),
         );
         return;
@@ -86,161 +109,161 @@ export default function App() {
     return () => unsubscribe();
   }, [loadSiteData]);
 
-  const { coaching, socialLinks } = siteData;
-  const mapsUrl = normalizeExternalUrl(coaching.googleMapsUrl);
-  const whatsappUrl = normalizeWhatsAppUrl(socialLinks.whatsapp);
-  const facebookUrl = normalizeExternalUrl(socialLinks.facebook);
-  const instagramUrl = normalizeExternalUrl(socialLinks.instagram);
-  const youtubeUrl = normalizeExternalUrl(socialLinks.youtube);
+  const counts = useMemo(
+    () => ({
+      videos: getPublicVideoItems(siteData.gallery).length,
+      pdfs: getPublicPdfItems(siteData.gallery, siteData.learningHub).length,
+      notes: getPublicNoteItems(siteData.learningHub).length,
+    }),
+    [siteData.gallery, siteData.learningHub],
+  );
+
+  const handleNavigateSection = useCallback(
+    (target: NavCardTarget) => {
+      if (target === 'videos' && counts.videos === 0) {
+        setEmptyNotice({
+          title: 'Study Videos',
+          message:
+            'No recorded video lectures are uploaded yet. Videos uploaded in the Admin Panel will appear here automatically.',
+        });
+        return;
+      }
+      if (target === 'pdfs' && counts.pdfs === 0) {
+        setEmptyNotice({
+          title: 'Study PDFs',
+          message:
+            'No PDF worksheets are uploaded yet. Uploaded PDFs will appear here once published by Surendra Sir.',
+        });
+        return;
+      }
+      if (target === 'notes' && counts.notes === 0) {
+        setEmptyNotice({
+          title: 'Study Notes',
+          message:
+            'No chapter-wise notes are published yet. Study guides and Class 12 English notes will appear here as soon as uploaded.',
+        });
+        return;
+      }
+
+      const el = document.getElementById(target);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    },
+    [counts],
+  );
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#09090B] text-slate-100">
-      <header className="border-b border-zinc-800">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <span className="text-base sm:text-lg font-semibold text-white tracking-tight">
-            {coaching.name}
-          </span>
-          <button
-            type="button"
-            onClick={() => openAdminTab('coaching')}
-            className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-200 border border-zinc-700 hover:bg-zinc-900 rounded-md transition-colors cursor-pointer"
-          >
-            Admin Panel
-          </button>
-        </div>
-      </header>
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen flex flex-col bg-[#060E1F] text-[#F8FAFC]">
+        <HeaderBanner
+        coaching={siteData.coaching}
+        counts={counts}
+        onNavigateSection={handleNavigateSection}
+        onOpenAdmin={() => openAdminTab('coaching')}
+      />
 
-      <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-12 space-y-10">
-        <section aria-labelledby="site-foundation-heading" className="space-y-3">
-          <h1
-            id="site-foundation-heading"
-            className="text-2xl sm:text-3xl font-bold text-white tracking-tight"
-          >
-            {coaching.name}
-          </h1>
-          <p className="text-sm text-slate-400">
-            Website cleanup complete. A fresh design will be introduced in Phase 2.
-          </p>
-        </section>
+      <main className="flex-1">
+        {/* 2. Teacher Profile Photo and Introduction */}
+        <TeacherSection
+          teacher={siteData.teacher}
+          address={siteData.coaching.address}
+        />
 
-        <section
-          aria-labelledby="preserved-contact-heading"
-          className="pt-8 border-t border-zinc-800 space-y-5"
-        >
-          <h2 id="preserved-contact-heading" className="text-sm font-semibold uppercase tracking-wider text-slate-400">
-            Contact &amp; Official Links
-          </h2>
+        {/* 3. Classroom and Coaching Photo Gallery */}
+        <PhotoGallerySection gallery={siteData.gallery} />
 
-          <dl className="space-y-3 text-sm">
-            {coaching.address && (
-              <div className="flex flex-col sm:flex-row sm:gap-4">
-                <dt className="w-32 shrink-0 text-slate-400">Address</dt>
-                <dd className="text-slate-100">{coaching.address}</dd>
-              </div>
-            )}
+        {/* 4. Social Media Links */}
+        <SocialLinksSection
+          socialLinks={siteData.socialLinks}
+          googleMapsUrl={siteData.coaching.googleMapsUrl}
+        />
 
-            {coaching.phone && (
-              <div className="flex flex-col sm:flex-row sm:gap-4">
-                <dt className="w-32 shrink-0 text-slate-400">Phone</dt>
-                <dd>
-                  <a
-                    href={`tel:${coaching.phone.replace(/[^\d+]/g, '')}`}
-                    className="text-slate-100 hover:underline underline-offset-4"
-                  >
-                    {coaching.phone}
-                  </a>
-                </dd>
-              </div>
-            )}
+        {/* 5. Coaching Features */}
+        <FeaturesSection features={siteData.coaching.features} />
 
-            {coaching.email && (
-              <div className="flex flex-col sm:flex-row sm:gap-4">
-                <dt className="w-32 shrink-0 text-slate-400">Email</dt>
-                <dd>
-                  <a
-                    href={`mailto:${coaching.email}`}
-                    className="text-slate-100 hover:underline underline-offset-4 break-all"
-                  >
-                    {coaching.email}
-                  </a>
-                </dd>
-              </div>
-            )}
+        {/* 6. Coaching Description / About Section */}
+        <AboutSection coaching={siteData.coaching} />
 
-            {coaching.officeHours && (
-              <div className="flex flex-col sm:flex-row sm:gap-4">
-                <dt className="w-32 shrink-0 text-slate-400">Hours</dt>
-                <dd className="text-slate-100">{coaching.officeHours}</dd>
-              </div>
-            )}
+        {/* Dedicated Video, PDF, and Notes Sections (hidden automatically if empty) */}
+        <StudyResourcesSection
+          gallery={siteData.gallery}
+          learningHub={siteData.learningHub}
+        />
 
-            {mapsUrl && (
-              <div className="flex flex-col sm:flex-row sm:gap-4">
-                <dt className="w-32 shrink-0 text-slate-400">Google Maps</dt>
-                <dd>
-                  <a
-                    href={mapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-400 hover:underline underline-offset-4"
-                  >
-                    View Location on Google Maps
-                  </a>
-                </dd>
-              </div>
-            )}
-          </dl>
+        {/* Contact Information */}
+        <ContactSection
+          coaching={siteData.coaching}
+          socialLinks={siteData.socialLinks}
+        />
 
-          <div className="pt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm">
-            {whatsappUrl && (
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-400 hover:underline underline-offset-4"
-              >
-                WhatsApp
-              </a>
-            )}
-            {facebookUrl && (
-              <a
-                href={facebookUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-400 hover:underline underline-offset-4"
-              >
-                Facebook
-              </a>
-            )}
-            {instagramUrl && (
-              <a
-                href={instagramUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-400 hover:underline underline-offset-4"
-              >
-                Instagram
-              </a>
-            )}
-            {youtubeUrl && (
-              <a
-                href={youtubeUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-400 hover:underline underline-offset-4"
-              >
-                YouTube
-              </a>
-            )}
-          </div>
-        </section>
+        {/* 7. Rating and Feedback Section */}
+        <FeedbackSection publicFeedbacks={siteData.publicFeedbacks || []} />
       </main>
 
-      <footer className="border-t border-zinc-800 py-6">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 text-xs text-slate-500">
-          © {new Date().getFullYear()} {coaching.name}.
-        </div>
-      </footer>
+      {/* 8. Footer */}
+      <FooterSection
+        coaching={siteData.coaching}
+        socialLinks={siteData.socialLinks}
+        onNavigateSection={handleNavigateSection}
+      />
+
+      {/* Clean Animated Notice Dialog when an unpopulated resource nav card is clicked */}
+      <AnimatePresence>
+        {emptyNotice && (
+          <motion.div
+            variants={modalBackdrop}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="fixed inset-0 z-50 bg-[#030712]/80 backdrop-blur-xs flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="empty-section-notice-title"
+            onClick={() => setEmptyNotice(null)}
+          >
+            <motion.div
+              variants={modalCard}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              className="w-full max-w-md rounded-2xl bg-[#0C1A35] border border-[#1E335C] p-6 space-y-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h3
+                  id="empty-section-notice-title"
+                  className="font-display text-lg font-bold text-white"
+                >
+                  {emptyNotice.title}
+                </h3>
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.92 }}
+                  onClick={() => setEmptyNotice(null)}
+                  aria-label="Close notice"
+                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-[#1E335C] text-slate-300 hover:bg-[#13264B] cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </motion.button>
+              </div>
+              <p className="text-sm text-slate-200 leading-relaxed">{emptyNotice.message}</p>
+              <div className="flex justify-end">
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => setEmptyNotice(null)}
+                  className="px-4 py-2 text-xs font-bold text-[#060E1F] bg-[#D4AF37] hover:bg-[#E5C150] rounded-lg cursor-pointer"
+                >
+                  Got It
+                </motion.button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AdminPanel
         isOpen={adminOpen}
@@ -248,6 +271,7 @@ export default function App() {
         onClose={() => setAdminOpen(false)}
         onSiteUpdated={loadSiteData}
       />
-    </div>
+      </div>
+    </MotionConfig>
   );
 }

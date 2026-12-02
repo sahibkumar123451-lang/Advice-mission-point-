@@ -24,6 +24,7 @@ import type {
   CoachingInfo,
   DailyUpdateItem,
   DailyUpdateMediaType,
+  FeedbackRatingItem,
   GalleryCategory,
   GalleryItem,
   LearningResource,
@@ -35,6 +36,8 @@ import type {
 import {
   type AdminDraftSnapshot,
   buildSiteDataWithDraftEdits,
+  CLASS_12_ENGLISH_CHAPTERS,
+  CLASS_LEVEL_OPTIONS,
   clearAdminDraftFromStorage,
   detectUploadCategoryAndType,
   filterAdminGalleryItems,
@@ -42,6 +45,7 @@ import {
   formatDisplayDate,
   formatFirebaseAdminError,
   formatTitleFromFilename,
+  getYouTubeEmbedUrl,
   isPdfFileOrUrl,
   isVideoFileOrUrl,
   loadAdminDraftFromStorage,
@@ -74,6 +78,7 @@ import {
   signOutFirebaseAdmin,
   subscribeToAuthChanges,
   syncSiteDataToCloudNonDestructive,
+  updateFeedbackApprovalInCloud,
 } from '../utils/firebaseClient';
 import { compressImageToDataUrl, readSmallPdfAsDataUrl } from '../utils/mediaHelpers';
 import { DEFAULT_SITE_DATA } from '../utils/seedData';
@@ -127,6 +132,7 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
 
   // Coaching & Social form state
   const [coachingForm, setCoachingForm] = useState<CoachingInfo | null>(null);
+  const [featuresText, setFeaturesText] = useState('');
   const [socialForm, setSocialForm] = useState<SocialLinks | null>(null);
 
   // Teacher form state
@@ -141,6 +147,10 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
   const [galMediaType, setGalMediaType] = useState<MediaType>('image');
   const [galMediaUrl, setGalMediaUrl] = useState('');
   const [galThumbUrl, setGalThumbUrl] = useState('');
+  const [galClassLevel, setGalClassLevel] = useState('');
+  const [galSubject, setGalSubject] = useState('');
+  const [galChapter, setGalChapter] = useState('');
+  const [galTopic, setGalTopic] = useState('');
   const [galPublished, setGalPublished] = useState(true);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [bulkGalleryCategory, setBulkGalleryCategory] = useState<GalleryCategory>('coaching');
@@ -157,11 +167,20 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
   const [inlineGalMediaType, setInlineGalMediaType] = useState<MediaType>('image');
   const [inlineGalMediaUrl, setInlineGalMediaUrl] = useState('');
   const [inlineGalThumbUrl, setInlineGalThumbUrl] = useState('');
+  const [inlineGalClassLevel, setInlineGalClassLevel] = useState('');
+  const [inlineGalSubject, setInlineGalSubject] = useState('');
+  const [inlineGalChapter, setInlineGalChapter] = useState('');
+  const [inlineGalTopic, setInlineGalTopic] = useState('');
   const [inlineGalPublished, setInlineGalPublished] = useState(true);
 
   // Learning Hub add-form & filter state
   const [hubTitle, setHubTitle] = useState('');
   const [hubTopic, setHubTopic] = useState('');
+  const [hubKind, setHubKind] = useState<'note' | 'pdf'>('note');
+  const [hubClassLevel, setHubClassLevel] = useState('');
+  const [hubSubject, setHubSubject] = useState('');
+  const [hubChapter, setHubChapter] = useState('');
+  const [hubSpecificTopic, setHubSpecificTopic] = useState('');
   const [hubSummary, setHubSummary] = useState('');
   const [hubContent, setHubContent] = useState('');
   const [hubLang, setHubLang] = useState('Hindi + English Bilingual');
@@ -177,6 +196,11 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
   const [inlineHubId, setInlineHubId] = useState<string | null>(null);
   const [inlineHubTitle, setInlineHubTitle] = useState('');
   const [inlineHubTopic, setInlineHubTopic] = useState('');
+  const [inlineHubKind, setInlineHubKind] = useState<'note' | 'pdf'>('note');
+  const [inlineHubClassLevel, setInlineHubClassLevel] = useState('');
+  const [inlineHubSubject, setInlineHubSubject] = useState('');
+  const [inlineHubChapter, setInlineHubChapter] = useState('');
+  const [inlineHubSpecificTopic, setInlineHubSpecificTopic] = useState('');
   const [inlineHubSummary, setInlineHubSummary] = useState('');
   const [inlineHubContent, setInlineHubContent] = useState('');
   const [inlineHubLang, setInlineHubLang] = useState('Hindi + English Bilingual');
@@ -212,6 +236,11 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     setStatusMessage(null);
     clearErrorBanner();
   }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    if (!isOpen || !authToken || activeTab !== 'feedback') return;
+    void refreshFeedbacksOnly(authToken);
+  }, [isOpen, authToken, activeTab]);
 
   useEffect(() => {
     if (!authToken || !adminData || savedDraftNotice) return;
@@ -253,8 +282,17 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     pendingUpdate?: DailyUpdateItem;
   }): SiteData {
     const base: SiteData = adminData || structuredClone(DEFAULT_SITE_DATA);
+    const syncedCoachingForm = coachingForm
+      ? {
+          ...coachingForm,
+          features: featuresText
+            .split('\n')
+            .map((f) => f.trim())
+            .filter(Boolean),
+        }
+      : coachingForm;
     let combined = buildSiteDataWithDraftEdits(base, {
-      coaching: coachingForm,
+      coaching: syncedCoachingForm,
       socialLinks: socialForm,
       teacher: teacherForm,
       skillsText,
@@ -360,6 +398,7 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     const draftSite = savedDraftNotice.siteData;
     setAdminData(draftSite);
     setCoachingForm(draftSite.coaching);
+    setFeaturesText((draftSite.coaching.features || []).join('\n'));
     setSocialForm(draftSite.socialLinks);
     setTeacherForm(draftSite.teacher);
     setSkillsText(
@@ -464,6 +503,7 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     data = normalizeSiteBrandData(data);
     setAdminData(data);
     setCoachingForm(data.coaching);
+    setFeaturesText((data.coaching.features || []).join('\n'));
     setSocialForm(data.socialLinks);
     setTeacherForm(data.teacher);
     setSkillsText(data.teacher.skills.join('\n'));
@@ -975,14 +1015,101 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
   }
 
   // User Feedback & Ratings Handlers
-  async function handleRefreshFeedbacks() {
-    if (!authToken) return;
+  async function refreshFeedbacksOnly(token: string) {
     setRefreshingFeedbacks(true);
-    clearErrorBanner();
     try {
-      await fetchAdminData(authToken);
+      let apiFeedbacks: FeedbackRatingItem[] = [];
+      if (token !== 'cloud-session') {
+        try {
+          const res = await fetch('/api/admin/data', {
+            headers: { 'x-admin-token': token },
+          });
+          if (res.ok) {
+            const parsed = (await res.json()) as Partial<SiteData>;
+            if (Array.isArray(parsed.feedbacks)) {
+              apiFeedbacks = parsed.feedbacks;
+            }
+          }
+        } catch {
+          // Ignore backend fetch error and fall back to cloud
+        }
+      }
+
+      let cloudFeedbacks: FeedbackRatingItem[] = [];
+      try {
+        const cloudData = await loadAllAdminSiteDataFromFirestore();
+        if (Array.isArray(cloudData.feedbacks)) {
+          cloudFeedbacks = cloudData.feedbacks;
+        }
+      } catch {
+        // Keep API feedbacks if cloud read fails
+      }
+
+      const byId = new Map<string, FeedbackRatingItem>();
+      for (const fb of apiFeedbacks) byId.set(fb.id, fb);
+      for (const fb of cloudFeedbacks) byId.set(fb.id, fb);
+      const merged = Array.from(byId.values()).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt),
+      );
+
+      setAdminData((prev) =>
+        prev
+          ? {
+              ...prev,
+              feedbacks: merged,
+              publicFeedbacks: merged.filter((f) => f.approvedForPublic === true),
+            }
+          : prev,
+      );
     } finally {
       setRefreshingFeedbacks(false);
+    }
+  }
+
+  async function handleRefreshFeedbacks() {
+    if (!authToken) return;
+    clearErrorBanner();
+    await refreshFeedbacksOnly(authToken);
+  }
+
+  async function handleToggleFeedbackApproval(id: string, approvedForPublic: boolean) {
+    if (!authToken) return;
+    const isCloudOnly = authToken === 'cloud-session';
+    if (
+      isCloudOnly &&
+      !(await ensureCloudWriterReady(() => handleToggleFeedbackApproval(id, approvedForPublic)))
+    ) {
+      return;
+    }
+
+    clearErrorBanner();
+    try {
+      if (!isCloudOnly) {
+        try {
+          await fetch(`/api/admin/feedback/${id}`, {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-admin-token': authToken,
+            },
+            body: JSON.stringify({ approvedForPublic }),
+          });
+        } catch {
+          // Proceed to cloud update
+        }
+      }
+      if (cloudUser || isCloudOnly) {
+        await updateFeedbackApprovalInCloud(id, approvedForPublic);
+      }
+      await fetchAdminData(authToken);
+      await onSiteUpdated();
+      setStatusMessage(
+        approvedForPublic
+          ? 'Feedback approved for public display.'
+          : 'Feedback hidden from public display (Admin only).',
+      );
+    } catch (err) {
+      surfaceFirebaseOrNetworkError(err, () => handleToggleFeedbackApproval(id, approvedForPublic));
     }
   }
 
@@ -1007,6 +1134,7 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
         await deleteFeedbackFromCloud(id);
       }
       await fetchAdminData(authToken);
+      await onSiteUpdated();
       setStatusMessage('Feedback entry removed.');
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, () => handleDeleteFeedback(id));
@@ -1514,8 +1642,13 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
 
     const rawHeroUrl = (coachingForm.heroMediaUrl || '').trim();
     const nextHeroUrl = rawHeroUrl ? normalizeSafeMediaOrExternalUrl(rawHeroUrl) : '';
+    const nextFeatures = featuresText
+      .split('\n')
+      .map((f) => f.trim())
+      .filter(Boolean);
     const nextCoaching: CoachingInfo = {
       ...coachingForm,
+      features: nextFeatures,
       heroMediaUrl: nextHeroUrl,
       heroMediaType:
         coachingForm.heroMediaType === 'video' || isVideoFileOrUrl(nextHeroUrl)
@@ -1682,6 +1815,10 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     setGalMediaType('image');
     setGalMediaUrl('');
     setGalThumbUrl('');
+    setGalClassLevel('');
+    setGalSubject('');
+    setGalChapter('');
+    setGalTopic('');
     setGalPublished(true);
   }
 
@@ -1697,6 +1834,10 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     setInlineGalMediaType(item.mediaType);
     setInlineGalMediaUrl(item.mediaUrl);
     setInlineGalThumbUrl(item.thumbnailUrl || '');
+    setInlineGalClassLevel(item.classLevel || '');
+    setInlineGalSubject(item.subject || '');
+    setInlineGalChapter(item.chapter || '');
+    setInlineGalTopic(item.topic || '');
     setInlineGalPublished(item.published);
   }
 
@@ -1708,7 +1849,9 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     const resolvedType: MediaType =
       galCategory === 'pdfs' || isPdfFileOrUrl(galMediaUrl)
         ? 'pdf'
-        : galCategory === 'videos' || isVideoFileOrUrl(galMediaUrl)
+        : galCategory === 'videos' ||
+            isVideoFileOrUrl(galMediaUrl) ||
+            Boolean(getYouTubeEmbedUrl(galMediaUrl))
           ? 'video'
           : galMediaType;
 
@@ -1720,6 +1863,10 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
       mediaType: resolvedType,
       mediaUrl: galMediaUrl.trim(),
       thumbnailUrl: galThumbUrl.trim() || undefined,
+      classLevel: galClassLevel.trim() || undefined,
+      subject: galSubject.trim() || undefined,
+      chapter: galChapter.trim() || undefined,
+      topic: galTopic.trim() || undefined,
       published: galPublished,
       createdAt: new Date().toISOString(),
     };
@@ -1751,6 +1898,10 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
               mediaType: resolvedType,
               mediaUrl: galMediaUrl,
               thumbnailUrl: galThumbUrl || undefined,
+              classLevel: galClassLevel.trim() || undefined,
+              subject: galSubject.trim() || undefined,
+              chapter: galChapter.trim() || undefined,
+              topic: galTopic.trim() || undefined,
               published: galPublished,
             }),
           });
@@ -1800,7 +1951,9 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     const resolvedType: MediaType =
       inlineGalCategory === 'pdfs' || isPdfFileOrUrl(inlineGalMediaUrl)
         ? 'pdf'
-        : inlineGalCategory === 'videos' || isVideoFileOrUrl(inlineGalMediaUrl)
+        : inlineGalCategory === 'videos' ||
+            isVideoFileOrUrl(inlineGalMediaUrl) ||
+            Boolean(getYouTubeEmbedUrl(inlineGalMediaUrl))
           ? 'video'
           : inlineGalMediaType;
 
@@ -1813,6 +1966,10 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
       mediaType: resolvedType,
       mediaUrl: inlineGalMediaUrl.trim(),
       thumbnailUrl: inlineGalThumbUrl.trim() || undefined,
+      classLevel: inlineGalClassLevel.trim() || undefined,
+      subject: inlineGalSubject.trim() || undefined,
+      chapter: inlineGalChapter.trim() || undefined,
+      topic: inlineGalTopic.trim() || undefined,
       published: inlineGalPublished,
       createdAt: existingItem?.createdAt || new Date().toISOString(),
     };
@@ -1844,6 +2001,10 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
               mediaType: resolvedType,
               mediaUrl: inlineGalMediaUrl,
               thumbnailUrl: inlineGalThumbUrl || undefined,
+              classLevel: inlineGalClassLevel.trim(),
+              subject: inlineGalSubject.trim(),
+              chapter: inlineGalChapter.trim(),
+              topic: inlineGalTopic.trim(),
               published: inlineGalPublished,
             }),
           });
@@ -1954,6 +2115,11 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
   function resetHubForm() {
     setHubTitle('');
     setHubTopic('');
+    setHubKind('note');
+    setHubClassLevel('');
+    setHubSubject('');
+    setHubChapter('');
+    setHubSpecificTopic('');
     setHubSummary('');
     setHubContent('');
     setHubLang('Hindi + English Bilingual');
@@ -1971,6 +2137,11 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     setInlineHubId(resource.id);
     setInlineHubTitle(resource.title);
     setInlineHubTopic(resource.topicArea);
+    setInlineHubKind(resource.resourceKind === 'pdf' ? 'pdf' : 'note');
+    setInlineHubClassLevel(resource.classLevel || '');
+    setInlineHubSubject(resource.subject || '');
+    setInlineHubChapter(resource.chapter || '');
+    setInlineHubSpecificTopic(resource.topic || '');
     setInlineHubSummary(resource.summary);
     setInlineHubContent(resource.content);
     setInlineHubLang(resource.languageNote);
@@ -1987,16 +2158,18 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
 
     const cleanPdfUrl = hubPdfUrl.trim() || undefined;
     const cleanPdfName = hubPdfName.trim() || undefined;
+    const resolvedTopicArea = hubTopic.trim() || hubSubject.trim() || 'General';
     const draftResource: LearningResource = {
       id: `hub-${crypto.randomUUID().slice(0, 8)}`,
       title: hubTitle.trim(),
-      topicArea: hubTopic.trim(),
-      summary:
-        hubSummary.trim() ||
-        (cleanPdfUrl ? 'Downloadable PDF study guide and reference notes.' : ''),
-      content:
-        hubContent.trim() ||
-        (cleanPdfUrl ? 'Open or download the attached PDF document below to study this topic.' : ''),
+      topicArea: resolvedTopicArea,
+      resourceKind: hubKind,
+      classLevel: hubClassLevel.trim() || undefined,
+      subject: hubSubject.trim() || undefined,
+      chapter: hubChapter.trim() || undefined,
+      topic: hubSpecificTopic.trim() || undefined,
+      summary: hubSummary.trim(),
+      content: hubContent.trim(),
       languageNote: hubLang.trim() || 'Hindi + English Bilingual',
       keyFormulas: hubFormulasText
         .split('\n')
@@ -2009,7 +2182,7 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     };
     const validation = validateLearningResourceInput(draftResource);
     if (!validation.valid) {
-      setErrorMessage(validation.error || 'Please fill all required Learning Hub fields.');
+      setErrorMessage(validation.error || 'Please fill all required Notes / PDF fields.');
       setErrorHint(null);
       return;
     }
@@ -2029,11 +2202,16 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
               'x-admin-token': authToken,
             },
             body: JSON.stringify({
-              title: hubTitle,
-              topicArea: hubTopic,
-              summary: hubSummary,
-              content: hubContent,
-              languageNote: hubLang,
+              title: draftResource.title,
+              topicArea: draftResource.topicArea,
+              resourceKind: draftResource.resourceKind,
+              classLevel: draftResource.classLevel,
+              subject: draftResource.subject,
+              chapter: draftResource.chapter,
+              topic: draftResource.topic,
+              summary: draftResource.summary,
+              content: draftResource.content,
+              languageNote: draftResource.languageNote,
               keyFormulas: draftResource.keyFormulas,
               pdfUrl: hubPdfUrl,
               pdfName: hubPdfName,
@@ -2042,7 +2220,7 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
           });
           const body = (await res.json()) as { resource?: LearningResource; error?: string };
           if (!res.ok) {
-            setErrorMessage(body.error || 'Unable to save Learning Hub guide.');
+            setErrorMessage(body.error || 'Unable to save study note / PDF.');
             return;
           }
           if (body.resource) resourceToSync = body.resource;
@@ -2061,8 +2239,8 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
       setHasLocalPendingDraft(false);
       setStatusMessage(
         cloudUser || isCloudOnly
-          ? 'Study guide / PDF published LIVE everywhere!'
-          : 'Study guide saved locally. Connect Cloud Sync above to publish everywhere.',
+          ? 'Study note / PDF published LIVE everywhere!'
+          : 'Study note / PDF saved locally. Connect Cloud Sync above to publish everywhere.',
       );
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, executeSaveNewHubResource, {
@@ -2083,10 +2261,16 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     const isCloudOnly = authToken === 'cloud-session';
     if (isCloudOnly && !(await ensureCloudWriterReady(() => saveInlineHubEdit(id)))) return;
 
+    const resolvedTopicArea = inlineHubTopic.trim() || inlineHubSubject.trim() || 'General';
     const nextResource: LearningResource = {
       id,
       title: inlineHubTitle.trim(),
-      topicArea: inlineHubTopic.trim(),
+      topicArea: resolvedTopicArea,
+      resourceKind: inlineHubKind,
+      classLevel: inlineHubClassLevel.trim() || undefined,
+      subject: inlineHubSubject.trim() || undefined,
+      chapter: inlineHubChapter.trim() || undefined,
+      topic: inlineHubSpecificTopic.trim() || undefined,
       summary: inlineHubSummary.trim(),
       content: inlineHubContent.trim(),
       languageNote: inlineHubLang.trim() || 'Hindi + English Bilingual',
@@ -2101,7 +2285,7 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     };
     const validation = validateLearningResourceInput(nextResource);
     if (!validation.valid) {
-      setErrorMessage(validation.error || 'Please fill all required Learning Hub fields.');
+      setErrorMessage(validation.error || 'Please fill all required Notes / PDF fields.');
       setErrorHint(null);
       return;
     }
@@ -2121,8 +2305,13 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
               'x-admin-token': authToken,
             },
             body: JSON.stringify({
-              title: inlineHubTitle,
-              topicArea: inlineHubTopic,
+              title: nextResource.title,
+              topicArea: nextResource.topicArea,
+              resourceKind: nextResource.resourceKind,
+              classLevel: inlineHubClassLevel.trim(),
+              subject: inlineHubSubject.trim(),
+              chapter: inlineHubChapter.trim(),
+              topic: inlineHubSpecificTopic.trim(),
               summary: inlineHubSummary,
               content: inlineHubContent,
               languageNote: inlineHubLang,
@@ -2252,13 +2441,22 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
       <div className="w-full max-w-5xl max-h-[92vh] bg-[#111318] rounded-2xl border border-zinc-800 shadow-2xl flex flex-col overflow-hidden text-slate-100">
         {/* Top Admin Bar */}
         <div className="px-5 sm:px-6 py-4 border-b border-zinc-800 bg-[#09090B] flex items-center justify-between gap-4">
-          <div>
-            <h2 id="admin-panel-heading" className="text-lg sm:text-xl font-bold text-white">
-              Advice Coaching Classes — Admin Dashboard
-            </h2>
-            <p className="text-xs text-slate-400">
-              Manage Daily Updates, User Feedback &amp; Ratings, teacher profile, gallery media, and Learning Hub notes.
-            </p>
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/logo.png"
+              alt="Advice Coaching Classes Logo"
+              width={40}
+              height={40}
+              className="w-10 h-10 rounded-full object-contain shrink-0"
+            />
+            <div className="min-w-0">
+              <h2 id="admin-panel-heading" className="text-lg sm:text-xl font-bold text-white truncate">
+                Advice Coaching Classes — Admin Dashboard
+              </h2>
+              <p className="text-xs text-slate-400">
+                Manage Daily Updates, User Feedback &amp; Ratings, teacher profile, gallery media, and Learning Hub notes.
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             {authToken && (
@@ -2345,18 +2543,18 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
               <div className="flex flex-wrap gap-2 pb-5 border-b border-zinc-800 mb-6">
                 {(
                   [
-                    { id: 'coaching', label: 'Coaching & Hero Media' },
+                    { id: 'coaching', label: 'Coaching, Features & Links' },
                     { id: 'teacher', label: 'Teacher Profile' },
                     { id: 'photos', label: 'Photo Descriptions' },
+                    { id: 'gallery', label: 'Photos, Videos & PDFs' },
+                    { id: 'hub', label: 'Notes & Study PDFs' },
                     {
                       id: 'updates',
                       label: `Daily Updates (${adminData?.dailyUpdates?.length || 0})`,
                     },
-                    { id: 'gallery', label: 'Photos, Videos & PDFs' },
-                    { id: 'hub', label: 'Learning Hub & PDFs' },
                     {
                       id: 'feedback',
-                      label: `User Feedback & Ratings (${adminData?.feedbacks?.length || 0})`,
+                      label: `Feedback & Ratings (${adminData?.feedbacks?.length || 0})`,
                     },
                   ] as const
                 ).map((tab) => (
@@ -2648,6 +2846,20 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
                         onChange={(e) =>
                           setCoachingForm({ ...coachingForm, aboutDescription: e.target.value })
                         }
+                        placeholder="Describe your institute (leave blank to hide the About section)"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label htmlFor="admin-coaching-features" className={LABEL_CLASS}>
+                        Coaching Features (one per line — leave blank to hide Features section)
+                      </label>
+                      <textarea
+                        id="admin-coaching-features"
+                        rows={4}
+                        value={featuresText}
+                        onChange={(e) => setFeaturesText(e.target.value)}
+                        placeholder={'Small disciplined batches\nChapter-wise Class 12 English Notes\nWeekly practice tests'}
                         className={INPUT_CLASS}
                       />
                     </div>
@@ -3369,14 +3581,101 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
 
                       <div className="md:col-span-2">
                         <label htmlFor="admin-gal-caption" className={LABEL_CLASS}>
-                          Caption
+                          Custom Photo / Video Description (Optional — not prefilled)
                         </label>
                         <input
                           id="admin-gal-caption"
                           type="text"
                           value={galCaption}
                           onChange={(e) => setGalCaption(e.target.value)}
-                          placeholder="Short description shown below the photo, video, or PDF"
+                          placeholder="Leave blank or write custom description"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="admin-gal-class" className={LABEL_CLASS}>
+                          Class (Optional)
+                        </label>
+                        <select
+                          id="admin-gal-class"
+                          value={galClassLevel}
+                          onChange={(e) => setGalClassLevel(e.target.value)}
+                          className={INPUT_CLASS}
+                        >
+                          <option value="">Any / Not specified</option>
+                          {CLASS_LEVEL_OPTIONS.map((cls) => (
+                            <option key={cls} value={cls}>
+                              {cls}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor="admin-gal-subject" className={LABEL_CLASS}>
+                          Subject (Optional)
+                        </label>
+                        <input
+                          id="admin-gal-subject"
+                          type="text"
+                          value={galSubject}
+                          onChange={(e) => setGalSubject(e.target.value)}
+                          placeholder="e.g. English, Mathematics, Physics"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="admin-gal-chapter" className={LABEL_CLASS}>
+                          Chapter (Optional — or select Class 12 English preset below)
+                        </label>
+                        <input
+                          id="admin-gal-chapter"
+                          type="text"
+                          value={galChapter}
+                          onChange={(e) => setGalChapter(e.target.value)}
+                          placeholder="e.g. Prose Ch 1: Indian Civilization and Culture"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="admin-gal-c12eng" className={LABEL_CLASS}>
+                          Quick Preset: Class 12 English Chapter
+                        </label>
+                        <select
+                          id="admin-gal-c12eng"
+                          value=""
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) return;
+                            setGalClassLevel('Class 12');
+                            setGalSubject('English');
+                            setGalChapter(val);
+                            if (!galTitle.trim()) setGalTitle(val);
+                          }}
+                          className={INPUT_CLASS}
+                        >
+                          <option value="">Choose a Class 12 English chapter to autofill...</option>
+                          {CLASS_12_ENGLISH_CHAPTERS.map((ch) => (
+                            <option key={ch} value={ch}>
+                              {ch}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <label htmlFor="admin-gal-topic" className={LABEL_CLASS}>
+                          Topic (Optional)
+                        </label>
+                        <input
+                          id="admin-gal-topic"
+                          type="text"
+                          value={galTopic}
+                          onChange={(e) => setGalTopic(e.target.value)}
+                          placeholder="Specific topic or lecture focus"
                           className={INPUT_CLASS}
                         />
                       </div>
@@ -3732,6 +4031,64 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
                                             />
                                           </div>
                                         )}
+
+                                        <div>
+                                          <label htmlFor={`inline-gal-class-${item.id}`} className={LABEL_CLASS}>
+                                            Class (Optional)
+                                          </label>
+                                          <select
+                                            id={`inline-gal-class-${item.id}`}
+                                            value={inlineGalClassLevel}
+                                            onChange={(e) => setInlineGalClassLevel(e.target.value)}
+                                            className={INPUT_CLASS}
+                                          >
+                                            <option value="">Any / Not specified</option>
+                                            {CLASS_LEVEL_OPTIONS.map((cls) => (
+                                              <option key={cls} value={cls}>
+                                                {cls}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        </div>
+
+                                        <div>
+                                          <label htmlFor={`inline-gal-subject-${item.id}`} className={LABEL_CLASS}>
+                                            Subject (Optional)
+                                          </label>
+                                          <input
+                                            id={`inline-gal-subject-${item.id}`}
+                                            type="text"
+                                            value={inlineGalSubject}
+                                            onChange={(e) => setInlineGalSubject(e.target.value)}
+                                            className={INPUT_CLASS}
+                                          />
+                                        </div>
+
+                                        <div>
+                                          <label htmlFor={`inline-gal-chapter-${item.id}`} className={LABEL_CLASS}>
+                                            Chapter (Optional)
+                                          </label>
+                                          <input
+                                            id={`inline-gal-chapter-${item.id}`}
+                                            type="text"
+                                            value={inlineGalChapter}
+                                            onChange={(e) => setInlineGalChapter(e.target.value)}
+                                            className={INPUT_CLASS}
+                                          />
+                                        </div>
+
+                                        <div>
+                                          <label htmlFor={`inline-gal-topic-${item.id}`} className={LABEL_CLASS}>
+                                            Topic (Optional)
+                                          </label>
+                                          <input
+                                            id={`inline-gal-topic-${item.id}`}
+                                            type="text"
+                                            value={inlineGalTopic}
+                                            onChange={(e) => setInlineGalTopic(e.target.value)}
+                                            className={INPUT_CLASS}
+                                          />
+                                        </div>
                                       </div>
 
                                       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -3864,20 +4221,107 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
                           type="text"
                           value={hubTitle}
                           onChange={(e) => setHubTitle(e.target.value)}
-                          placeholder="e.g. Trigonometry Ratios Sheet"
+                          placeholder="e.g. Indian Civilization and Culture Summary"
                           className={INPUT_CLASS}
                         />
                       </div>
                       <div>
-                        <label htmlFor="admin-hub-topic" className={LABEL_CLASS}>
-                          Topic Area
+                        <label htmlFor="admin-hub-kind" className={LABEL_CLASS}>
+                          Resource Section
+                        </label>
+                        <select
+                          id="admin-hub-kind"
+                          value={hubKind}
+                          onChange={(e) => setHubKind(e.target.value as 'note' | 'pdf')}
+                          className={INPUT_CLASS}
+                        >
+                          <option value="note">Study Note (with optional attached PDF)</option>
+                          <option value="pdf">PDF Sheet Only</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="admin-hub-class" className={LABEL_CLASS}>
+                          Class (Optional)
+                        </label>
+                        <select
+                          id="admin-hub-class"
+                          value={hubClassLevel}
+                          onChange={(e) => setHubClassLevel(e.target.value)}
+                          className={INPUT_CLASS}
+                        >
+                          <option value="">Any / Not specified</option>
+                          {CLASS_LEVEL_OPTIONS.map((cls) => (
+                            <option key={cls} value={cls}>
+                              {cls}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="admin-hub-subject" className={LABEL_CLASS}>
+                          Subject
                         </label>
                         <input
-                          id="admin-hub-topic"
+                          id="admin-hub-subject"
                           type="text"
-                          value={hubTopic}
-                          onChange={(e) => setHubTopic(e.target.value)}
-                          placeholder="e.g. Mathematics"
+                          value={hubSubject || hubTopic}
+                          onChange={(e) => {
+                            setHubSubject(e.target.value);
+                            setHubTopic(e.target.value);
+                          }}
+                          placeholder="e.g. English, Mathematics, Science"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="admin-hub-chapter" className={LABEL_CLASS}>
+                          Chapter
+                        </label>
+                        <input
+                          id="admin-hub-chapter"
+                          type="text"
+                          value={hubChapter}
+                          onChange={(e) => setHubChapter(e.target.value)}
+                          placeholder="e.g. Prose Ch 1: Indian Civilization and Culture"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="admin-hub-c12eng" className={LABEL_CLASS}>
+                          Quick Preset: Class 12 English — Chapter-Wise
+                        </label>
+                        <select
+                          id="admin-hub-c12eng"
+                          value=""
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) return;
+                            setHubClassLevel('Class 12');
+                            setHubSubject('English');
+                            setHubTopic('English');
+                            setHubChapter(val);
+                            if (!hubTitle.trim()) setHubTitle(val);
+                          }}
+                          className={INPUT_CLASS}
+                        >
+                          <option value="">Autofill a Class 12 English chapter...</option>
+                          {CLASS_12_ENGLISH_CHAPTERS.map((ch) => (
+                            <option key={ch} value={ch}>
+                              {ch}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="md:col-span-2">
+                        <label htmlFor="admin-hub-specific-topic" className={LABEL_CLASS}>
+                          Topic Focus (Optional)
+                        </label>
+                        <input
+                          id="admin-hub-specific-topic"
+                          type="text"
+                          value={hubSpecificTopic}
+                          onChange={(e) => setHubSpecificTopic(e.target.value)}
+                          placeholder="e.g. Summary, Q&A, Objective Questions, Grammar Rules"
                           className={INPUT_CLASS}
                         />
                       </div>
@@ -4120,16 +4564,87 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
                                         </div>
                                         <div>
                                           <label
+                                            htmlFor={`inline-hub-kind-${resItem.id}`}
+                                            className={LABEL_CLASS}
+                                          >
+                                            Section
+                                          </label>
+                                          <select
+                                            id={`inline-hub-kind-${resItem.id}`}
+                                            value={inlineHubKind}
+                                            onChange={(e) => setInlineHubKind(e.target.value as 'note' | 'pdf')}
+                                            className={INPUT_CLASS}
+                                          >
+                                            <option value="note">Study Note</option>
+                                            <option value="pdf">PDF Sheet Only</option>
+                                          </select>
+                                        </div>
+                                        <div>
+                                          <label
+                                            htmlFor={`inline-hub-class-${resItem.id}`}
+                                            className={LABEL_CLASS}
+                                          >
+                                            Class
+                                          </label>
+                                          <select
+                                            id={`inline-hub-class-${resItem.id}`}
+                                            value={inlineHubClassLevel}
+                                            onChange={(e) => setInlineHubClassLevel(e.target.value)}
+                                            className={INPUT_CLASS}
+                                          >
+                                            <option value="">Any / Not specified</option>
+                                            {CLASS_LEVEL_OPTIONS.map((cls) => (
+                                              <option key={cls} value={cls}>
+                                                {cls}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        </div>
+                                        <div>
+                                          <label
                                             htmlFor={`inline-hub-topic-${resItem.id}`}
                                             className={LABEL_CLASS}
                                           >
-                                            Topic Area
+                                            Subject / Topic Area
                                           </label>
                                           <input
                                             id={`inline-hub-topic-${resItem.id}`}
                                             type="text"
-                                            value={inlineHubTopic}
-                                            onChange={(e) => setInlineHubTopic(e.target.value)}
+                                            value={inlineHubSubject || inlineHubTopic}
+                                            onChange={(e) => {
+                                              setInlineHubSubject(e.target.value);
+                                              setInlineHubTopic(e.target.value);
+                                            }}
+                                            className={INPUT_CLASS}
+                                          />
+                                        </div>
+                                        <div>
+                                          <label
+                                            htmlFor={`inline-hub-chapter-${resItem.id}`}
+                                            className={LABEL_CLASS}
+                                          >
+                                            Chapter
+                                          </label>
+                                          <input
+                                            id={`inline-hub-chapter-${resItem.id}`}
+                                            type="text"
+                                            value={inlineHubChapter}
+                                            onChange={(e) => setInlineHubChapter(e.target.value)}
+                                            className={INPUT_CLASS}
+                                          />
+                                        </div>
+                                        <div>
+                                          <label
+                                            htmlFor={`inline-hub-spec-topic-${resItem.id}`}
+                                            className={LABEL_CLASS}
+                                          >
+                                            Topic Focus
+                                          </label>
+                                          <input
+                                            id={`inline-hub-spec-topic-${resItem.id}`}
+                                            type="text"
+                                            value={inlineHubSpecificTopic}
+                                            onChange={(e) => setInlineHubSpecificTopic(e.target.value)}
                                             className={INPUT_CLASS}
                                           />
                                         </div>
@@ -4291,10 +4806,11 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
                 </div>
               )}
 
-              {/* Tab 6: User Feedback & Ratings (Private Admin Review) */}
+              {/* Tab 6: User Feedback & Ratings (Admin Review + Public Approval) */}
               {activeTab === 'feedback' && (
                 <AdminFeedbackTab
                   feedbacks={adminData?.feedbacks || []}
+                  onToggleApproval={handleToggleFeedbackApproval}
                   onDeleteFeedback={handleDeleteFeedback}
                   onRefreshFeedbacks={handleRefreshFeedbacks}
                   refreshing={refreshingFeedbacks}

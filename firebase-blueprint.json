@@ -2,16 +2,17 @@
   "entities": {
     "CoachingInfo": {
       "title": "CoachingInfo",
-      "description": "Public institute branding, welcome copy, location, contact details, and hero media.",
+      "description": "Public institute branding, welcome copy, features, location, contact details, and hero media.",
       "type": "object",
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "tagline": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "welcomeHeadline": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "welcomeHeadline": { "type": "string", "maxLength": 240 },
         "welcomeSubtitle": { "type": "string", "maxLength": 600 },
         "aboutHeading": { "type": "string", "maxLength": 200 },
         "aboutDescription": { "type": "string", "maxLength": 3000 },
         "classesRangeText": { "type": "string", "maxLength": 300 },
+        "features": { "type": "array" },
         "address": { "type": "string", "minLength": 1, "maxLength": 300 },
         "googleMapsUrl": { "type": "string", "minLength": 1, "maxLength": 600 },
         "phone": { "type": "string", "maxLength": 80 },
@@ -30,10 +31,10 @@
       "description": "Coaching social media profile URLs editable from the Admin Panel.",
       "type": "object",
       "properties": {
-        "whatsapp": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "instagram": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "facebook": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "youtube": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "whatsapp": { "type": "string", "maxLength": 500 },
+        "instagram": { "type": "string", "maxLength": 500 },
+        "facebook": { "type": "string", "maxLength": 500 },
+        "youtube": { "type": "string", "maxLength": 500 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["whatsapp", "instagram", "facebook", "youtube", "updatedAt"]
@@ -47,19 +48,19 @@
         "roleTitle": { "type": "string", "maxLength": 200 },
         "photoUrl": { "type": "string", "maxLength": 800000 },
         "photoCaption": { "type": "string", "maxLength": 500 },
-        "introduction": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "introduction": { "type": "string", "maxLength": 3000 },
         "qualifications": { "type": "string", "minLength": 1, "maxLength": 400 },
         "experience": { "type": "string", "minLength": 1, "maxLength": 400 },
         "skills": { "type": "array" },
-        "classesTaught": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "classesTaught": { "type": "string", "maxLength": 200 },
         "subjectsTaught": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["name", "introduction", "qualifications", "experience", "classesTaught", "updatedAt"]
+      "required": ["name", "qualifications", "experience", "updatedAt"]
     },
     "GalleryItem": {
       "title": "GalleryItem",
-      "description": "Coaching photo, video, or PDF item displayed in the gallery.",
+      "description": "Coaching photo, video, or PDF item displayed in Gallery, Video, or PDF sections.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -69,6 +70,10 @@
         "mediaType": { "type": "string", "enum": ["image", "video", "pdf"] },
         "mediaUrl": { "type": "string", "minLength": 1, "maxLength": 800000 },
         "thumbnailUrl": { "type": "string", "maxLength": 800000 },
+        "classLevel": { "type": "string", "maxLength": 60 },
+        "subject": { "type": "string", "maxLength": 80 },
+        "chapter": { "type": "string", "maxLength": 160 },
+        "topic": { "type": "string", "maxLength": 160 },
         "published": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -77,12 +82,17 @@
     },
     "LearningResource": {
       "title": "LearningResource",
-      "description": "Bilingual study note, formula summary, or downloadable PDF in Advice Coaching Classes Learning Hub.",
+      "description": "Class/chapter/topic-indexed study note or downloadable PDF for Advice Coaching Classes.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
         "topicArea": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "resourceKind": { "type": "string", "enum": ["note", "pdf"] },
+        "classLevel": { "type": "string", "maxLength": 60 },
+        "subject": { "type": "string", "maxLength": 80 },
+        "chapter": { "type": "string", "maxLength": 160 },
+        "topic": { "type": "string", "maxLength": 160 },
         "summary": { "type": "string", "maxLength": 1000 },
         "content": { "type": "string", "maxLength": 12000 },
         "languageNote": { "type": "string", "maxLength": 120 },
@@ -114,18 +124,20 @@
     },
     "FeedbackRating": {
       "title": "FeedbackRating",
-      "description": "User rating and feedback keyed by deterministic SHA-256 hash of normalized lowercase email to enforce one submission per email and isolate PII to Admins only.",
+      "description": "Visitor 1-5 star rating, name, optional predefined suggestions, and optional written feedback; hidden from public view unless explicitly approved by verified Admin.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "email": { "type": "string", "minLength": 5, "maxLength": 160, "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]{2,}$" },
-        "emailHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "emailHash": { "type": "string", "maxLength": 128 },
         "rating": { "type": "integer" },
-        "feedback": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "suggestions": { "type": "array" },
+        "feedback": { "type": "string", "maxLength": 2000 },
+        "approvedForPublic": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "fullName", "email", "emailHash", "rating", "feedback", "createdAt"]
+      "required": ["id", "fullName", "rating", "createdAt"]
     },
     "AdminUser": {
       "title": "AdminUser",
@@ -158,15 +170,15 @@
     },
     "/learningHubItems/{itemId}": {
       "schema": { "$ref": "#/entities/LearningResource" },
-      "description": "Published and draft study resources and PDFs in the Learning Hub."
+      "description": "Published and draft study notes and PDFs."
     },
     "/dailyUpdates/{updateId}": {
       "schema": { "$ref": "#/entities/DailyUpdate" },
       "description": "Chronological coaching daily updates with optional photos, videos, or PDFs."
     },
-    "/feedbackRatings/{emailHash}": {
+    "/feedbackRatings/{feedbackId}": {
       "schema": { "$ref": "#/entities/FeedbackRating" },
-      "description": "Private user feedback and 1-5 star ratings readable and deletable only by verified Admins; one creation allowed per normalized email hash."
+      "description": "Visitor feedback and 1-5 star ratings readable only by verified Admins unless approvedForPublic is true and PII fields are absent."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },

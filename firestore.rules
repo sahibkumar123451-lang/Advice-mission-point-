@@ -47,7 +47,7 @@ service cloud.firestore {
       return data.keys().hasAll(['name', 'tagline', 'address', 'googleMapsUrl', 'updatedAt']) &&
         data.keys().hasOnly([
           'name', 'tagline', 'welcomeHeadline', 'welcomeSubtitle',
-          'aboutHeading', 'aboutDescription', 'classesRangeText',
+          'aboutHeading', 'aboutDescription', 'classesRangeText', 'features',
           'address', 'googleMapsUrl', 'phone', 'email', 'officeHours',
           'heroMediaUrl', 'heroMediaType', 'heroCaptionTitle', 'heroCaptionText', 'updatedAt'
         ]) &&
@@ -58,6 +58,10 @@ service cloud.firestore {
         (!('aboutHeading' in data) || (data.aboutHeading is string && data.aboutHeading.size() <= 200)) &&
         (!('aboutDescription' in data) || (data.aboutDescription is string && data.aboutDescription.size() <= 3000)) &&
         (!('classesRangeText' in data) || (data.classesRangeText is string && data.classesRangeText.size() <= 300)) &&
+        (!('features' in data) || (
+          data.features is list && data.features.size() <= 20 &&
+          (data.features.size() == 0 || (data.features[0] is string && data.features[0].size() <= 200))
+        )) &&
         data.address is string && data.address.size() >= 1 && data.address.size() <= 300 &&
         data.googleMapsUrl is string && data.googleMapsUrl.size() >= 1 && data.googleMapsUrl.size() <= 600 &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 80)) &&
@@ -73,15 +77,15 @@ service cloud.firestore {
     function isValidSocialLinks(data) {
       return data.keys().hasAll(['whatsapp', 'instagram', 'facebook', 'youtube', 'updatedAt']) &&
         data.keys().hasOnly(['whatsapp', 'instagram', 'facebook', 'youtube', 'updatedAt']) &&
-        data.whatsapp is string && data.whatsapp.size() >= 1 && data.whatsapp.size() <= 500 &&
-        data.instagram is string && data.instagram.size() >= 1 && data.instagram.size() <= 500 &&
-        data.facebook is string && data.facebook.size() >= 1 && data.facebook.size() <= 500 &&
-        data.youtube is string && data.youtube.size() >= 1 && data.youtube.size() <= 500 &&
+        data.whatsapp is string && data.whatsapp.size() <= 500 &&
+        data.instagram is string && data.instagram.size() <= 500 &&
+        data.facebook is string && data.facebook.size() <= 500 &&
+        data.youtube is string && data.youtube.size() <= 500 &&
         data.updatedAt is timestamp;
     }
 
     function isValidTeacherProfile(data) {
-      return data.keys().hasAll(['name', 'introduction', 'qualifications', 'experience', 'classesTaught', 'updatedAt']) &&
+      return data.keys().hasAll(['name', 'qualifications', 'experience', 'updatedAt']) &&
         data.keys().hasOnly([
           'name', 'roleTitle', 'photoUrl', 'photoCaption', 'introduction',
           'qualifications', 'experience', 'skills',
@@ -91,10 +95,10 @@ service cloud.firestore {
         (!('roleTitle' in data) || (data.roleTitle is string && data.roleTitle.size() <= 200)) &&
         (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 800000)) &&
         (!('photoCaption' in data) || (data.photoCaption is string && data.photoCaption.size() <= 500)) &&
-        data.introduction is string && data.introduction.size() >= 1 && data.introduction.size() <= 3000 &&
+        (!('introduction' in data) || (data.introduction is string && data.introduction.size() <= 3000)) &&
         data.qualifications is string && data.qualifications.size() >= 1 && data.qualifications.size() <= 400 &&
         data.experience is string && data.experience.size() >= 1 && data.experience.size() <= 400 &&
-        data.classesTaught is string && data.classesTaught.size() >= 1 && data.classesTaught.size() <= 200 &&
+        (!('classesTaught' in data) || (data.classesTaught is string && data.classesTaught.size() <= 200)) &&
         (!('skills' in data) || (
           data.skills is list && data.skills.size() <= 25 &&
           (data.skills.size() == 0 || (data.skills[0] is string && data.skills[0].size() <= 160))
@@ -110,7 +114,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'title', 'category', 'mediaType', 'mediaUrl', 'published', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'id', 'title', 'caption', 'category', 'mediaType',
-          'mediaUrl', 'thumbnailUrl', 'published', 'createdAt', 'updatedAt'
+          'mediaUrl', 'thumbnailUrl', 'classLevel', 'subject', 'chapter', 'topic',
+          'published', 'createdAt', 'updatedAt'
         ]) &&
         data.id == itemId &&
         isValidId(data.id) &&
@@ -120,6 +125,10 @@ service cloud.firestore {
         data.mediaType in ['image', 'video', 'pdf'] &&
         data.mediaUrl is string && data.mediaUrl.size() >= 1 && data.mediaUrl.size() <= 800000 &&
         (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 800000)) &&
+        (!('classLevel' in data) || (data.classLevel is string && data.classLevel.size() <= 60)) &&
+        (!('subject' in data) || (data.subject is string && data.subject.size() <= 80)) &&
+        (!('chapter' in data) || (data.chapter is string && data.chapter.size() <= 160)) &&
+        (!('topic' in data) || (data.topic is string && data.topic.size() <= 160)) &&
         data.published is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -128,13 +137,18 @@ service cloud.firestore {
     function isValidLearningResource(data, itemId) {
       return data.keys().hasAll(['id', 'title', 'topicArea', 'published', 'updatedAt']) &&
         data.keys().hasOnly([
-          'id', 'title', 'topicArea', 'summary', 'content',
-          'languageNote', 'keyFormulas', 'pdfUrl', 'pdfName', 'published', 'updatedAt'
+          'id', 'title', 'topicArea', 'resourceKind', 'classLevel', 'subject', 'chapter', 'topic',
+          'summary', 'content', 'languageNote', 'keyFormulas', 'pdfUrl', 'pdfName', 'published', 'updatedAt'
         ]) &&
         data.id == itemId &&
         isValidId(data.id) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
         data.topicArea is string && data.topicArea.size() >= 1 && data.topicArea.size() <= 120 &&
+        (!('resourceKind' in data) || data.resourceKind in ['note', 'pdf']) &&
+        (!('classLevel' in data) || (data.classLevel is string && data.classLevel.size() <= 60)) &&
+        (!('subject' in data) || (data.subject is string && data.subject.size() <= 80)) &&
+        (!('chapter' in data) || (data.chapter is string && data.chapter.size() <= 160)) &&
+        (!('topic' in data) || (data.topic is string && data.topic.size() <= 160)) &&
         (!('summary' in data) || (data.summary is string && data.summary.size() <= 1000)) &&
         (!('content' in data) || (data.content is string && data.content.size() <= 12000)) &&
         (!('languageNote' in data) || (data.languageNote is string && data.languageNote.size() <= 120)) &&
@@ -167,18 +181,24 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidFeedbackRating(data, emailHash) {
-      return data.keys().hasAll(['id', 'fullName', 'email', 'emailHash', 'rating', 'feedback', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'fullName', 'email', 'emailHash', 'rating', 'feedback', 'createdAt']) &&
-        emailHash.size() == 64 &&
-        emailHash.matches('^[a-f0-9]{64}$') &&
-        data.id == emailHash &&
-        data.emailHash == emailHash &&
+    function isValidFeedbackRating(data, feedbackId) {
+      return data.keys().hasAll(['id', 'fullName', 'rating', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'fullName', 'email', 'emailHash',
+          'rating', 'suggestions', 'feedback', 'approvedForPublic', 'createdAt'
+        ]) &&
+        isValidId(feedbackId) &&
+        data.id == feedbackId &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
-        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
-        data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]{2,}$') &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('emailHash' in data) || (data.emailHash is string && data.emailHash.size() <= 128)) &&
         data.rating is int && data.rating >= 1 && data.rating <= 5 &&
-        data.feedback is string && data.feedback.size() >= 5 && data.feedback.size() <= 2000 &&
+        (!('suggestions' in data) || (
+          data.suggestions is list && data.suggestions.size() <= 10 &&
+          (data.suggestions.size() == 0 || (data.suggestions[0] is string && data.suggestions[0].size() <= 120))
+        )) &&
+        (!('feedback' in data) || (data.feedback is string && data.feedback.size() <= 2000)) &&
+        (!('approvedForPublic' in data) || data.approvedForPublic is bool) &&
         data.createdAt is timestamp;
     }
 
@@ -215,7 +235,7 @@ service cloud.firestore {
         isValidCoachingInfo(incoming()) && incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'tagline', 'welcomeHeadline', 'welcomeSubtitle',
-          'aboutHeading', 'aboutDescription', 'classesRangeText',
+          'aboutHeading', 'aboutDescription', 'classesRangeText', 'features',
           'address', 'googleMapsUrl', 'phone', 'email', 'officeHours',
           'heroMediaUrl', 'heroMediaType', 'heroCaptionTitle', 'heroCaptionText', 'updatedAt'
         ]);
@@ -261,7 +281,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'caption', 'category', 'mediaType',
-          'mediaUrl', 'thumbnailUrl', 'published', 'updatedAt'
+          'mediaUrl', 'thumbnailUrl', 'classLevel', 'subject', 'chapter', 'topic',
+          'published', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(itemId);
     }
@@ -276,8 +297,8 @@ service cloud.firestore {
         isValidLearningResource(incoming(), itemId) &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'topicArea', 'summary', 'content',
-          'languageNote', 'keyFormulas', 'pdfUrl', 'pdfName', 'published', 'updatedAt'
+          'title', 'topicArea', 'resourceKind', 'classLevel', 'subject', 'chapter', 'topic',
+          'summary', 'content', 'languageNote', 'keyFormulas', 'pdfUrl', 'pdfName', 'published', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(itemId);
     }
@@ -300,14 +321,22 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(updateId);
     }
 
-    match /feedbackRatings/{emailHash} {
-      allow get: if isValidId(emailHash) && isAdmin();
-      allow list: if isBootstrappedAdmin();
-      allow create: if isValidId(emailHash) &&
-        isValidFeedbackRating(incoming(), emailHash) &&
+    match /feedbackRatings/{feedbackId} {
+      allow get: if isValidId(feedbackId) && (
+        (existing().approvedForPublic == true && !('email' in existing())) || isAdmin()
+      );
+      allow list: if (resource.data.approvedForPublic == true && !('email' in resource.data)) ||
+        isBootstrappedAdmin();
+      allow create: if isValidId(feedbackId) &&
+        isValidFeedbackRating(incoming(), feedbackId) &&
+        (!('approvedForPublic' in incoming()) || incoming().approvedForPublic == false) &&
         incoming().createdAt == request.time;
-      allow update: if false;
-      allow delete: if isValidId(emailHash) && isAdmin();
+      allow update: if isAdmin() && isValidId(feedbackId) &&
+        isValidFeedbackRating(incoming(), feedbackId) &&
+        incoming().createdAt == existing().createdAt &&
+        !('email' in existing()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['approvedForPublic']);
+      allow delete: if isValidId(feedbackId) && isAdmin();
     }
   }
 }
