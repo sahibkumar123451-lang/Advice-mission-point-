@@ -23,12 +23,12 @@ export function ResilientImage({
   if (!src || failed) {
     return (
       <div
-        className={`flex flex-col items-center justify-center bg-gradient-to-br from-[#09090B] via-[#111318] to-[#171A24] text-slate-300 p-6 text-center ${className}`}
+        className={`flex flex-col items-center justify-center bg-slate-100 dark:bg-[#0B162C] text-slate-600 dark:text-slate-300 p-6 text-center ${className}`}
         role="img"
         aria-label={alt}
       >
-        <BookOpen className="w-8 h-8 text-blue-400/80 mb-2" strokeWidth={1.6} />
-        <span className="text-xs font-medium text-slate-300 max-w-[200px] leading-snug">
+        <BookOpen className="w-8 h-8 text-[#1D4ED8] dark:text-[#60A5FA] mb-2" strokeWidth={1.6} />
+        <span className="text-xs font-medium text-slate-600 dark:text-slate-300 max-w-[200px] leading-snug">
           {fallbackLabel || alt}
         </span>
       </div>

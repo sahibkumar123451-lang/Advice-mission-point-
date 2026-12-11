@@ -16,24 +16,27 @@
     <link rel="shortcut icon" href="/favicon.ico" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="canonical" href="https://advice-mission-point.vercel.app/" />
-    <meta name="theme-color" content="#060E1F" />
+    <meta name="theme-color" content="#0F1E3D" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <meta name="application-name" content="Advice Coaching Classes" />
-    <meta name="apple-mobile-web-app-title" content="Advice Coaching Classes" />
+    <meta name="apple-mobile-web-app-title" content="Advice Class" />
     <title>Advice Coaching Classes — Surendra Sir | Ramauli, Darbhanga</title>
     <meta
       name="description"
-      content="Advice Coaching Classes by Surendra Sir in Ramauli, Darbhanga, Bihar. Concept-driven coaching for Class 1 to Class 12, chapter-wise Class 12 English notes, video classes, and downloadable PDFs."
+      content="Advice Coaching Classes by Surendra Sir in Ramauli, Darbhanga, Bihar. Concept-driven coaching for Class 6 to Class 12, Class 12 English notes, video classes, and offline study PDFs."
     />
     <meta
       name="keywords"
-      content="Advice Coaching Classes, Surendra Sir, Coaching in Ramauli Darbhanga, Best Coaching in Darbhanga, Class 12 English Notes Darbhanga, Class 1 to 12 Coaching Ramauli Bihar"
+      content="Advice Coaching Classes, Surendra Sir, Coaching in Ramauli Darbhanga, Best Coaching in Darbhanga, Class 12 English Notes Darbhanga, Class 6 to 12 Coaching Ramauli Bihar"
     />
     <meta property="og:site_name" content="Advice Coaching Classes" />
     <meta property="og:title" content="Advice Coaching Classes — Surendra Sir | Ramauli, Darbhanga" />
     <meta
       property="og:description"
-      content="TO STRUGGLE, TAKE SUCCESS. Academic coaching for Class 1 to Class 12 by Surendra Sir in Ramauli, Darbhanga with Class 12 English chapter-wise notes, PDFs, and videos."
+      content="TO STRUGGLE, TAKE SUCCESS. Academic coaching for Class 6 to Class 12 by Surendra Sir in Ramauli, Darbhanga with Class 12 English chapter-wise notes, PDFs, and videos."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://advice-mission-point.vercel.app/" />
@@ -45,9 +48,19 @@
     <meta name="twitter:title" content="Advice Coaching Classes — Surendra Sir | Ramauli, Darbhanga" />
     <meta
       name="twitter:description"
-      content="TO STRUGGLE, TAKE SUCCESS. Coaching for Class 1 to 12 by Surendra Sir in Ramauli, Darbhanga, Bihar."
+      content="TO STRUGGLE, TAKE SUCCESS. Coaching for Class 6 to 12 by Surendra Sir in Ramauli, Darbhanga, Bihar."
     />
     <meta name="twitter:image" content="https://advice-mission-point.vercel.app/logo.png" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('acc_theme_v1');
+          if (saved === 'dark') {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -99,7 +112,7 @@
             "url": "https://advice-mission-point.vercel.app/",
             "image": "https://advice-mission-point.vercel.app/logo.png",
             "logo": "https://advice-mission-point.vercel.app/logo.png",
-            "description": "Concept-driven academic coaching institute in Ramauli, Darbhanga for Class 1 to Class 12 students, led by Surendra Sir.",
+            "description": "Concept-driven academic coaching institute in Ramauli, Darbhanga for Class 6 to Class 12 students, led by Surendra Sir.",
             "address": {
               "@type": "PostalAddress",
               "streetAddress": "Ramauli",
@@ -119,7 +132,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#060E1F] text-[#F8FAFC] antialiased selection:bg-[#D4AF37]/30 selection:text-white overflow-x-clip">
+  <body class="bg-[#F8FAFC] text-[#0F1E3D] dark:bg-[#060E1F] dark:text-[#F8FAFC] antialiased selection:bg-[#1D4ED8]/20 selection:text-[#0F1E3D] dark:selection:text-white overflow-x-clip">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

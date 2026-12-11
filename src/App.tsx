@@ -1,60 +1,131 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion, MotionConfig } from 'motion/react';
-import { X } from 'lucide-react';
-import { modalBackdrop, modalCard } from './utils/motionPresets';
+import { MotionConfig } from 'motion/react';
 import { AdminPanel, type AdminTab } from './components/AdminPanel';
-import { AboutSection } from './components/site/AboutSection';
-import { ContactSection } from './components/site/ContactSection';
-import { FeaturesSection } from './components/site/FeaturesSection';
-import { FeedbackSection } from './components/site/FeedbackSection';
-import { FooterSection } from './components/site/FooterSection';
-import { HeaderBanner, type NavCardTarget } from './components/site/HeaderBanner';
-import { PhotoGallerySection } from './components/site/PhotoGallerySection';
-import { SocialLinksSection } from './components/site/SocialLinksSection';
-import { StudyResourcesSection } from './components/site/StudyResourcesSection';
-import { TeacherSection } from './components/site/TeacherSection';
+import { AppShell, type AppScreen } from './components/layout/AppShell';
+import { SelfNotesEditor } from './components/notes/SelfNotesEditor';
+import { OfflineIndicator } from './components/pwa/OfflineIndicator';
+import { AboutScreen } from './components/screens/AboutScreen';
+import { ContactScreen } from './components/screens/ContactScreen';
+import { HomeScreen } from './components/screens/HomeScreen';
+import { NotesScreen } from './components/screens/NotesScreen';
+import { PdfScreen } from './components/screens/PdfScreen';
+import { SettingsScreen } from './components/screens/SettingsScreen';
+import { UpdatesScreen } from './components/screens/UpdatesScreen';
+import { VideoScreen } from './components/screens/VideoScreen';
+import {
+  GreyMovingLineLoader,
+  OpeningLogoReveal,
+} from './components/ui/MotionPrimitives';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { getTranslations } from './i18n/translations';
 import type { SiteData } from './types/coaching';
 import {
+  applyDocumentTheme,
+  loadSavedAppSettings,
+  persistAppSettings,
+  playSubtleFeedbackTone,
+  type AppSettings,
+} from './utils/appSettings';
+import {
   applyRealtimeCloudUpdate,
-  getPublicNoteItems,
-  getPublicPdfItems,
-  getPublicVideoItems,
   mergeSiteDataPreserveExisting,
 } from './utils/coachingLogic';
 import {
   loadPublicSiteFromFirestore,
   subscribeToPublicSiteFromFirestore,
 } from './utils/firebaseClient';
+import {
+  deleteSelfNoteLocallyAndQueue,
+  flushSelfNoteSyncQueue,
+  listSelfNotesFromDb,
+  listSyncQueueFromDb,
+  saveSelfNoteLocallyAndQueue,
+} from './utils/notesIndexedDb';
+import {
+  loadOfflineSiteSnapshot,
+  saveOfflineSiteSnapshot,
+} from './utils/offlineCache';
 import { DEFAULT_SITE_DATA } from './utils/seedData';
+import {
+  createEmptySelfNote,
+  type SelfNoteDocument,
+} from './utils/selfNotesLogic';
 
 export default function App() {
-  const [siteData, setSiteData] = useState<SiteData>(DEFAULT_SITE_DATA);
+  const isOnline = useOnlineStatus();
+  const [settings, setSettings] = useState<AppSettings>(() =>
+    loadSavedAppSettings(),
+  );
+  const [siteData, setSiteData] = useState<SiteData>(
+    () => loadOfflineSiteSnapshot() || DEFAULT_SITE_DATA,
+  );
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [revealDone, setRevealDone] = useState(false);
+
+  const [activeScreen, setActiveScreen] = useState<AppScreen>('home');
+  const [selfNotes, setSelfNotes] = useState<SelfNoteDocument[]>([]);
+  const [activeSelfNoteId, setActiveSelfNoteId] = useState('');
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [isSyncingNotes, setIsSyncingNotes] = useState(false);
+  const [syncError, setSyncError] = useState('');
+
   const [adminOpen, setAdminOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
     return window.location.hash === '#admin' || params.get('admin') === '1';
   });
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('coaching');
-  const [emptyNotice, setEmptyNotice] = useState<{
-    title: string;
-    message: string;
-  } | null>(null);
+
+  const t = useMemo(
+    () => getTranslations(settings.language),
+    [settings.language],
+  );
+
+  useEffect(() => {
+    applyDocumentTheme(settings.theme, settings.language);
+    persistAppSettings(settings);
+  }, [settings]);
+
+  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      playSubtleFeedbackTone('tap', next.soundEnabled);
+      return next;
+    });
+  }, []);
 
   const openAdminTab = useCallback((tab: AdminTab = 'coaching') => {
     setAdminInitialTab(tab);
     setAdminOpen(true);
   }, []);
 
+  const navigateScreen = useCallback(
+    (screen: AppScreen) => {
+      playSubtleFeedbackTone('navigate', settings.soundEnabled);
+      setActiveScreen(screen);
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    },
+    [settings.soundEnabled],
+  );
+
+  // Preserve full existing /api/site + Firebase Firestore live sync + offline cache snapshot
   const loadSiteData = useCallback(async () => {
-    let baseData: SiteData = DEFAULT_SITE_DATA;
+    let baseData: SiteData = loadOfflineSiteSnapshot() || DEFAULT_SITE_DATA;
+    if (baseData.coaching.name) {
+      setInitialLoading(false);
+    }
     try {
       const response = await fetch('/api/site');
       if (response.ok) {
         const apiData = (await response.json()) as SiteData;
-        baseData = mergeSiteDataPreserveExisting(DEFAULT_SITE_DATA, apiData);
+        baseData = mergeSiteDataPreserveExisting(baseData, apiData);
+        setSiteData(baseData);
+        setInitialLoading(false);
       }
     } catch {
-      // Keep default seed data visible if backend fetch is unavailable
+      // Keep offline cached or seed data when offline
     }
 
     try {
@@ -69,201 +140,268 @@ export default function App() {
           (cloudData.publicFeedbacks && cloudData.publicFeedbacks.length > 0),
       );
       if (hasCloudData) {
-        setSiteData(
-          applyRealtimeCloudUpdate(baseData, {
-            coaching: cloudData.coaching,
-            socialLinks: cloudData.socialLinks,
-            teacher: cloudData.teacher,
-            gallery:
-              cloudData.gallery && cloudData.gallery.length > 0
-                ? cloudData.gallery
-                : baseData.gallery,
-            learningHub:
-              cloudData.learningHub && cloudData.learningHub.length > 0
-                ? cloudData.learningHub
-                : baseData.learningHub,
-            dailyUpdates:
-              cloudData.dailyUpdates && cloudData.dailyUpdates.length > 0
-                ? cloudData.dailyUpdates
-                : baseData.dailyUpdates,
-            publicFeedbacks:
-              cloudData.publicFeedbacks && cloudData.publicFeedbacks.length > 0
-                ? cloudData.publicFeedbacks
-                : baseData.publicFeedbacks,
-          }),
-        );
+        const merged = applyRealtimeCloudUpdate(baseData, {
+          coaching: cloudData.coaching,
+          socialLinks: cloudData.socialLinks,
+          teacher: cloudData.teacher,
+          gallery:
+            cloudData.gallery && cloudData.gallery.length > 0
+              ? cloudData.gallery
+              : baseData.gallery,
+          learningHub:
+            cloudData.learningHub && cloudData.learningHub.length > 0
+              ? cloudData.learningHub
+              : baseData.learningHub,
+          dailyUpdates:
+            cloudData.dailyUpdates && cloudData.dailyUpdates.length > 0
+              ? cloudData.dailyUpdates
+              : baseData.dailyUpdates,
+          publicFeedbacks:
+            cloudData.publicFeedbacks && cloudData.publicFeedbacks.length > 0
+              ? cloudData.publicFeedbacks
+              : baseData.publicFeedbacks,
+        });
+        saveOfflineSiteSnapshot(merged);
+        setSiteData(merged);
+        setInitialLoading(false);
         return;
       }
     } catch {
-      // Fall back cleanly to local/API data if cloud read fails
+      // Fall back cleanly to local/API/offline cached data if cloud read fails
     }
 
+    saveOfflineSiteSnapshot(baseData);
     setSiteData(baseData);
+    setInitialLoading(false);
   }, []);
 
   useEffect(() => {
     void loadSiteData();
     const unsubscribe = subscribeToPublicSiteFromFirestore((cloudData) => {
-      setSiteData((prev) => applyRealtimeCloudUpdate(prev, cloudData));
+      setSiteData((prev) => {
+        const next = applyRealtimeCloudUpdate(prev, cloudData);
+        saveOfflineSiteSnapshot(next);
+        return next;
+      });
     });
     return () => unsubscribe();
   }, [loadSiteData]);
 
-  const counts = useMemo(
-    () => ({
-      videos: getPublicVideoItems(siteData.gallery).length,
-      pdfs: getPublicPdfItems(siteData.gallery, siteData.learningHub).length,
-      notes: getPublicNoteItems(siteData.learningHub).length,
-    }),
-    [siteData.gallery, siteData.learningHub],
+  // IndexedDB Self Notes loading + online sync queue flushing
+  const refreshLocalSelfNotes = useCallback(async () => {
+    const [notes, queue] = await Promise.all([
+      listSelfNotesFromDb(),
+      listSyncQueueFromDb(),
+    ]);
+    setSelfNotes(notes);
+    setPendingSyncCount(queue.length);
+  }, []);
+
+  const syncPendingNotes = useCallback(async () => {
+    setIsSyncingNotes(true);
+    setSyncError('');
+    try {
+      const result = await flushSelfNoteSyncQueue();
+      setSelfNotes(result.notes);
+      setPendingSyncCount(result.remainingQueue.length);
+      if (result.lastError) {
+        setSyncError(result.lastError);
+      }
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : t.status.syncFailed);
+    } finally {
+      setIsSyncingNotes(false);
+    }
+  }, [t.status.syncFailed]);
+
+  useEffect(() => {
+    void refreshLocalSelfNotes();
+  }, [refreshLocalSelfNotes]);
+
+  useEffect(() => {
+    if (isOnline && pendingSyncCount > 0) {
+      void syncPendingNotes();
+    }
+  }, [isOnline, pendingSyncCount, syncPendingNotes]);
+
+  const handleCreateSelfNote = useCallback(async () => {
+    const fresh = createEmptySelfNote(t.editor.untitled);
+    const { note, queue } = await saveSelfNoteLocallyAndQueue(fresh);
+    setSelfNotes((prev) => [note, ...prev.filter((n) => n.id !== note.id)]);
+    setPendingSyncCount(queue.length);
+    setActiveSelfNoteId(note.id);
+    navigateScreen('self-notes');
+  }, [navigateScreen, t.editor.untitled]);
+
+  const handleOpenSelfNote = useCallback(
+    async (noteId?: string) => {
+      if (noteId) {
+        setActiveSelfNoteId(noteId);
+        navigateScreen('self-notes');
+        return;
+      }
+      if (selfNotes.length > 0) {
+        setActiveSelfNoteId(selfNotes[0].id);
+        navigateScreen('self-notes');
+        return;
+      }
+      await handleCreateSelfNote();
+    },
+    [handleCreateSelfNote, navigateScreen, selfNotes],
   );
 
-  const handleNavigateSection = useCallback(
-    (target: NavCardTarget) => {
-      if (target === 'videos' && counts.videos === 0) {
-        setEmptyNotice({
-          title: 'Study Videos',
-          message:
-            'No recorded video lectures are uploaded yet. Videos uploaded in the Admin Panel will appear here automatically.',
-        });
-        return;
-      }
-      if (target === 'pdfs' && counts.pdfs === 0) {
-        setEmptyNotice({
-          title: 'Study PDFs',
-          message:
-            'No PDF worksheets are uploaded yet. Uploaded PDFs will appear here once published by Surendra Sir.',
-        });
-        return;
-      }
-      if (target === 'notes' && counts.notes === 0) {
-        setEmptyNotice({
-          title: 'Study Notes',
-          message:
-            'No chapter-wise notes are published yet. Study guides and Class 12 English notes will appear here as soon as uploaded.',
-        });
-        return;
-      }
+  const handleSaveSelfNote = useCallback(
+    async (note: SelfNoteDocument): Promise<SelfNoteDocument> => {
+      const { note: savedLocal, queue } = await saveSelfNoteLocallyAndQueue(note);
+      setSelfNotes((prev) =>
+        [savedLocal, ...prev.filter((n) => n.id !== savedLocal.id)].sort((a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt),
+        ),
+      );
+      setPendingSyncCount(queue.length);
+      playSubtleFeedbackTone('save', settings.soundEnabled);
 
-      const el = document.getElementById(target);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (isOnline) {
+        const result = await flushSelfNoteSyncQueue();
+        setSelfNotes(result.notes);
+        setPendingSyncCount(result.remainingQueue.length);
+        const synced = result.notes.find((n) => n.id === savedLocal.id);
+        return synced || savedLocal;
+      }
+      return savedLocal;
+    },
+    [isOnline, settings.soundEnabled],
+  );
+
+  const handleDeleteSelfNote = useCallback(
+    async (noteId: string) => {
+      const queue = await deleteSelfNoteLocallyAndQueue(noteId);
+      setSelfNotes((prev) => {
+        const remaining = prev.filter((n) => n.id !== noteId);
+        if (activeScreen === 'self-notes') {
+          if (remaining.length > 0) {
+            setActiveSelfNoteId(remaining[0].id);
+          } else {
+            setActiveSelfNoteId('');
+            setActiveScreen('notes');
+          }
+        }
+        return remaining;
+      });
+      setPendingSyncCount(queue.length);
+      if (isOnline) {
+        void syncPendingNotes();
       }
     },
-    [counts],
+    [activeScreen, isOnline, syncPendingNotes],
   );
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen flex flex-col bg-[#060E1F] text-[#F8FAFC]">
-        <HeaderBanner
-        coaching={siteData.coaching}
-        counts={counts}
-        onNavigateSection={handleNavigateSection}
+      {!revealDone ? (
+        <OpeningLogoReveal
+          brandName={t.brandName}
+          tagline={t.tagline}
+          onComplete={() => setRevealDone(true)}
+        />
+      ) : null}
+
+      <AppShell
+        activeScreen={activeScreen}
+        onNavigate={navigateScreen}
         onOpenAdmin={() => openAdminTab('coaching')}
-      />
+        t={t}
+        isOnline={isOnline}
+        isSyncing={isSyncingNotes || initialLoading}
+        pendingSyncCount={pendingSyncCount}
+      >
+        {initialLoading && !siteData.coaching.name ? (
+          <div className="max-w-3xl mx-auto px-4 py-12">
+            <GreyMovingLineLoader label={t.status.loading} />
+          </div>
+        ) : null}
 
-      <main className="flex-1">
-        {/* 2. Teacher Profile Photo and Introduction */}
-        <TeacherSection
-          teacher={siteData.teacher}
-          address={siteData.coaching.address}
-        />
-
-        {/* 3. Classroom and Coaching Photo Gallery */}
-        <PhotoGallerySection gallery={siteData.gallery} />
-
-        {/* 4. Social Media Links */}
-        <SocialLinksSection
-          socialLinks={siteData.socialLinks}
-          googleMapsUrl={siteData.coaching.googleMapsUrl}
-        />
-
-        {/* 5. Coaching Features */}
-        <FeaturesSection features={siteData.coaching.features} />
-
-        {/* 6. Coaching Description / About Section */}
-        <AboutSection coaching={siteData.coaching} />
-
-        {/* Dedicated Video, PDF, and Notes Sections (hidden automatically if empty) */}
-        <StudyResourcesSection
-          gallery={siteData.gallery}
-          learningHub={siteData.learningHub}
-        />
-
-        {/* Contact Information */}
-        <ContactSection
-          coaching={siteData.coaching}
-          socialLinks={siteData.socialLinks}
-        />
-
-        {/* 7. Rating and Feedback Section */}
-        <FeedbackSection publicFeedbacks={siteData.publicFeedbacks || []} />
-      </main>
-
-      {/* 8. Footer */}
-      <FooterSection
-        coaching={siteData.coaching}
-        socialLinks={siteData.socialLinks}
-        onNavigateSection={handleNavigateSection}
-      />
-
-      {/* Clean Animated Notice Dialog when an unpopulated resource nav card is clicked */}
-      <AnimatePresence>
-        {emptyNotice && (
-          <motion.div
-            variants={modalBackdrop}
-            initial="hidden"
-            animate="visible"
-            exit="exit"
-            className="fixed inset-0 z-50 bg-[#030712]/80 backdrop-blur-xs flex items-center justify-center p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="empty-section-notice-title"
-            onClick={() => setEmptyNotice(null)}
-          >
-            <motion.div
-              variants={modalCard}
-              initial="hidden"
-              animate="visible"
-              exit="exit"
-              className="w-full max-w-md rounded-2xl bg-[#0C1A35] border border-[#1E335C] p-6 space-y-4 shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <h3
-                  id="empty-section-notice-title"
-                  className="font-display text-lg font-bold text-white"
-                >
-                  {emptyNotice.title}
-                </h3>
-                <motion.button
-                  type="button"
-                  whileHover={{ scale: 1.08 }}
-                  whileTap={{ scale: 0.92 }}
-                  onClick={() => setEmptyNotice(null)}
-                  aria-label="Close notice"
-                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-[#1E335C] text-slate-300 hover:bg-[#13264B] cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden="true" />
-                </motion.button>
-              </div>
-              <p className="text-sm text-slate-200 leading-relaxed">{emptyNotice.message}</p>
-              <div className="flex justify-end">
-                <motion.button
-                  type="button"
-                  whileHover={{ scale: 1.03 }}
-                  whileTap={{ scale: 0.96 }}
-                  onClick={() => setEmptyNotice(null)}
-                  className="px-4 py-2 text-xs font-bold text-[#060E1F] bg-[#D4AF37] hover:bg-[#E5C150] rounded-lg cursor-pointer"
-                >
-                  Got It
-                </motion.button>
-              </div>
-            </motion.div>
-          </motion.div>
+        {activeScreen === 'home' && (
+          <HomeScreen
+            siteData={siteData}
+            t={t}
+            onNavigate={(target) => {
+              if (target === 'self-notes') {
+                void handleOpenSelfNote();
+              } else {
+                navigateScreen(target);
+              }
+            }}
+          />
         )}
-      </AnimatePresence>
+
+        {activeScreen === 'about' && (
+          <AboutScreen siteData={siteData} t={t} />
+        )}
+
+        {activeScreen === 'updates' && (
+          <UpdatesScreen siteData={siteData} t={t} />
+        )}
+
+        {activeScreen === 'video' && (
+          <VideoScreen siteData={siteData} t={t} isOnline={isOnline} />
+        )}
+
+        {activeScreen === 'pdf' && (
+          <PdfScreen siteData={siteData} t={t} isOnline={isOnline} />
+        )}
+
+        {activeScreen === 'notes' && (
+          <NotesScreen
+            siteData={siteData}
+            selfNotes={selfNotes}
+            t={t}
+            onOpenSelfNote={(id) => void handleOpenSelfNote(id)}
+            onCreateNewSelfNote={() => void handleCreateSelfNote()}
+            onDeleteSelfNote={(id) => void handleDeleteSelfNote(id)}
+          />
+        )}
+
+        {activeScreen === 'self-notes' && (
+          <SelfNotesEditor
+            notes={selfNotes}
+            activeNoteId={activeSelfNoteId}
+            isOnline={isOnline}
+            t={t}
+            onSelectNote={(id) => setActiveSelfNoteId(id)}
+            onCreateNote={() => void handleCreateSelfNote()}
+            onSaveNote={handleSaveSelfNote}
+            onDeleteNote={handleDeleteSelfNote}
+            onBackToNotes={() => navigateScreen('notes')}
+          />
+        )}
+
+        {activeScreen === 'contact' && (
+          <ContactScreen
+            siteData={siteData}
+            t={t}
+            onFeedbackSound={() =>
+              playSubtleFeedbackTone('save', settings.soundEnabled)
+            }
+          />
+        )}
+
+        {activeScreen === 'settings' && (
+          <SettingsScreen
+            settings={settings}
+            onUpdateSettings={updateSettings}
+            t={t}
+            isOnline={isOnline}
+            isSyncing={isSyncingNotes}
+            pendingSyncCount={pendingSyncCount}
+            syncError={syncError}
+            onSyncPendingNow={() => void syncPendingNotes()}
+            onOpenAdmin={() => openAdminTab('coaching')}
+          />
+        )}
+      </AppShell>
+
+      <OfflineIndicator />
 
       <AdminPanel
         isOpen={adminOpen}
@@ -271,7 +409,6 @@ export default function App() {
         onClose={() => setAdminOpen(false)}
         onSiteUpdated={loadSiteData}
       />
-      </div>
     </MotionConfig>
   );
 }

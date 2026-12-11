@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
@@ -10,17 +11,29 @@
   html {
     scroll-behavior: smooth;
     font-family: var(--font-sans);
-    color-scheme: dark;
-    background-color: #060E1F;
-    color: #F8FAFC;
+    color-scheme: light;
+    background-color: #F8FAFC;
+    color: #0F1E3D;
     overflow-x: clip;
   }
 
-  body {
+  html.dark {
+    color-scheme: dark;
     background-color: #060E1F;
     color: #F8FAFC;
+  }
+
+  body {
+    background-color: #F8FAFC;
+    color: #0F1E3D;
     overflow-x: clip;
     max-width: 100%;
+    transition: background-color 200ms cubic-bezier(0.16, 1, 0.3, 1), color 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  html.dark body {
+    background-color: #060E1F;
+    color: #F8FAFC;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -31,30 +44,57 @@
     text-wrap: balance;
   }
 
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
   .nav-underline {
     position: relative;
   }
   .nav-underline::after {
     content: "";
     position: absolute;
-    left: 0.75rem;
-    right: 0.75rem;
-    bottom: 0.35rem;
+    left: 0.5rem;
+    right: 0.5rem;
+    bottom: 0.25rem;
     height: 2px;
     border-radius: 9999px;
-    background-color: #D4AF37;
+    background-color: #1D4ED8;
     transform: scaleX(0);
     transform-origin: center;
-    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  html.dark .nav-underline::after {
+    background-color: #60A5FA;
   }
   .nav-underline:hover::after,
-  .nav-underline:focus-visible::after {
+  .nav-underline:focus-visible::after,
+  .nav-underline[aria-current="page"]::after {
     transform: scaleX(1);
+  }
+
+  @keyframes grey-moving-line {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(350%);
+    }
+  }
+
+  .animate-grey-line {
+    animation: grey-moving-line 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    will-change: transform;
   }
 
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto;
+    }
+    .animate-grey-line {
+      animation: none;
+      transform: translateX(0);
+      width: 100%;
     }
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
