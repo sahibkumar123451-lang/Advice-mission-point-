@@ -359,6 +359,7 @@ export default function App() {
             onOpenSelfNote={(id) => void handleOpenSelfNote(id)}
             onCreateNewSelfNote={() => void handleCreateSelfNote()}
             onDeleteSelfNote={(id) => void handleDeleteSelfNote(id)}
+            onNavigate={navigateScreen}
           />
         )}
 
