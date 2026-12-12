@@ -89,7 +89,7 @@ export function AppShell({
               alt={t.brandName}
               className="w-8 h-8 md:w-9 md:h-9 rounded-full object-contain bg-white border border-slate-200 dark:border-slate-700 shrink-0"
             />
-            <span className="font-display text-sm sm:text-base font-bold tracking-tight text-[#0F1E3D] dark:text-white whitespace-nowrap shrink-0">
+            <span className="font-display text-sm sm:text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0">
               {t.brandName}
             </span>
           </button>
@@ -112,7 +112,7 @@ export function AppShell({
                   className={`nav-underline py-2 px-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] rounded ${
                     isCurrent
                       ? 'text-[#1D4ED8] dark:text-[#60A5FA] font-semibold'
-                      : 'text-slate-600 hover:text-[#0F1E3D] dark:text-slate-300 dark:hover:text-white'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   {item.label}
@@ -130,8 +130,8 @@ export function AppShell({
               title={t.nav.settings}
               className={`hidden md:inline-flex items-center justify-center w-10 h-10 rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                 activeScreen === 'settings'
-                  ? 'border-[#1D4ED8] bg-[#1D4ED8]/10 text-[#1D4ED8] dark:border-[#60A5FA] dark:text-[#60A5FA]'
-                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                  ? 'border-[#1D4ED8] bg-[#1D4ED8]/10 text-[#1D4ED8]'
+                  : 'border-slate-700 text-slate-300 hover:bg-slate-800/70'
               }`}
             >
               <Settings className="w-4 h-4" aria-hidden="true" />
@@ -140,7 +140,7 @@ export function AppShell({
             <button
               type="button"
               onClick={() => handleMobileNav('self-notes')}
-              className="hidden md:inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-[#0F1E3D] text-white hover:bg-[#1D4ED8] dark:bg-[#1D4ED8] dark:hover:bg-[#2563EB] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
+              className="hidden md:inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-[#1D4ED8] text-white hover:bg-[#2563EB] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <PenLine className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{t.nav.selfNotes}</span>
@@ -151,7 +151,7 @@ export function AppShell({
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label={t.nav.menu}
               aria-expanded={mobileMenuOpen}
-              className="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-lg text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-lg text-white hover:bg-slate-800 transition-colors cursor-pointer"
             >
               {mobileMenuOpen ? (
                 <X className="w-5 h-5" aria-hidden="true" />
