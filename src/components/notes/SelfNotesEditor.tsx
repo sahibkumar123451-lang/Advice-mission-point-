@@ -10,6 +10,7 @@ import {
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   FilePlus2,
   FolderOpen,
   Redo2,
@@ -88,6 +89,13 @@ export function SelfNotesEditor({
     });
   }, []);
 
+  // Auto create initial blank note if activeNote is missing and list is empty
+  useEffect(() => {
+    if (!activeNote && notes.length === 0) {
+      onCreateNote();
+    }
+  }, [activeNote, notes.length, onCreateNote]);
+
   // Load new note into custom editable sheet only when activeNote changes ID
   useEffect(() => {
     if (!activeNote) return;
@@ -101,7 +109,7 @@ export function SelfNotesEditor({
       contentDirtyRef.current = false;
       setSavePhase('saved');
       if (sheetEditableRef.current) {
-        sheetEditableRef.current.textContent = activeNote.content;
+        sheetEditableRef.current.innerHTML = activeNote.content || '';
       }
     }
   }, [activeNote, syncHistoryMeta]);
@@ -130,13 +138,68 @@ export function SelfNotesEditor({
     return () => window.clearTimeout(timer);
   }, [activeNote, title, content, flushSave]);
 
+  const [pageType, setPageType] = useState<'plain' | 'hindi'>('plain');
+  const [formatMenuOpen, setFormatMenuOpen] = useState(false);
+  const [shapesMenuOpen, setShapesMenuOpen] = useState(false);
+  const [colorMenuOpen, setColorMenuOpen] = useState(false);
+  const [highlightMenuOpen, setHighlightMenuOpen] = useState(false);
+
+  const savedRangeRef = useRef<Range | null>(null);
+
+  const saveSelection = useCallback(() => {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && sheetEditableRef.current) {
+      const range = sel.getRangeAt(0);
+      if (sheetEditableRef.current.contains(range.commonAncestorContainer)) {
+        savedRangeRef.current = range.cloneRange();
+      }
+    }
+  }, []);
+
+  // Keep saved range in sync across selection changes (keyboard, mouse, mobile touch)
+  useEffect(() => {
+    const handleSelectionChange = () => {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && sheetEditableRef.current) {
+        const range = sel.getRangeAt(0);
+        if (sheetEditableRef.current.contains(range.commonAncestorContainer)) {
+          savedRangeRef.current = range.cloneRange();
+        }
+      }
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => document.removeEventListener('selectionchange', handleSelectionChange);
+  }, []);
+
+  const restoreSelection = useCallback((): boolean => {
+    if (savedRangeRef.current && sheetEditableRef.current) {
+      const sel = window.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(savedRangeRef.current);
+        return true;
+      }
+    }
+    return false;
+  }, []);
+
+  const commitInputFromDom = useCallback(() => {
+    const el = sheetEditableRef.current;
+    if (!el) return;
+    const nextHtml = el.innerHTML;
+    setContent(nextHtml);
+    contentDirtyRef.current = true;
+    historyRef.current = pushHistorySnapshot(historyRef.current, nextHtml);
+    syncHistoryMeta();
+    saveSelection();
+  }, [saveSelection, syncHistoryMeta]);
+
   const applyProgrammaticContent = useCallback(
     (nextContent: string) => {
       setContent(nextContent);
       contentDirtyRef.current = true;
       if (sheetEditableRef.current) {
-        sheetEditableRef.current.textContent = nextContent;
-        // Move caret to end so keyboard continuation feels immediate
+        sheetEditableRef.current.innerHTML = nextContent;
         const selection = window.getSelection();
         if (selection) {
           const range = document.createRange();
@@ -146,8 +209,9 @@ export function SelfNotesEditor({
           selection.addRange(range);
         }
       }
+      saveSelection();
     },
-    [],
+    [saveSelection],
   );
 
   const handleUndo = useCallback(() => {
@@ -166,49 +230,286 @@ export function SelfNotesEditor({
     applyProgrammaticContent(nextState.present);
   }, [applyProgrammaticContent, syncHistoryMeta]);
 
-  const readEditablePlainText = (): string => {
-    const el = sheetEditableRef.current;
-    if (!el) return '';
-    // innerText accurately preserves visual line breaks in contentEditable
-    const raw = (el.innerText ?? el.textContent ?? '').replace(/\r\n/g, '\n');
-    // Browsers sometimes append one trailing newline inside empty/newline-terminated blocks
-    return raw.endsWith('\n') && raw.length > 1 && el.innerHTML.endsWith('<br>')
-      ? raw.slice(0, -1)
-      : raw;
-  };
-
-  const commitInputFromDom = useCallback(() => {
-    const nextText = readEditablePlainText();
-    setContent(nextText);
-    contentDirtyRef.current = true;
-    historyRef.current = pushHistorySnapshot(historyRef.current, nextText);
-    syncHistoryMeta();
-  }, [syncHistoryMeta]);
-
-  const insertPlainTextAtSelection = useCallback(
-    (textToInsert: string) => {
+  const insertHtmlAtSelection = useCallback(
+    (htmlToInsert: string) => {
       const el = sheetEditableRef.current;
       if (!el) return;
       el.focus();
+      restoreSelection();
+
       const selection = window.getSelection();
       if (selection && selection.rangeCount > 0) {
         const range = selection.getRangeAt(0);
         if (el.contains(range.commonAncestorContainer)) {
           range.deleteContents();
-          const node = document.createTextNode(textToInsert);
-          range.insertNode(node);
-          range.setStartAfter(node);
-          range.collapse(true);
-          selection.removeAllRanges();
-          selection.addRange(range);
+          const wrapper = document.createElement('div');
+          wrapper.innerHTML = htmlToInsert;
+          const frag = document.createDocumentFragment();
+          let node: ChildNode | null;
+          let lastNode: ChildNode | null = null;
+          while ((node = wrapper.firstChild)) {
+            lastNode = frag.appendChild(node);
+          }
+          range.insertNode(frag);
+          if (lastNode) {
+            range.setStartAfter(lastNode);
+            range.collapse(true);
+            selection.removeAllRanges();
+            selection.addRange(range);
+            savedRangeRef.current = range.cloneRange();
+          }
           commitInputFromDom();
           return;
         }
       }
-      el.textContent = `${el.textContent || ''}${textToInsert}`;
+
+      // If selection is not inside editor, append cleanly without re-parsing innerHTML
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML = htmlToInsert;
+      let lastNode: ChildNode | null = null;
+      while (wrapper.firstChild) {
+        lastNode = el.appendChild(wrapper.firstChild);
+      }
+      if (lastNode) {
+        const sel = window.getSelection();
+        if (sel) {
+          const newRange = document.createRange();
+          newRange.setStartAfter(lastNode);
+          newRange.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(newRange);
+          savedRangeRef.current = newRange.cloneRange();
+        }
+      }
       commitInputFromDom();
     },
-    [commitInputFromDom],
+    [commitInputFromDom, restoreSelection],
+  );
+
+  const executeStyleCommand = useCallback(
+    (command: string, value: string | undefined = undefined) => {
+      const el = sheetEditableRef.current;
+      if (!el) return;
+      el.focus();
+      restoreSelection();
+      document.execCommand(command, false, value);
+      commitInputFromDom();
+    },
+    [commitInputFromDom, restoreSelection],
+  );
+
+  const insertAccountingFormat = useCallback(
+    (formatType: 'journal' | 'ledger' | 'trial_balance' | 'balance_sheet' | 'trading_pl') => {
+      const isHindi = pageType === 'hindi';
+      let html = '';
+
+      if (formatType === 'journal') {
+        html = `
+          <div style="margin: 12px 0;">
+            <div style="font-weight: 700; margin-bottom: 4px; font-size: 14px; color: ${isHindi ? '#1D4ED8' : '#0F1E3D'};" contenteditable="true">Journal Entries / रोज़नामचा</div>
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px; ${isHindi ? 'line-height: 36px; border: 2px solid #2563EB;' : 'line-height: 28px; border: 1px solid #64748B;'}">
+              <thead>
+                <tr style="${isHindi ? 'background: #DBEAFE; color: #1E40AF; border-bottom: 2px solid #2563EB;' : 'background: #F1F5F9; color: #0F1E3D; border-bottom: 1px solid #64748B;'}">
+                  <th style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 90px; text-align: center;">${isHindi ? 'दिनांक / Date' : 'Date'}</th>
+                  <th style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: left;">${isHindi ? 'विवरण / Particulars' : 'Particulars'}</th>
+                  <th style="padding: 6px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 50px; text-align: center;">L.F.</th>
+                  <th style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 110px; text-align: right;">${isHindi ? 'डेबिट ₹ / Dr.' : 'Debit (₹)'}</th>
+                  <th style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 110px; text-align: right;">${isHindi ? 'क्रेडिट ₹ / Cr.' : 'Credit (₹)'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: center;" contenteditable="true">2026-..</td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'};" contenteditable="true">... A/c Dr.<br>&nbsp;&nbsp;&nbsp;&nbsp;To ... A/c<br><span style="font-size: 12px; color: #64748B;">(Being ...)</span></td>
+                  <td style="padding: 6px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: center;" contenteditable="true"></td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                </tr>
+              </tbody>
+            </table>
+            <p><br></p>
+          </div>
+        `;
+      } else if (formatType === 'ledger') {
+        html = `
+          <div style="margin: 12px 0;">
+            <div style="text-align: center; font-weight: 700; margin-bottom: 4px; font-size: 15px; color: ${isHindi ? '#1D4ED8' : '#0F1E3D'};" contenteditable="true">... Account / खाता</div>
+            <table style="width: 100%; border-collapse: collapse; font-size: 12px; ${isHindi ? 'line-height: 36px; border: 2px solid #2563EB;' : 'line-height: 28px; border: 1px solid #64748B;'}">
+              <thead>
+                <tr style="${isHindi ? 'background: #DBEAFE; color: #1E40AF;' : 'background: #F1F5F9; color: #0F1E3D;'}">
+                  <th colspan="4" style="text-align: left; padding: 4px 8px; border-bottom: 1px solid #CBD5E1;">Dr.</th>
+                  <th colspan="4" style="text-align: right; padding: 4px 8px; border-bottom: 1px solid #CBD5E1; border-left: 2px solid ${isHindi ? '#2563EB' : '#475569'};">Cr.</th>
+                </tr>
+                <tr style="${isHindi ? 'background: #EFF6FF; color: #1E3A8A; border-bottom: 2px solid #2563EB;' : 'background: #F8FAFC; color: #334155; border-bottom: 1px solid #64748B;'}">
+                  <th style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 70px;">${isHindi ? 'दिनांक' : 'Date'}</th>
+                  <th style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'};">${isHindi ? 'विवरण' : 'Particulars'}</th>
+                  <th style="padding: 5px 4px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 40px;">J.F.</th>
+                  <th style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 70px;">₹</th>
+                  <th style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; border-left: 2px solid ${isHindi ? '#2563EB' : '#475569'}; width: 70px;">${isHindi ? 'दिनांक' : 'Date'}</th>
+                  <th style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'};">${isHindi ? 'विवरण' : 'Particulars'}</th>
+                  <th style="padding: 5px 4px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 40px;">J.F.</th>
+                  <th style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 70px;">₹</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: center;" contenteditable="true"></td>
+                  <td style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'};" contenteditable="true">To ...</td>
+                  <td style="padding: 5px 4px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: center;" contenteditable="true"></td>
+                  <td style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                  <td style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; border-left: 2px solid ${isHindi ? '#2563EB' : '#475569'}; text-align: center;" contenteditable="true"></td>
+                  <td style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'};" contenteditable="true">By ...</td>
+                  <td style="padding: 5px 4px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: center;" contenteditable="true"></td>
+                  <td style="padding: 5px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                </tr>
+              </tbody>
+            </table>
+            <p><br></p>
+          </div>
+        `;
+      } else if (formatType === 'trial_balance') {
+        html = `
+          <div style="margin: 12px 0;">
+            <div style="text-align: center; font-weight: 700; margin-bottom: 4px; font-size: 15px; color: ${isHindi ? '#1D4ED8' : '#0F1E3D'};" contenteditable="true">Trial Balance / तलपट</div>
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px; ${isHindi ? 'line-height: 36px; border: 2px solid #2563EB;' : 'line-height: 28px; border: 1px solid #64748B;'}">
+              <thead>
+                <tr style="${isHindi ? 'background: #DBEAFE; color: #1E40AF; border-bottom: 2px solid #2563EB;' : 'background: #F1F5F9; color: #0F1E3D; border-bottom: 1px solid #64748B;'}">
+                  <th style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 50px; text-align: center;">${isHindi ? 'क्र.सं.' : 'S.N.'}</th>
+                  <th style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: left;">${isHindi ? 'खाते का नाम / Heads of Accounts' : 'Heads of Accounts'}</th>
+                  <th style="padding: 6px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 50px; text-align: center;">L.F.</th>
+                  <th style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 110px; text-align: right;">${isHindi ? 'डेबिट ₹ / Dr.' : 'Debit (₹)'}</th>
+                  <th style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 110px; text-align: right;">${isHindi ? 'क्रेडिट ₹ / Cr.' : 'Credit (₹)'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: center;" contenteditable="true">1</td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'};" contenteditable="true">Capital A/c</td>
+                  <td style="padding: 6px 6px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: center;" contenteditable="true"></td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true"></td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                </tr>
+                <tr style="font-weight: 700; ${isHindi ? 'background: #EFF6FF;' : 'background: #F8FAFC;'}">
+                  <td colspan="3" style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;">Total / कुल योग</td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                </tr>
+              </tbody>
+            </table>
+            <p><br></p>
+          </div>
+        `;
+      } else if (formatType === 'balance_sheet') {
+        html = `
+          <div style="margin: 12px 0;">
+            <div style="text-align: center; font-weight: 700; margin-bottom: 4px; font-size: 15px; color: ${isHindi ? '#1D4ED8' : '#0F1E3D'};" contenteditable="true">Balance Sheet as on ... / आर्थिक चिट्ठा</div>
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px; ${isHindi ? 'line-height: 36px; border: 2px solid #2563EB;' : 'line-height: 28px; border: 1px solid #64748B;'}">
+              <thead>
+                <tr style="${isHindi ? 'background: #DBEAFE; color: #1E40AF; border-bottom: 2px solid #2563EB;' : 'background: #F1F5F9; color: #0F1E3D; border-bottom: 1px solid #64748B;'}">
+                  <th style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: left;">${isHindi ? 'दायित्व / Liabilities' : 'Liabilities'}</th>
+                  <th style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 110px; text-align: right;">${isHindi ? 'राशि ₹' : 'Amount (₹)'}</th>
+                  <th style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; border-left: 2px solid ${isHindi ? '#2563EB' : '#475569'}; text-align: left;">${isHindi ? 'सम्पत्तियाँ / Assets' : 'Assets'}</th>
+                  <th style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 110px; text-align: right;">${isHindi ? 'राशि ₹' : 'Amount (₹)'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'};" contenteditable="true">Capital</td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; border-left: 2px solid ${isHindi ? '#2563EB' : '#475569'};" contenteditable="true">Fixed Assets</td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                </tr>
+                <tr style="font-weight: 700; ${isHindi ? 'background: #EFF6FF;' : 'background: #F8FAFC;'}">
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'};">Total / योग</td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; border-left: 2px solid ${isHindi ? '#2563EB' : '#475569'};">Total / योग</td>
+                  <td style="padding: 6px 10px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                </tr>
+              </tbody>
+            </table>
+            <p><br></p>
+          </div>
+        `;
+      } else if (formatType === 'trading_pl') {
+        html = `
+          <div style="margin: 12px 0;">
+            <div style="text-align: center; font-weight: 700; margin-bottom: 4px; font-size: 15px; color: ${isHindi ? '#1D4ED8' : '#0F1E3D'};" contenteditable="true">Trading & Profit and Loss A/c / व्यापार एवं लाभ-हानि खाता</div>
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px; ${isHindi ? 'line-height: 36px; border: 2px solid #2563EB;' : 'line-height: 28px; border: 1px solid #64748B;'}">
+              <thead>
+                <tr style="${isHindi ? 'background: #DBEAFE; color: #1E40AF; border-bottom: 2px solid #2563EB;' : 'background: #F1F5F9; color: #0F1E3D; border-bottom: 1px solid #64748B;'}">
+                  <th style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: left;">${isHindi ? 'विवरण (Dr.) / Particulars' : 'Particulars (Dr.)'}</th>
+                  <th style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 95px; text-align: right;">${isHindi ? 'राशि ₹' : 'Amount (₹)'}</th>
+                  <th style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; border-left: 2px solid ${isHindi ? '#2563EB' : '#475569'}; text-align: left;">${isHindi ? 'विवरण (Cr.) / Particulars' : 'Particulars (Cr.)'}</th>
+                  <th style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; width: 95px; text-align: right;">${isHindi ? 'राशि ₹' : 'Amount (₹)'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'};" contenteditable="true">To Opening Stock<br>To Purchases</td>
+                  <td style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                  <td style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; border-left: 2px solid ${isHindi ? '#2563EB' : '#475569'};" contenteditable="true">By Sales<br>By Closing Stock</td>
+                  <td style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                </tr>
+                <tr style="font-weight: 700; ${isHindi ? 'background: #EFF6FF;' : 'background: #F8FAFC;'}">
+                  <td style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'};">Gross Profit c/d</td>
+                  <td style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                  <td style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; border-left: 2px solid ${isHindi ? '#2563EB' : '#475569'};">Gross Profit b/d</td>
+                  <td style="padding: 6px 8px; border: 1px solid ${isHindi ? '#93C5FD' : '#CBD5E1'}; text-align: right;" contenteditable="true">0.00</td>
+                </tr>
+              </tbody>
+            </table>
+            <p><br></p>
+          </div>
+        `;
+      }
+
+      insertHtmlAtSelection(html);
+      setFormatMenuOpen(false);
+    },
+    [insertHtmlAtSelection, pageType],
+  );
+
+  const insertShapeElement = useCallback(
+    (shape: 'rectangle' | 'circle' | 'line' | 'arrow' | 'triangle' | 'table_box') => {
+      const isHindi = pageType === 'hindi';
+      const strokeColor = isHindi ? '#2563EB' : '#475569';
+      const fillColor = isHindi ? 'rgba(37,99,246,0.08)' : 'rgba(100,116,139,0.08)';
+      const textColor = isHindi ? '#1D4ED8' : '#0F1E3D';
+      const borderColor = isHindi ? '#93C5FD' : '#CBD5E1';
+      const lineHeight = isHindi ? '72px' : '60px';
+      const boxHeight = isHindi ? '72px' : '60px';
+
+      let shapeHtml = '';
+      if (shape === 'rectangle') {
+        shapeHtml = `
+          <div style="display: inline-block; width: 140px; height: ${boxHeight}; border: 2px solid ${strokeColor}; border-radius: 6px; margin: 6px; vertical-align: middle; background: ${fillColor}; text-align: center; line-height: ${lineHeight}; color: ${textColor}; font-weight: 600;" contenteditable="true">Rectangle</div>
+        `;
+      } else if (shape === 'circle') {
+        shapeHtml = `
+          <div style="display: inline-block; width: ${boxHeight}; height: ${boxHeight}; border: 2px solid ${strokeColor}; border-radius: 50%; margin: 6px; vertical-align: middle; background: ${fillColor}; text-align: center; line-height: ${lineHeight}; color: ${textColor}; font-weight: 600;" contenteditable="true">Circle</div>
+        `;
+      } else if (shape === 'line') {
+        shapeHtml = `
+          <hr style="border: none; border-top: 2px solid ${strokeColor}; margin: 12px 0; width: 100%;" />
+        `;
+      } else if (shape === 'arrow') {
+        shapeHtml = `
+          <div style="display: inline-flex; align-items: center; gap: 4px; margin: 6px; color: ${strokeColor}; font-weight: bold; font-size: 16px;" contenteditable="true">──► <span style="font-size: 13px; color: inherit;">Note</span></div>
+        `;
+      } else if (shape === 'triangle') {
+        shapeHtml = `
+          <svg width="70" height="60" viewBox="0 0 70 60" style="display: inline-block; margin: 6px; vertical-align: middle;"><polygon points="35,5 65,55 5,55" style="fill: ${fillColor}; stroke: ${strokeColor}; stroke-width: 2;" /></svg>
+        `;
+      } else if (shape === 'table_box') {
+        shapeHtml = `
+          <table style="border-collapse: collapse; margin: 8px 0; min-width: 180px; border: 1.5px solid ${strokeColor}; ${isHindi ? 'line-height: 36px;' : 'line-height: 28px;'}"><tr><td style="border: 1px solid ${borderColor}; padding: 6px 12px;" contenteditable="true">1</td><td style="border: 1px solid ${borderColor}; padding: 6px 12px;" contenteditable="true">2</td></tr><tr><td style="border: 1px solid ${borderColor}; padding: 6px 12px;" contenteditable="true">3</td><td style="border: 1px solid ${borderColor}; padding: 6px 12px;" contenteditable="true">4</td></tr></table><p><br></p>
+        `;
+      }
+
+      insertHtmlAtSelection(shapeHtml);
+      setShapesMenuOpen(false);
+    },
+    [insertHtmlAtSelection, pageType],
   );
 
   const handleSheetKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -227,6 +528,21 @@ export function SelfNotesEditor({
       handleRedo();
       return;
     }
+    if (mod && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      executeStyleCommand('bold');
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      executeStyleCommand('italic');
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'u') {
+      e.preventDefault();
+      executeStyleCommand('underline');
+      return;
+    }
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
       void flushSave();
@@ -234,12 +550,10 @@ export function SelfNotesEditor({
     }
   };
 
-  const handleSheetPaste = (e: ClipboardEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const plain = e.clipboardData.getData('text/plain');
-    if (plain) {
-      insertPlainTextAtSelection(plain.replace(/\r\n/g, '\n'));
-    }
+  const handleSheetPaste = () => {
+    setTimeout(() => {
+      commitInputFromDom();
+    }, 0);
   };
 
   const handleAttemptBack = () => {
@@ -250,7 +564,18 @@ export function SelfNotesEditor({
     onBackToNotes();
   };
 
-  const dimensions = useMemo(() => measureCanvasSheetSize(content), [content]);
+  const plainTextMetrics = useMemo(() => {
+    if (!content) return '';
+    const temp = document.createElement('div');
+    temp.innerHTML = content;
+    return (temp.innerText ?? temp.textContent ?? '').replace(/\r\n/g, '\n');
+  }, [content]);
+
+  const dimensions = useMemo(
+    () => measureCanvasSheetSize(plainTextMetrics),
+    [plainTextMetrics],
+  );
+
   const scaledBox = useMemo(
     () => computeScaledBoxSize(dimensions.widthPx, dimensions.heightPx, zoom),
     [dimensions.widthPx, dimensions.heightPx, zoom],
@@ -268,14 +593,14 @@ export function SelfNotesEditor({
   return (
     <div className="flex flex-col h-[calc(100vh-52px)] md:h-[calc(100vh-64px)] w-full overflow-hidden bg-slate-100 dark:bg-[#050C1B]">
       {/* Mobile-Keyboard-Safe Sticky Editor Toolbar */}
-      <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#09142A] px-3 sm:px-5 py-2.5 space-y-2">
+      <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#09142A] px-3 sm:px-5 py-2 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 basis-full sm:basis-auto sm:flex-1">
             <button
               type="button"
               onClick={handleAttemptBack}
               aria-label={t.editor.backToNotes}
-              className="w-10 h-10 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -289,14 +614,14 @@ export function SelfNotesEditor({
               }}
               aria-label={t.editor.titlePlaceholder}
               placeholder={t.editor.titlePlaceholder}
-              className="min-w-0 flex-1 max-w-md h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#0B162C] text-sm font-semibold text-[#0F1E3D] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+              className="min-w-0 flex-1 max-w-md h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F8FAFC] dark:bg-[#0B162C] text-sm font-semibold text-[#0F1E3D] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
             />
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
             <span
               data-testid="editor-save-status"
-              className="text-xs font-medium text-slate-600 dark:text-slate-300 px-2 whitespace-nowrap"
+              className="text-xs font-medium text-slate-600 dark:text-slate-300 px-1.5 whitespace-nowrap"
             >
               {statusText}
             </span>
@@ -306,7 +631,7 @@ export function SelfNotesEditor({
               onClick={() => setListOpen(true)}
               aria-label={t.editor.openList}
               title={t.editor.openList}
-              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#0F1E3D] dark:text-slate-200 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8.5 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#0F1E3D] dark:text-slate-200 cursor-pointer"
             >
               <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{t.editor.openList}</span>
@@ -317,7 +642,7 @@ export function SelfNotesEditor({
               onClick={onCreateNote}
               aria-label={t.editor.newNote}
               title={t.editor.newNote}
-              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#0F1E3D] dark:text-slate-200 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8.5 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#0F1E3D] dark:text-slate-200 cursor-pointer"
             >
               <FilePlus2 className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{t.editor.newNote}</span>
@@ -326,7 +651,7 @@ export function SelfNotesEditor({
             <button
               type="button"
               onClick={() => void flushSave()}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold cursor-pointer"
             >
               {savePhase === 'saved' ? (
                 <Check className="w-3.5 h-3.5" aria-hidden="true" />
@@ -338,18 +663,205 @@ export function SelfNotesEditor({
           </div>
         </div>
 
-        {/* Second slim control row: Undo / Redo / Zoom / Sheet Metrics / Delete */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
-          <div className="flex items-center gap-1.5">
+        {/* Second Row: Ordered Exactly: Page (Plain/Hindi) -> Format -> Shapes -> Undo/Redo -> Bold/Italic/Underline -> Text Color -> Highlight */}
+        <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* 1. Page Type Option: Plain vs Hindi */}
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setPageType('plain')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  pageType === 'plain'
+                    ? 'bg-white dark:bg-[#0B162C] text-[#1D4ED8] dark:text-[#60A5FA] shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Plain
+              </button>
+              <button
+                type="button"
+                onClick={() => setPageType('hindi')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  pageType === 'hindi'
+                    ? 'bg-white dark:bg-[#0B162C] text-[#1D4ED8] dark:text-[#60A5FA] shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Hindi
+              </button>
+            </div>
+
+            {/* 2. Format Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  saveSelection();
+                  setFormatMenuOpen((v) => !v);
+                  setShapesMenuOpen(false);
+                  setColorMenuOpen(false);
+                  setHighlightMenuOpen(false);
+                }}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B162C] text-xs font-semibold text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <span>Format</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+              </button>
+
+              {formatMenuOpen && (
+                <div className="absolute left-0 top-full mt-1 w-52 rounded-xl bg-white dark:bg-[#0B162C] border border-slate-200 dark:border-slate-700 shadow-xl z-50 py-1 text-xs">
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertAccountingFormat('journal');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white font-medium cursor-pointer"
+                  >
+                    Journal Entry
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertAccountingFormat('ledger');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white font-medium cursor-pointer"
+                  >
+                    Ledger
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertAccountingFormat('trial_balance');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white font-medium cursor-pointer"
+                  >
+                    Trial Balance
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertAccountingFormat('balance_sheet');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white font-medium cursor-pointer"
+                  >
+                    Balance Sheet
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertAccountingFormat('trading_pl');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white font-medium cursor-pointer"
+                  >
+                    Trading / P&L
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 3. Shapes Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  saveSelection();
+                  setShapesMenuOpen((v) => !v);
+                  setFormatMenuOpen(false);
+                  setColorMenuOpen(false);
+                  setHighlightMenuOpen(false);
+                }}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B162C] text-xs font-semibold text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <span>Shapes</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+              </button>
+
+              {shapesMenuOpen && (
+                <div className="absolute left-0 top-full mt-1 w-44 rounded-xl bg-white dark:bg-[#0B162C] border border-slate-200 dark:border-slate-700 shadow-xl z-50 py-1 text-xs">
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertShapeElement('rectangle');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                  >
+                    ▭ Rectangle
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertShapeElement('circle');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                  >
+                    ◯ Circle
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertShapeElement('line');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                  >
+                    ── Line
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertShapeElement('arrow');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                  >
+                    ➜ Arrow
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertShapeElement('triangle');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                  >
+                    △ Triangle
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertShapeElement('table_box');
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                  >
+                    ⊞ Table Box
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <span className="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
+
+            {/* 4. Undo / Redo */}
             <button
               type="button"
               onClick={handleUndo}
               disabled={!historyMeta.canUndo}
               aria-label={t.editor.undo}
               title={t.editor.undo}
-              className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
-              <Undo2 className="w-4 h-4" aria-hidden="true" />
+              <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -357,65 +869,203 @@ export function SelfNotesEditor({
               disabled={!historyMeta.canRedo}
               aria-label={t.editor.redo}
               title={t.editor.redo}
-              className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
-              <Redo2 className="w-4 h-4" aria-hidden="true" />
+              <Redo2 className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
 
-            <span className="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-1" aria-hidden="true" />
+            <span className="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
 
+            {/* 5. Bold */}
             <button
               type="button"
-              onClick={() => setZoom((z) => zoomOutStep(z))}
-              aria-label={t.editor.zoomOut}
-              title={t.editor.zoomOut}
-              className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 cursor-pointer"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                executeStyleCommand('bold');
+              }}
+              title="Bold (Ctrl+B)"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold text-xs cursor-pointer"
             >
-              <ZoomOut className="w-4 h-4" aria-hidden="true" />
+              B
             </button>
-            <span
-              data-testid="editor-zoom-level"
-              className="text-xs font-mono tabular-nums px-1.5 text-[#0F1E3D] dark:text-slate-200"
-            >
-              {Math.round(clampZoom(zoom) * 100)}%
-            </span>
+
+            {/* 6. Italic */}
             <button
               type="button"
-              onClick={() => setZoom((z) => zoomInStep(z))}
-              aria-label={t.editor.zoomIn}
-              title={t.editor.zoomIn}
-              className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 cursor-pointer"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                executeStyleCommand('italic');
+              }}
+              title="Italic (Ctrl+I)"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 italic font-serif text-xs cursor-pointer"
             >
-              <ZoomIn className="w-4 h-4" aria-hidden="true" />
+              I
             </button>
+
+            {/* 7. Underline */}
             <button
               type="button"
-              onClick={() => setZoom(1)}
-              aria-label={t.editor.resetZoom}
-              title={t.editor.resetZoom}
-              className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                executeStyleCommand('underline');
+              }}
+              title="Underline (Ctrl+U)"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 underline text-xs font-semibold cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              U
             </button>
+
+            {/* 8. Text Color */}
+            <div className="relative">
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  saveSelection();
+                  setColorMenuOpen((v) => !v);
+                  setFormatMenuOpen(false);
+                  setShapesMenuOpen(false);
+                  setHighlightMenuOpen(false);
+                }}
+                title="Text Color"
+                className="inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer"
+              >
+                <span>A</span>
+                <span className="w-2.5 h-1 bg-blue-600 rounded-full" />
+              </button>
+
+              {colorMenuOpen && (
+                <div className="absolute left-0 top-full mt-1 p-2 rounded-xl bg-white dark:bg-[#0B162C] border border-slate-200 dark:border-slate-700 shadow-xl z-50 flex items-center gap-1.5">
+                  {[
+                    { label: 'Default', value: pageType === 'hindi' ? '#1D4ED8' : '#0F1E3D', bg: '#0F1E3D' },
+                    { label: 'Blue', value: '#1D4ED8', bg: '#1D4ED8' },
+                    { label: 'Red', value: '#DC2626', bg: '#DC2626' },
+                    { label: 'Green', value: '#16A34A', bg: '#16A34A' },
+                    { label: 'Purple', value: '#7C3AED', bg: '#7C3AED' },
+                    { label: 'Amber', value: '#D97706', bg: '#D97706' },
+                  ].map((c) => (
+                    <button
+                      key={c.label}
+                      type="button"
+                      title={c.label}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        executeStyleCommand('foreColor', c.value);
+                        setColorMenuOpen(false);
+                      }}
+                      style={{ backgroundColor: c.bg }}
+                      className="w-5 h-5 rounded-full border border-white/50 cursor-pointer hover:scale-110 transition-transform"
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 9. Highlight */}
+            <div className="relative">
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  saveSelection();
+                  setHighlightMenuOpen((v) => !v);
+                  setFormatMenuOpen(false);
+                  setShapesMenuOpen(false);
+                  setColorMenuOpen(false);
+                }}
+                title="Highlight"
+                className="inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs cursor-pointer"
+              >
+                <span className="px-1 py-0.5 bg-yellow-200 text-black font-semibold rounded text-[11px]">H</span>
+              </button>
+
+              {highlightMenuOpen && (
+                <div className="absolute left-0 top-full mt-1 p-2 rounded-xl bg-white dark:bg-[#0B162C] border border-slate-200 dark:border-slate-700 shadow-xl z-50 flex items-center gap-1.5">
+                  {[
+                    { label: 'Yellow', value: '#FEF08A' },
+                    { label: 'Green', value: '#BBF7D0' },
+                    { label: 'Blue', value: '#BAE6FD' },
+                    { label: 'Pink', value: '#FBCFE8' },
+                    { label: 'Orange', value: '#FED7AA' },
+                    { label: 'Clear', value: 'transparent' },
+                  ].map((h) => (
+                    <button
+                      key={h.label}
+                      type="button"
+                      title={h.label}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        executeStyleCommand('hiliteColor', h.value);
+                        setHighlightMenuOpen(false);
+                      }}
+                      style={{ backgroundColor: h.value === 'transparent' ? '#FFFFFF' : h.value }}
+                      className="w-5 h-5 rounded-full border border-slate-400 cursor-pointer hover:scale-110 transition-transform flex items-center justify-center text-[10px]"
+                    >
+                      {h.value === 'transparent' ? '✕' : ''}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-            <span className="tabular-nums">
-              {t.editor.lineCount}: {dimensions.lineCount}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">
-              {t.editor.charCount}: {dimensions.charCount}
-            </span>
+          {/* Zoom and Document Details */}
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => zoomOutStep(z))}
+                aria-label={t.editor.zoomOut}
+                title={t.editor.zoomOut}
+                className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 cursor-pointer"
+              >
+                <ZoomOut className="w-3 h-3" aria-hidden="true" />
+              </button>
+              <span
+                data-testid="editor-zoom-level"
+                className="text-[11px] font-mono tabular-nums px-1 text-[#0F1E3D] dark:text-slate-200"
+              >
+                {Math.round(clampZoom(zoom) * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => zoomInStep(z))}
+                aria-label={t.editor.zoomIn}
+                title={t.editor.zoomIn}
+                className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 cursor-pointer"
+              >
+                <ZoomIn className="w-3 h-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom(1)}
+                aria-label={t.editor.resetZoom}
+                title={t.editor.resetZoom}
+                className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 pl-1 border-l border-slate-200 dark:border-slate-700">
+              <span className="tabular-nums">
+                {t.editor.lineCount}: {dimensions.lineCount}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {t.editor.charCount}: {dimensions.charCount}
+              </span>
+            </div>
+
             {activeNote ? (
               <button
                 type="button"
                 onClick={() => setConfirmDeleteOpen(true)}
                 aria-label={t.editor.deleteNote}
                 title={t.editor.deleteNote}
-                className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
               >
-                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             ) : null}
           </div>
@@ -428,6 +1078,12 @@ export function SelfNotesEditor({
       <div
         data-testid="self-notes-viewport"
         className="flex-1 w-full overflow-auto p-4 sm:p-8"
+        onClick={() => {
+          setFormatMenuOpen(false);
+          setShapesMenuOpen(false);
+          setColorMenuOpen(false);
+          setHighlightMenuOpen(false);
+        }}
       >
         <div
           style={{
@@ -445,26 +1101,69 @@ export function SelfNotesEditor({
               transform: `scale(${clampZoom(zoom)})`,
               transformOrigin: 'top left',
             }}
-            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B162C] shadow-sm transition-[box-shadow] focus-within:border-[#1D4ED8] focus-within:ring-2 focus-within:ring-[#1D4ED8]/20"
+            className={`rounded-xl border border-slate-300 dark:border-slate-700 shadow-sm transition-[box-shadow] focus-within:border-[#1D4ED8] focus-within:ring-2 focus-within:ring-[#1D4ED8]/20 ${
+              pageType === 'hindi'
+                ? 'bg-[#FEFDF9] dark:bg-[#0A1326]'
+                : 'bg-white dark:bg-[#0B162C]'
+            }`}
           >
-            {/* Subtle Document Sheet Header Bar */}
-            <div className="px-14 pt-8 pb-3 border-b border-slate-100 dark:border-slate-800/90 flex items-center justify-between text-xs text-slate-400 dark:text-slate-500 select-none">
-              <span className="font-medium text-slate-500 dark:text-slate-400 truncate max-w-[420px]">
-                {title || t.editor.untitled}
-              </span>
+            {/* Document Sheet Header Bar */}
+            <div
+              className={`px-10 pt-6 pb-2.5 border-b flex items-center justify-between text-xs select-none ${
+                pageType === 'hindi'
+                  ? 'border-blue-200 dark:border-blue-900/60 text-blue-500 dark:text-blue-400'
+                  : 'border-slate-100 dark:border-slate-800/90 text-slate-400 dark:text-slate-500'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span className="font-semibold truncate max-w-[380px]">
+                  {title || t.editor.untitled}
+                </span>
+                <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300">
+                  {pageType === 'hindi' ? 'Hindi Copy' : 'Plain'}
+                </span>
+              </div>
               <span className="font-mono tabular-nums">
                 {dimensions.widthPx} × {dimensions.heightPx}px
               </span>
             </div>
 
-            {/* Custom Document Editable Canvas (NO auto-wrap; Enter adds line; expands both directions) */}
-            <div className="relative px-14 py-6">
+            {/* Document Editable Canvas */}
+            <div
+              className="relative"
+              style={
+                pageType === 'hindi'
+                  ? {
+                      paddingLeft: '84px',
+                      paddingRight: '36px',
+                      paddingTop: '36px',
+                      paddingBottom: '36px',
+                      backgroundImage: `
+                        linear-gradient(to right, transparent 69px, #EF4444 69px, #EF4444 71px, transparent 71px),
+                        repeating-linear-gradient(to bottom, transparent 0px, transparent 35px, #93C5FD 35px, #93C5FD 36px)
+                      `,
+                    }
+                  : {
+                      paddingLeft: '48px',
+                      paddingRight: '48px',
+                      paddingTop: '24px',
+                      paddingBottom: '24px',
+                    }
+              }
+            >
               {!content ? (
                 <p
                   aria-hidden="true"
-                  className="pointer-events-none select-none absolute left-14 top-6 text-slate-400 dark:text-slate-500 text-[15px] leading-[28px] whitespace-nowrap"
+                  style={{
+                    left: pageType === 'hindi' ? '84px' : '48px',
+                    top: pageType === 'hindi' ? '36px' : '24px',
+                    lineHeight: pageType === 'hindi' ? '36px' : '28px',
+                  }}
+                  className="pointer-events-none select-none absolute text-slate-400 dark:text-slate-500 text-[15px] whitespace-nowrap"
                 >
-                  {t.editor.canvasPlaceholder}
+                  {pageType === 'hindi'
+                    ? 'यहाँ लिखना शुरू करें (Hindi Ruled Copy)...'
+                    : t.editor.canvasPlaceholder}
                 </p>
               ) : null}
 
@@ -474,21 +1173,25 @@ export function SelfNotesEditor({
                 aria-multiline="true"
                 aria-label={t.nav.selfNotes}
                 data-testid="self-notes-canvas-input"
-                contentEditable="plaintext-only"
+                contentEditable="true"
                 suppressContentEditableWarning
                 spellCheck
                 onInput={commitInputFromDom}
                 onKeyDown={handleSheetKeyDown}
+                onTouchEnd={saveSelection}
+                onKeyUp={saveSelection}
+                onMouseUp={saveSelection}
                 onPaste={handleSheetPaste}
                 style={{
-                  whiteSpace: 'pre',
-                  overflowWrap: 'normal',
-                  wordBreak: 'normal',
-                  lineHeight: '28px',
-                  fontSize: '15px',
-                  minHeight: `${dimensions.heightPx - 120}px`,
+                  lineHeight: pageType === 'hindi' ? '36px' : '28px',
+                  fontSize: pageType === 'hindi' ? '16px' : '15px',
+                  minHeight: `${dimensions.heightPx - 100}px`,
                 }}
-                className="w-full outline-none font-sans text-[#0F1E3D] dark:text-slate-100 caret-[#1D4ED8] dark:caret-[#60A5FA]"
+                className={`w-full outline-none caret-[#1D4ED8] dark:caret-[#60A5FA] ${
+                  pageType === 'hindi'
+                    ? 'font-sans text-[#1E3A8A] dark:text-blue-100'
+                    : 'font-sans text-[#0F1E3D] dark:text-slate-100'
+                }`}
               />
             </div>
           </div>

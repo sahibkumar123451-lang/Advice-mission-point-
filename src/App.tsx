@@ -308,7 +308,13 @@ export default function App() {
 
       <AppShell
         activeScreen={activeScreen}
-        onNavigate={navigateScreen}
+        onNavigate={(screen) => {
+          if (screen === 'self-notes') {
+            void handleOpenSelfNote();
+          } else {
+            navigateScreen(screen);
+          }
+        }}
         onOpenAdmin={() => openAdminTab('coaching')}
         t={t}
         isOnline={isOnline}
