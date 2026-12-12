@@ -208,10 +208,10 @@ export function AppShell({
         </nav>
       )}
 
-      {/* Mobile Drawer / More Sheet */}
+      {/* Mobile Drawer / Dropdown from Top */}
       {mobileMenuOpen && (
         <div
-          className="md:hidden fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-xs flex items-end"
+          className="md:hidden fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs flex items-start justify-center pt-16 px-4"
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
@@ -219,16 +219,16 @@ export function AppShell({
             aria-modal="true"
             aria-label={t.nav.menu}
             onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-t-2xl bg-white dark:bg-[#0B162C] border-t border-slate-200 dark:border-slate-800 p-5 space-y-3"
+            className="w-full max-w-sm rounded-2xl bg-[#09142A] border border-blue-500/30 p-5 space-y-4 shadow-2xl text-white"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex items-center justify-between pb-3 border-b border-blue-500/20">
               <div className="flex items-center gap-2.5">
                 <img
                   src="/logo.png"
                   alt={t.brandName}
-                  className="w-8 h-8 rounded-full object-contain bg-white border border-slate-200 dark:border-slate-700"
+                  className="w-8 h-8 rounded-full object-contain bg-white border border-blue-400"
                 />
-                <span className="font-display text-sm font-bold text-[#0F1E3D] dark:text-white">
+                <span className="font-display text-sm font-bold text-white">
                   {t.brandName}
                 </span>
               </div>
@@ -236,7 +236,7 @@ export function AppShell({
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close menu"
-                className="w-10 h-10 inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 cursor-pointer"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -245,8 +245,11 @@ export function AppShell({
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={() => handleMobileNav('self-notes')}
-                className="col-span-2 flex items-center justify-center gap-2 h-11 rounded-xl bg-[#0F1E3D] dark:bg-[#1D4ED8] text-white text-sm font-semibold cursor-pointer"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  handleMobileNav('self-notes');
+                }}
+                className="col-span-2 flex items-center justify-center gap-2 h-11 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold cursor-pointer"
               >
                 <PenLine className="w-4 h-4" aria-hidden="true" />
                 <span>{t.nav.selfNotes}</span>
@@ -254,28 +257,37 @@ export function AppShell({
 
               <button
                 type="button"
-                onClick={() => handleMobileNav('about')}
-                className="flex items-center gap-2.5 px-3.5 h-11 rounded-xl border border-slate-200 dark:border-slate-800 text-sm font-medium text-[#0F1E3D] dark:text-slate-100 cursor-pointer"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  handleMobileNav('about');
+                }}
+                className="flex items-center gap-2.5 px-3.5 h-11 rounded-xl border border-blue-500/30 bg-white/5 text-sm font-medium text-white cursor-pointer"
               >
-                <Info className="w-4 h-4 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
+                <Info className="w-4 h-4 text-blue-400" aria-hidden="true" />
                 <span>{t.nav.about}</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => handleMobileNav('contact')}
-                className="flex items-center gap-2.5 px-3.5 h-11 rounded-xl border border-slate-200 dark:border-slate-800 text-sm font-medium text-[#0F1E3D] dark:text-slate-100 cursor-pointer"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  handleMobileNav('contact');
+                }}
+                className="flex items-center gap-2.5 px-3.5 h-11 rounded-xl border border-blue-500/30 bg-white/5 text-sm font-medium text-white cursor-pointer"
               >
-                <Phone className="w-4 h-4 text-[#0D9488]" aria-hidden="true" />
+                <Phone className="w-4 h-4 text-teal-400" aria-hidden="true" />
                 <span>{t.nav.contact}</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => handleMobileNav('settings')}
-                className="flex items-center gap-2.5 px-3.5 h-11 rounded-xl border border-slate-200 dark:border-slate-800 text-sm font-medium text-[#0F1E3D] dark:text-slate-100 cursor-pointer"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  handleMobileNav('settings');
+                }}
+                className="flex items-center gap-2.5 px-3.5 h-11 rounded-xl border border-blue-500/30 bg-white/5 text-sm font-medium text-white cursor-pointer"
               >
-                <Settings className="w-4 h-4 text-slate-600 dark:text-slate-300" aria-hidden="true" />
+                <Settings className="w-4 h-4 text-slate-300" aria-hidden="true" />
                 <span>{t.nav.settings}</span>
               </button>
 
@@ -285,9 +297,9 @@ export function AppShell({
                   setMobileMenuOpen(false);
                   onOpenAdmin();
                 }}
-                className="flex items-center gap-2.5 px-3.5 h-11 rounded-xl border border-slate-200 dark:border-slate-800 text-sm font-medium text-[#0F1E3D] dark:text-slate-100 cursor-pointer"
+                className="flex items-center gap-2.5 px-3.5 h-11 rounded-xl border border-blue-500/30 bg-white/5 text-sm font-medium text-white cursor-pointer"
               >
-                <Shield className="w-4 h-4 text-slate-600 dark:text-slate-300" aria-hidden="true" />
+                <Shield className="w-4 h-4 text-amber-400" aria-hidden="true" />
                 <span>{t.nav.admin}</span>
               </button>
             </div>
