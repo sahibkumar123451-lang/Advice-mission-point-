@@ -109,7 +109,13 @@ export function SelfNotesEditor({
       contentDirtyRef.current = false;
       setSavePhase('saved');
       if (sheetEditableRef.current) {
-        sheetEditableRef.current.innerHTML = activeNote.content || '';
+        if (!activeNote.content || activeNote.content.trim() === '') {
+          // Pre-populate 25 empty line rows so clicking anywhere immediately places cursor on that ruled line!
+          const initialLines = Array.from({ length: 25 }, () => '<div style="min-height: 36px;"><br></div>').join('');
+          sheetEditableRef.current.innerHTML = initialLines;
+        } else {
+          sheetEditableRef.current.innerHTML = activeNote.content;
+        }
       }
     }
   }, [activeNote, syncHistoryMeta]);
@@ -144,6 +150,39 @@ export function SelfNotesEditor({
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [highlightMenuOpen, setHighlightMenuOpen] = useState(false);
 
+  // Active formatting state (Bold, Italic, Underline)
+  const [activeStyles, setActiveStyles] = useState<{
+    bold: boolean;
+    italic: boolean;
+    underline: boolean;
+  }>({ bold: false, italic: false, underline: false });
+
+  // Visual feedback notification showing which button was clicked
+  const [lastActionNotice, setLastActionNotice] = useState<string>('');
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const notifyAction = useCallback((label: string) => {
+    setLastActionNotice(label);
+    if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      setLastActionNotice('');
+    }, 1800);
+  }, []);
+
+  const updateActiveStyles = useCallback(() => {
+    if (typeof document !== 'undefined') {
+      try {
+        setActiveStyles({
+          bold: document.queryCommandState('bold'),
+          italic: document.queryCommandState('italic'),
+          underline: document.queryCommandState('underline'),
+        });
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
   const savedRangeRef = useRef<Range | null>(null);
 
   const saveSelection = useCallback(() => {
@@ -152,9 +191,10 @@ export function SelfNotesEditor({
       const range = sel.getRangeAt(0);
       if (sheetEditableRef.current.contains(range.commonAncestorContainer)) {
         savedRangeRef.current = range.cloneRange();
+        updateActiveStyles();
       }
     }
-  }, []);
+  }, [updateActiveStyles]);
 
   // Keep saved range in sync across selection changes (keyboard, mouse, mobile touch)
   useEffect(() => {
@@ -164,11 +204,29 @@ export function SelfNotesEditor({
         const range = sel.getRangeAt(0);
         if (sheetEditableRef.current.contains(range.commonAncestorContainer)) {
           savedRangeRef.current = range.cloneRange();
+          updateActiveStyles();
         }
       }
     };
     document.addEventListener('selectionchange', handleSelectionChange);
     return () => document.removeEventListener('selectionchange', handleSelectionChange);
+  }, [updateActiveStyles]);
+
+  // Close open dropdowns when tapping outside
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-dropdown-container]')) {
+        return;
+      }
+      setFormatMenuOpen(false);
+      setShapesMenuOpen(false);
+      setColorMenuOpen(false);
+      setHighlightMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', handleOutsideClick);
+    return () => document.removeEventListener('pointerdown', handleOutsideClick);
   }, []);
 
   const restoreSelection = useCallback((): boolean => {
@@ -182,6 +240,99 @@ export function SelfNotesEditor({
     }
     return false;
   }, []);
+
+  // Free cursor placement: clicking anywhere calculates the line and places the cursor right there
+  const handleCanvasFreeClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const el = sheetEditableRef.current;
+      if (!el) return;
+
+      const target = e.target as HTMLElement;
+      if (
+        target.tagName === 'INPUT' ||
+        target.tagName === 'BUTTON' ||
+        target.closest('table') ||
+        target.closest('button')
+      ) {
+        return;
+      }
+
+      const clientX = e.clientX;
+      const clientY = e.clientY;
+      if (!clientX && !clientY) return;
+
+      // 1. Try browser native caret from point first
+      if (typeof document !== 'undefined') {
+        let pointRange: Range | null = null;
+        const docWithPoints = document as unknown as {
+          caretRangeFromPoint?: (x: number, y: number) => Range | null;
+          caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+        };
+
+        if (typeof docWithPoints.caretRangeFromPoint === 'function') {
+          pointRange = docWithPoints.caretRangeFromPoint(clientX, clientY);
+        } else if (typeof docWithPoints.caretPositionFromPoint === 'function') {
+          const pos = docWithPoints.caretPositionFromPoint(clientX, clientY);
+          if (pos && pos.offsetNode) {
+            pointRange = document.createRange();
+            pointRange.setStart(pos.offsetNode, pos.offset);
+            pointRange.collapse(true);
+          }
+        }
+
+        if (pointRange && el.contains(pointRange.commonAncestorContainer)) {
+          const sel = window.getSelection();
+          if (sel) {
+            sel.removeAllRanges();
+            sel.addRange(pointRange);
+            savedRangeRef.current = pointRange.cloneRange();
+            updateActiveStyles();
+            el.focus();
+            return;
+          }
+        }
+      }
+
+      // 2. Free cursor: calculate target line from click Y
+      const rect = el.getBoundingClientRect();
+      const lineHeight = pageType === 'hindi' ? 36 : 28;
+      const paddingTop = pageType === 'hindi' ? 36 : 24;
+
+      const clickYRelative = clientY - rect.top - paddingTop;
+      const targetLineIndex = Math.max(0, Math.floor(clickYRelative / lineHeight));
+
+      // Append lines if clicked below existing line blocks
+      const childCount = el.children.length;
+      if (childCount <= targetLineIndex) {
+        const needed = targetLineIndex - childCount + 1;
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < needed; i++) {
+          const lineDiv = document.createElement('div');
+          lineDiv.style.minHeight = `${lineHeight}px`;
+          lineDiv.innerHTML = '<br>';
+          frag.appendChild(lineDiv);
+        }
+        el.appendChild(frag);
+        const nextHtml = el.innerHTML;
+        setContent(nextHtml);
+        contentDirtyRef.current = true;
+      }
+
+      const targetEl = el.children[targetLineIndex] || el.lastElementChild || el;
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        range.selectNodeContents(targetEl);
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        savedRangeRef.current = range.cloneRange();
+        updateActiveStyles();
+      }
+      el.focus();
+    },
+    [pageType, updateActiveStyles],
+  );
 
   const commitInputFromDom = useCallback(() => {
     const el = sheetEditableRef.current;
@@ -294,8 +445,9 @@ export function SelfNotesEditor({
       restoreSelection();
       document.execCommand(command, false, value);
       commitInputFromDom();
+      updateActiveStyles();
     },
-    [commitInputFromDom, restoreSelection],
+    [commitInputFromDom, restoreSelection, updateActiveStyles],
   );
 
   const insertAccountingFormat = useCallback(
@@ -663,17 +815,30 @@ export function SelfNotesEditor({
           </div>
         </div>
 
+        {/* Action Click Feedback Toast Banner */}
+        {lastActionNotice ? (
+          <div className="flex items-center justify-center -my-0.5">
+            <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-blue-600 text-white text-[11px] font-semibold shadow-md animate-in fade-in duration-100">
+              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+              <span>{lastActionNotice}</span>
+            </div>
+          </div>
+        ) : null}
+
         {/* Second Row: Ordered Exactly: Page (Plain/Hindi) -> Format -> Shapes -> Undo/Redo -> Bold/Italic/Underline -> Text Color -> Highlight */}
-        <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
-          <div className="flex items-center gap-1.5 shrink-0">
+        <div className="relative z-30 flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800/80">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {/* 1. Page Type Option: Plain vs Hindi */}
             <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
-                onClick={() => setPageType('plain')}
+                onClick={() => {
+                  setPageType('plain');
+                  notifyAction('Page Mode: Plain Sheet');
+                }}
                 className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   pageType === 'plain'
-                    ? 'bg-white dark:bg-[#0B162C] text-[#1D4ED8] dark:text-[#60A5FA] shadow-xs'
+                    ? 'bg-[#1D4ED8] text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -681,10 +846,13 @@ export function SelfNotesEditor({
               </button>
               <button
                 type="button"
-                onClick={() => setPageType('hindi')}
+                onClick={() => {
+                  setPageType('hindi');
+                  notifyAction('Page Mode: Hindi Ruled Copy');
+                }}
                 className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   pageType === 'hindi'
-                    ? 'bg-white dark:bg-[#0B162C] text-[#1D4ED8] dark:text-[#60A5FA] shadow-xs'
+                    ? 'bg-[#1D4ED8] text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -693,158 +861,196 @@ export function SelfNotesEditor({
             </div>
 
             {/* 2. Format Dropdown */}
-            <div className="relative">
+            <div className="relative" data-dropdown-container>
               <button
                 type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
+                onClick={(e) => {
+                  e.stopPropagation();
                   saveSelection();
-                  setFormatMenuOpen((v) => !v);
+                  setFormatMenuOpen((v) => {
+                    const next = !v;
+                    notifyAction(next ? 'Opened Format Menu' : 'Closed Format Menu');
+                    return next;
+                  });
                   setShapesMenuOpen(false);
                   setColorMenuOpen(false);
                   setHighlightMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B162C] text-xs font-semibold text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-all ${
+                  formatMenuOpen
+                    ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-400/50 shadow-sm'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B162C] text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
               >
                 <span>Format</span>
-                <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${formatMenuOpen ? 'rotate-180 opacity-100' : 'opacity-60'}`} />
               </button>
 
               {formatMenuOpen && (
-                <div className="absolute left-0 top-full mt-1 w-52 rounded-xl bg-white dark:bg-[#0B162C] border border-slate-200 dark:border-slate-700 shadow-xl z-50 py-1 text-xs">
+                <div className="absolute left-0 top-full mt-1.5 w-56 rounded-2xl bg-white dark:bg-[#0B162C] border-2 border-blue-500/40 shadow-2xl z-50 py-1.5 text-xs divide-y divide-slate-100 dark:divide-slate-800">
                   <button
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
+                      e.stopPropagation();
                       insertAccountingFormat('journal');
+                      notifyAction('Inserted: Journal Entry Table');
                     }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white font-medium cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[#0F1E3D] dark:text-white font-medium cursor-pointer flex items-center justify-between transition-colors"
                   >
-                    Journal Entry
+                    <span className="font-semibold">Journal Entry</span>
+                    <span className="text-[11px] text-blue-600 dark:text-blue-400">रोज़नामचा</span>
                   </button>
                   <button
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
+                      e.stopPropagation();
                       insertAccountingFormat('ledger');
+                      notifyAction('Inserted: Ledger Table');
                     }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white font-medium cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[#0F1E3D] dark:text-white font-medium cursor-pointer flex items-center justify-between transition-colors"
                   >
-                    Ledger
+                    <span className="font-semibold">Ledger</span>
+                    <span className="text-[11px] text-blue-600 dark:text-blue-400">खाता</span>
                   </button>
                   <button
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
+                      e.stopPropagation();
                       insertAccountingFormat('trial_balance');
+                      notifyAction('Inserted: Trial Balance Table');
                     }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white font-medium cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[#0F1E3D] dark:text-white font-medium cursor-pointer flex items-center justify-between transition-colors"
                   >
-                    Trial Balance
+                    <span className="font-semibold">Trial Balance</span>
+                    <span className="text-[11px] text-blue-600 dark:text-blue-400">तलपट</span>
                   </button>
                   <button
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
+                      e.stopPropagation();
                       insertAccountingFormat('balance_sheet');
+                      notifyAction('Inserted: Balance Sheet Table');
                     }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white font-medium cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[#0F1E3D] dark:text-white font-medium cursor-pointer flex items-center justify-between transition-colors"
                   >
-                    Balance Sheet
+                    <span className="font-semibold">Balance Sheet</span>
+                    <span className="text-[11px] text-blue-600 dark:text-blue-400">आर्थिक चिट्ठा</span>
                   </button>
                   <button
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
+                      e.stopPropagation();
                       insertAccountingFormat('trading_pl');
+                      notifyAction('Inserted: Trading & P/L Table');
                     }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white font-medium cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[#0F1E3D] dark:text-white font-medium cursor-pointer flex items-center justify-between transition-colors"
                   >
-                    Trading / P&L
+                    <span className="font-semibold">Trading / P&L</span>
+                    <span className="text-[11px] text-blue-600 dark:text-blue-400">व्यापार एवं लाभ-हानि</span>
                   </button>
                 </div>
               )}
             </div>
 
             {/* 3. Shapes Dropdown */}
-            <div className="relative">
+            <div className="relative" data-dropdown-container>
               <button
                 type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
+                onClick={(e) => {
+                  e.stopPropagation();
                   saveSelection();
-                  setShapesMenuOpen((v) => !v);
+                  setShapesMenuOpen((v) => {
+                    const next = !v;
+                    notifyAction(next ? 'Opened Shapes Menu' : 'Closed Shapes Menu');
+                    return next;
+                  });
                   setFormatMenuOpen(false);
                   setColorMenuOpen(false);
                   setHighlightMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B162C] text-xs font-semibold text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-all ${
+                  shapesMenuOpen
+                    ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-400/50 shadow-sm'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B162C] text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
               >
                 <span>Shapes</span>
-                <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${shapesMenuOpen ? 'rotate-180 opacity-100' : 'opacity-60'}`} />
               </button>
 
               {shapesMenuOpen && (
-                <div className="absolute left-0 top-full mt-1 w-44 rounded-xl bg-white dark:bg-[#0B162C] border border-slate-200 dark:border-slate-700 shadow-xl z-50 py-1 text-xs">
+                <div className="absolute left-0 top-full mt-1.5 w-48 rounded-2xl bg-white dark:bg-[#0B162C] border-2 border-blue-500/40 shadow-2xl z-50 py-1.5 text-xs">
                   <button
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
+                      e.stopPropagation();
                       insertShapeElement('rectangle');
+                      notifyAction('Inserted: Rectangle Shape');
                     }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[#0F1E3D] dark:text-white font-medium cursor-pointer flex items-center gap-2"
                   >
-                    ▭ Rectangle
+                    <span className="text-blue-600 font-bold">▭</span>
+                    <span>Rectangle</span>
                   </button>
                   <button
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
+                      e.stopPropagation();
                       insertShapeElement('circle');
+                      notifyAction('Inserted: Circle Shape');
                     }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[#0F1E3D] dark:text-white font-medium cursor-pointer flex items-center gap-2"
                   >
-                    ◯ Circle
+                    <span className="text-blue-600 font-bold">◯</span>
+                    <span>Circle</span>
                   </button>
                   <button
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
+                      e.stopPropagation();
                       insertShapeElement('line');
+                      notifyAction('Inserted: Divider Line');
                     }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[#0F1E3D] dark:text-white font-medium cursor-pointer flex items-center gap-2"
                   >
-                    ── Line
+                    <span className="text-blue-600 font-bold">──</span>
+                    <span>Line</span>
                   </button>
                   <button
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
+                      e.stopPropagation();
                       insertShapeElement('arrow');
+                      notifyAction('Inserted: Arrow Pointer');
                     }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[#0F1E3D] dark:text-white font-medium cursor-pointer flex items-center gap-2"
                   >
-                    ➜ Arrow
+                    <span className="text-blue-600 font-bold">➜</span>
+                    <span>Arrow</span>
                   </button>
                   <button
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
+                      e.stopPropagation();
                       insertShapeElement('triangle');
+                      notifyAction('Inserted: Triangle Shape');
                     }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[#0F1E3D] dark:text-white font-medium cursor-pointer flex items-center gap-2"
                   >
-                    △ Triangle
+                    <span className="text-blue-600 font-bold">△</span>
+                    <span>Triangle</span>
                   </button>
                   <button
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
+                      e.stopPropagation();
                       insertShapeElement('table_box');
+                      notifyAction('Inserted: 2×2 Table Box');
                     }}
-                    className="w-full text-left px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F1E3D] dark:text-white cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-[#0F1E3D] dark:text-white font-medium cursor-pointer flex items-center gap-2"
                   >
-                    ⊞ Table Box
+                    <span className="text-blue-600 font-bold">⊞</span>
+                    <span>Table Box</span>
                   </button>
                 </div>
               )}
@@ -855,21 +1061,27 @@ export function SelfNotesEditor({
             {/* 4. Undo / Redo */}
             <button
               type="button"
-              onClick={handleUndo}
+              onClick={() => {
+                handleUndo();
+                notifyAction('Undo Action');
+              }}
               disabled={!historyMeta.canUndo}
               aria-label={t.editor.undo}
               title={t.editor.undo}
-              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-95 transition-transform cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
-              onClick={handleRedo}
+              onClick={() => {
+                handleRedo();
+                notifyAction('Redo Action');
+              }}
               disabled={!historyMeta.canRedo}
               aria-label={t.editor.redo}
               title={t.editor.redo}
-              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-95 transition-transform cursor-pointer"
             >
               <Redo2 className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -879,12 +1091,16 @@ export function SelfNotesEditor({
             {/* 5. Bold */}
             <button
               type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
+              onClick={() => {
                 executeStyleCommand('bold');
+                notifyAction(`Bold: ${!activeStyles.bold ? 'ON' : 'OFF'}`);
               }}
               title="Bold (Ctrl+B)"
-              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold text-xs cursor-pointer"
+              className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border text-xs cursor-pointer transition-all ${
+                activeStyles.bold
+                  ? 'bg-blue-600 text-white font-extrabold border-blue-600 ring-2 ring-blue-400/50 shadow-xs'
+                  : 'border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold'
+              }`}
             >
               B
             </button>
@@ -892,12 +1108,16 @@ export function SelfNotesEditor({
             {/* 6. Italic */}
             <button
               type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
+              onClick={() => {
                 executeStyleCommand('italic');
+                notifyAction(`Italic: ${!activeStyles.italic ? 'ON' : 'OFF'}`);
               }}
               title="Italic (Ctrl+I)"
-              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 italic font-serif text-xs cursor-pointer"
+              className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border text-xs cursor-pointer transition-all ${
+                activeStyles.italic
+                  ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-400/50 shadow-xs italic font-serif'
+                  : 'border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 italic font-serif'
+              }`}
             >
               I
             </button>
@@ -905,37 +1125,49 @@ export function SelfNotesEditor({
             {/* 7. Underline */}
             <button
               type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
+              onClick={() => {
                 executeStyleCommand('underline');
+                notifyAction(`Underline: ${!activeStyles.underline ? 'ON' : 'OFF'}`);
               }}
               title="Underline (Ctrl+U)"
-              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 underline text-xs font-semibold cursor-pointer"
+              className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border text-xs font-semibold cursor-pointer transition-all ${
+                activeStyles.underline
+                  ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-400/50 shadow-xs underline'
+                  : 'border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 underline'
+              }`}
             >
               U
             </button>
 
             {/* 8. Text Color */}
-            <div className="relative">
+            <div className="relative" data-dropdown-container>
               <button
                 type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
+                onClick={(e) => {
+                  e.stopPropagation();
                   saveSelection();
-                  setColorMenuOpen((v) => !v);
+                  setColorMenuOpen((v) => {
+                    const next = !v;
+                    notifyAction(next ? 'Opened Text Color' : 'Closed Color');
+                    return next;
+                  });
                   setFormatMenuOpen(false);
                   setShapesMenuOpen(false);
                   setHighlightMenuOpen(false);
                 }}
                 title="Text Color"
-                className="inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer"
+                className={`inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border text-xs font-bold cursor-pointer transition-all ${
+                  colorMenuOpen
+                    ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-400/50 shadow-sm'
+                    : 'border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
               >
                 <span>A</span>
-                <span className="w-2.5 h-1 bg-blue-600 rounded-full" />
+                <span className="w-2.5 h-1 bg-blue-500 rounded-full" />
               </button>
 
               {colorMenuOpen && (
-                <div className="absolute left-0 top-full mt-1 p-2 rounded-xl bg-white dark:bg-[#0B162C] border border-slate-200 dark:border-slate-700 shadow-xl z-50 flex items-center gap-1.5">
+                <div className="absolute left-0 top-full mt-1.5 p-2 rounded-2xl bg-white dark:bg-[#0B162C] border-2 border-blue-500/40 shadow-2xl z-50 flex items-center gap-1.5">
                   {[
                     { label: 'Default', value: pageType === 'hindi' ? '#1D4ED8' : '#0F1E3D', bg: '#0F1E3D' },
                     { label: 'Blue', value: '#1D4ED8', bg: '#1D4ED8' },
@@ -948,13 +1180,14 @@ export function SelfNotesEditor({
                       key={c.label}
                       type="button"
                       title={c.label}
-                      onMouseDown={(e) => {
-                        e.preventDefault();
+                      onClick={(e) => {
+                        e.stopPropagation();
                         executeStyleCommand('foreColor', c.value);
+                        notifyAction(`Text Color: ${c.label}`);
                         setColorMenuOpen(false);
                       }}
                       style={{ backgroundColor: c.bg }}
-                      className="w-5 h-5 rounded-full border border-white/50 cursor-pointer hover:scale-110 transition-transform"
+                      className="w-5 h-5 rounded-full border border-white/60 cursor-pointer hover:scale-125 transition-transform"
                     />
                   ))}
                 </div>
@@ -962,25 +1195,33 @@ export function SelfNotesEditor({
             </div>
 
             {/* 9. Highlight */}
-            <div className="relative">
+            <div className="relative" data-dropdown-container>
               <button
                 type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
+                onClick={(e) => {
+                  e.stopPropagation();
                   saveSelection();
-                  setHighlightMenuOpen((v) => !v);
+                  setHighlightMenuOpen((v) => {
+                    const next = !v;
+                    notifyAction(next ? 'Opened Highlight' : 'Closed Highlight');
+                    return next;
+                  });
                   setFormatMenuOpen(false);
                   setShapesMenuOpen(false);
                   setColorMenuOpen(false);
                 }}
                 title="Highlight"
-                className="inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs cursor-pointer"
+                className={`inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border text-xs cursor-pointer transition-all ${
+                  highlightMenuOpen
+                    ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-400/50 shadow-sm'
+                    : 'border-slate-200 dark:border-slate-700 text-[#0F1E3D] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
               >
                 <span className="px-1 py-0.5 bg-yellow-200 text-black font-semibold rounded text-[11px]">H</span>
               </button>
 
               {highlightMenuOpen && (
-                <div className="absolute left-0 top-full mt-1 p-2 rounded-xl bg-white dark:bg-[#0B162C] border border-slate-200 dark:border-slate-700 shadow-xl z-50 flex items-center gap-1.5">
+                <div className="absolute left-0 top-full mt-1.5 p-2 rounded-2xl bg-white dark:bg-[#0B162C] border-2 border-blue-500/40 shadow-2xl z-50 flex items-center gap-1.5">
                   {[
                     { label: 'Yellow', value: '#FEF08A' },
                     { label: 'Green', value: '#BBF7D0' },
@@ -993,13 +1234,14 @@ export function SelfNotesEditor({
                       key={h.label}
                       type="button"
                       title={h.label}
-                      onMouseDown={(e) => {
-                        e.preventDefault();
+                      onClick={(e) => {
+                        e.stopPropagation();
                         executeStyleCommand('hiliteColor', h.value);
+                        notifyAction(`Highlight: ${h.label}`);
                         setHighlightMenuOpen(false);
                       }}
                       style={{ backgroundColor: h.value === 'transparent' ? '#FFFFFF' : h.value }}
-                      className="w-5 h-5 rounded-full border border-slate-400 cursor-pointer hover:scale-110 transition-transform flex items-center justify-center text-[10px]"
+                      className="w-5 h-5 rounded-full border border-slate-400 cursor-pointer hover:scale-125 transition-transform flex items-center justify-center text-[10px]"
                     >
                       {h.value === 'transparent' ? '✕' : ''}
                     </button>
@@ -1094,7 +1336,7 @@ export function SelfNotesEditor({
         >
           <div
             data-testid="self-notes-sheet"
-            onClick={() => sheetEditableRef.current?.focus()}
+            onClick={handleCanvasFreeClick}
             style={{
               width: `${dimensions.widthPx}px`,
               height: `${dimensions.heightPx}px`,
@@ -1131,6 +1373,7 @@ export function SelfNotesEditor({
             {/* Document Editable Canvas */}
             <div
               className="relative"
+              onClick={handleCanvasFreeClick}
               style={
                 pageType === 'hindi'
                   ? {
@@ -1176,6 +1419,7 @@ export function SelfNotesEditor({
                 contentEditable="true"
                 suppressContentEditableWarning
                 spellCheck
+                onClick={handleCanvasFreeClick}
                 onInput={commitInputFromDom}
                 onKeyDown={handleSheetKeyDown}
                 onTouchEnd={saveSelection}
