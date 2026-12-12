@@ -74,9 +74,9 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F1E3D] dark:bg-[#060E1F] dark:text-[#F8FAFC]">
+    <div className="min-h-screen flex flex-col bg-[#09142A] text-white">
       {/* Desktop & Mobile Top Navigation Bar (Strict 3-zone contract on desktop; compact bar on mobile) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#09142A]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-blue-500/20 bg-[#09142A] backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-[52px] md:h-16 flex items-center justify-between gap-4 md:gap-8">
           {/* Zone 1: Brand lockup (single-line wordmark with circular logo) */}
           <button
@@ -177,61 +177,13 @@ export function AppShell({
         {children}
       </main>
 
-      {/* Quiet Footer (shown on main browsing screens, omitted inside the dedicated distraction-free editor) */}
-      {activeScreen !== 'self-notes' && (
-        <footer className="border-t border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#081226] pb-20 md:pb-6">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-600 dark:text-slate-400">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="font-semibold text-[#0F1E3D] dark:text-slate-200">
-                {t.brandName}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{t.home.locationValue}</span>
-              <span aria-hidden="true">·</span>
-              <span>{t.tagline}</span>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-4">
-              <span className="inline-flex items-center gap-1.5">
-                {isOnline ? (
-                  <Wifi className="w-3.5 h-3.5 text-[#0D9488]" aria-hidden="true" />
-                ) : (
-                  <WifiOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                )}
-                <span>{isOnline ? t.status.online : t.status.offline}</span>
-                {pendingSyncCount > 0 ? (
-                  <span className="tabular-nums text-slate-500 dark:text-slate-400">
-                    ({pendingSyncCount})
-                  </span>
-                ) : null}
-              </span>
 
-              <button
-                type="button"
-                onClick={() => onNavigate('settings')}
-                className="hover:text-[#0F1E3D] dark:hover:text-white transition-colors cursor-pointer"
-              >
-                {t.nav.settings}
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenAdmin}
-                className="inline-flex items-center gap-1 hover:text-[#0F1E3D] dark:hover:text-white transition-colors cursor-pointer"
-              >
-                <Shield className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{t.nav.admin}</span>
-              </button>
-            </div>
-          </div>
-        </footer>
-      )}
-
-      {/* Compact Mobile Thumb Navigation Bar (56px high -> total mobile sticky = 108px <= 15% of 844px) */}
+      {/* Compact Mobile Thumb Navigation Bar (56px high) */}
       {activeScreen !== 'self-notes' && (
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-white/95 dark:bg-[#09142A]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-[#09142A] backdrop-blur-md border-t border-blue-500/20 grid grid-cols-5"
         >
           {mobileTabs.map((tab) => {
             const Icon = tab.icon;
@@ -244,8 +196,8 @@ export function AppShell({
                 aria-current={active ? 'page' : undefined}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
                   active
-                    ? 'text-[#1D4ED8] dark:text-[#60A5FA]'
-                    : 'text-slate-500 dark:text-slate-400'
+                    ? 'text-blue-400 font-bold'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 <Icon className="w-5 h-5" aria-hidden="true" />
@@ -253,21 +205,6 @@ export function AppShell({
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label={t.nav.menu}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
-              activeScreen === 'about' ||
-              activeScreen === 'contact' ||
-              activeScreen === 'settings'
-                ? 'text-[#1D4ED8] dark:text-[#60A5FA]'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <Menu className="w-5 h-5" aria-hidden="true" />
-            <span className="truncate max-w-[64px]">{t.nav.menu}</span>
-          </button>
         </nav>
       )}
 
