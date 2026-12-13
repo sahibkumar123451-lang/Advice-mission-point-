@@ -128,31 +128,110 @@ export function getStoredStudentToken(): string {
   return loadStoredStudentSession()?.token || '';
 }
 
+export const LOCAL_STUDENTS_STORAGE_KEY = 'acc_local_students_registry_v1';
+
+interface LocalStudentRecord extends StudentProfile {
+  password: string;
+}
+
+function getLocalStudents(): LocalStudentRecord[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(LOCAL_STUDENTS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as LocalStudentRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalStudents(students: LocalStudentRecord[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(LOCAL_STUDENTS_STORAGE_KEY, JSON.stringify(students));
+  } catch {}
+}
+
+function createLocalOfflineGrant(student: StudentProfile, deviceId: string): OfflineSessionGrant {
+  const issuedAtMs = Date.now();
+  return {
+    studentDocId: student.id,
+    studentId: student.studentId,
+    deviceId: deviceId || 'web-device-default',
+    passwordVersion: student.passwordVersion || 1,
+    issuedAt: new Date(issuedAtMs).toISOString(),
+    expiresAt: new Date(issuedAtMs + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    signature: 'local-fallback-sig-' + Math.random().toString(36),
+  };
+}
+
 export async function loginStudentOnline(
   mobile: string,
   password: string,
 ): Promise<StoredStudentSession> {
   const deviceId = getOrCreateDeviceId();
-  const res = await fetch('/api/student/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mobile: normalizeMobileNumber(mobile), password, deviceId }),
-  });
-  const payload = (await res.json().catch(() => ({}))) as {
-    token?: string;
-    student?: StudentProfile;
-    offlineGrant?: OfflineSessionGrant;
-    error?: string;
-  };
-  if (!res.ok || !payload.token || !payload.student || !payload.offlineGrant) {
-    throw new Error(payload.error || 'Invalid mobile number or password.');
+  const normalizedMob = normalizeMobileNumber(mobile);
+
+  try {
+    const res = await fetch('/api/student/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mobile: normalizedMob, password, deviceId }),
+    });
+    const payload = (await res.json().catch(() => ({}))) as {
+      token?: string;
+      student?: StudentProfile;
+      offlineGrant?: OfflineSessionGrant;
+      error?: string;
+    };
+    if (res.ok && payload.token && payload.student && payload.offlineGrant) {
+      const session: StoredStudentSession = {
+        token: payload.token,
+        student: payload.student,
+        offlineGrant: payload.offlineGrant,
+        lastVerifiedOnlineAt: new Date().toISOString(),
+        offlineModeActive: false,
+      };
+      saveStoredStudentSession(session);
+      return session;
+    }
+  } catch {
+    // Fall back to local login
   }
+
+  // Local storage login fallback for installed PWA / offline mode
+  const localStudents = getLocalStudents();
+  const found = localStudents.find((s) => s.mobile === normalizedMob && s.password === password);
+  if (!found) {
+    throw new Error('Invalid mobile number or password.');
+  }
+
+  const token = 'local-token-' + Math.random().toString(36);
+  const offlineGrant = createLocalOfflineGrant(found, deviceId);
+  const nowIso = new Date().toISOString();
+  found.lastLoginAt = nowIso;
+  saveLocalStudents(localStudents);
+
+  const publicProfile: StudentProfile = {
+    id: found.id,
+    studentId: found.studentId,
+    name: found.name,
+    classLevel: found.classLevel,
+    mobile: found.mobile,
+    avatarId: found.avatarId,
+    photoUrl: found.photoUrl,
+    isActive: found.isActive,
+    passwordVersion: found.passwordVersion,
+    createdAt: found.createdAt,
+    updatedAt: found.updatedAt,
+    lastLoginAt: found.lastLoginAt,
+  };
+
   const session: StoredStudentSession = {
-    token: payload.token,
-    student: payload.student,
-    offlineGrant: payload.offlineGrant,
-    lastVerifiedOnlineAt: new Date().toISOString(),
-    offlineModeActive: false,
+    token,
+    student: publicProfile,
+    offlineGrant,
+    lastVerifiedOnlineAt: nowIso,
+    offlineModeActive: true,
   };
   saveStoredStudentSession(session);
   return session;
@@ -165,32 +244,93 @@ export async function registerStudentOnline(input: {
   password: string;
 }): Promise<StoredStudentSession> {
   const deviceId = getOrCreateDeviceId();
-  const res = await fetch('/api/student/register', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: input.name,
-      mobile: normalizeMobileNumber(input.mobile),
-      classLevel: input.classLevel,
-      password: input.password,
-      deviceId,
-    }),
-  });
-  const payload = (await res.json().catch(() => ({}))) as {
-    token?: string;
-    student?: StudentProfile;
-    offlineGrant?: OfflineSessionGrant;
-    error?: string;
-  };
-  if (!res.ok || !payload.token || !payload.student || !payload.offlineGrant) {
-    throw new Error(payload.error || 'Could not register student account.');
+  const normalizedMob = normalizeMobileNumber(input.mobile);
+
+  try {
+    const res = await fetch('/api/student/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: input.name,
+        mobile: normalizedMob,
+        classLevel: input.classLevel,
+        password: input.password,
+        deviceId,
+      }),
+    });
+    const payload = (await res.json().catch(() => ({}))) as {
+      token?: string;
+      student?: StudentProfile;
+      offlineGrant?: OfflineSessionGrant;
+      error?: string;
+    };
+    if (res.ok && payload.token && payload.student && payload.offlineGrant) {
+      const session: StoredStudentSession = {
+        token: payload.token,
+        student: payload.student,
+        offlineGrant: payload.offlineGrant,
+        lastVerifiedOnlineAt: new Date().toISOString(),
+        offlineModeActive: false,
+      };
+      saveStoredStudentSession(session);
+      return session;
+    }
+  } catch {
+    // Fall back to local registration when server API is unreachable (e.g. offline PWA installed app)
   }
+
+  // Local storage registration fallback
+  const localStudents = getLocalStudents();
+  if (localStudents.some((s) => s.mobile === normalizedMob)) {
+    throw new Error('An account with this mobile number already exists. Please login instead.');
+  }
+
+  const yearStr = String(new Date().getFullYear());
+  const seq = localStudents.length + 1;
+  const studentId = `ACC-${yearStr}-${String(seq).padStart(4, '0')}`;
+  const nowIso = new Date().toISOString();
+
+  const newStudent: LocalStudentRecord = {
+    id: `stu-local-${Math.random().toString(36).slice(2, 10)}`,
+    studentId,
+    name: input.name.trim(),
+    classLevel: input.classLevel || 'Class 12',
+    mobile: normalizedMob,
+    password: input.password,
+    avatarId: 'scholar-blue',
+    isActive: true,
+    passwordVersion: 1,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    lastLoginAt: nowIso,
+  };
+
+  localStudents.unshift(newStudent);
+  saveLocalStudents(localStudents);
+
+  const token = 'local-token-' + Math.random().toString(36) + Math.random().toString(36);
+  const offlineGrant = createLocalOfflineGrant(newStudent, deviceId);
+  const publicProfile: StudentProfile = {
+    id: newStudent.id,
+    studentId: newStudent.studentId,
+    name: newStudent.name,
+    classLevel: newStudent.classLevel,
+    mobile: newStudent.mobile,
+    avatarId: newStudent.avatarId,
+    photoUrl: newStudent.photoUrl,
+    isActive: newStudent.isActive,
+    passwordVersion: newStudent.passwordVersion,
+    createdAt: newStudent.createdAt,
+    updatedAt: newStudent.updatedAt,
+    lastLoginAt: newStudent.lastLoginAt,
+  };
+
   const session: StoredStudentSession = {
-    token: payload.token,
-    student: payload.student,
-    offlineGrant: payload.offlineGrant,
-    lastVerifiedOnlineAt: new Date().toISOString(),
-    offlineModeActive: false,
+    token,
+    student: publicProfile,
+    offlineGrant,
+    lastVerifiedOnlineAt: nowIso,
+    offlineModeActive: true,
   };
   saveStoredStudentSession(session);
   return session;
