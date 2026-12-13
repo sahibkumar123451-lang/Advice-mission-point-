@@ -1,4 +1,25 @@
-import type { SiteData } from '../types/coaching.ts';
+import type { AppSeoConfig, SiteData } from '../types/coaching.ts';
+
+export const DEFAULT_APP_SEO_CONFIG: AppSeoConfig = {
+  seoTitle: 'Advice Coaching Classes — Surendra Sir | Ramauli, Darbhanga',
+  metaDescription:
+    'Advice Coaching Classes by Surendra Sir in Ramauli, Darbhanga, Bihar. Concept-driven coaching for Class 6 to Class 12, Class 12 English notes, video classes, and offline study PDFs.',
+  keywords:
+    'Advice Coaching Classes, Surendra Sir, Coaching in Ramauli Darbhanga, Best Coaching in Darbhanga, Class 12 English Notes Darbhanga, Class 6 to 12 Coaching Ramauli Bihar',
+  canonicalUrl: 'https://advice-mission-point.vercel.app/',
+  faviconUrl: '/favicon-512x512.png',
+  ogTitle: 'Advice Coaching Classes — Surendra Sir | Ramauli, Darbhanga',
+  ogDescription:
+    'TO STRUGGLE, TAKE SUCCESS. Academic coaching for Class 6 to Class 12 by Surendra Sir in Ramauli, Darbhanga with Class 12 English chapter-wise notes, PDFs, and videos.',
+  ogImageUrl: 'https://advice-mission-point.vercel.app/logo.png',
+  robotsTxt: `User-agent: *\nAllow: /\n\nSitemap: https://advice-mission-point.vercel.app/sitemap.xml\n`,
+  sitemapXml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>https://advice-mission-point.vercel.app/</loc>\n    <lastmod>2026-12-02</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>\n  </url>\n</urlset>\n`,
+  typingAssetsUrl: '',
+  typingAssetsInstallUrl: '',
+  appVersion: '2.1.0',
+  appReleaseNotes:
+    'Student Login & Private Dashboard, Default Navy Blue / Dark / Light Appearance, Hindi & English Switching, Offline Note Isolation, and Updated Settings Hub.',
+};
 
 export const DEFAULT_SITE_DATA: SiteData = {
   coaching: {
@@ -44,4 +65,5 @@ export const DEFAULT_SITE_DATA: SiteData = {
   enquiries: [],
   feedbacks: [],
   publicFeedbacks: [],
+  appConfig: { ...DEFAULT_APP_SEO_CONFIG },
 };

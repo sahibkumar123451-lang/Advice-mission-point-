@@ -1,4 +1,5 @@
 import type {
+  AppSeoConfig,
   CoachingInfo,
   DailyUpdateItem,
   DailyUpdateMediaType,
@@ -642,6 +643,14 @@ export function mergeSiteDataPreserveExisting(
     .filter((f) => f.approvedForPublic === true)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
+  const mergedAppConfig: AppSeoConfig | undefined =
+    base.appConfig || incoming.appConfig
+      ? {
+          ...(base.appConfig || {}),
+          ...omitUndefinedKeys<AppSeoConfig>(incoming.appConfig),
+        } as AppSeoConfig
+      : undefined;
+
   return normalizeSiteBrandData({
     coaching: mergedCoaching,
     socialLinks: mergedSocials,
@@ -652,6 +661,7 @@ export function mergeSiteDataPreserveExisting(
     enquiries: mergedEnquiries,
     feedbacks: mergedFeedbacks,
     publicFeedbacks: mergedPublic,
+    ...(mergedAppConfig ? { appConfig: mergedAppConfig } : {}),
   });
 }
 
@@ -723,6 +733,7 @@ export function normalizeSiteBrandData(data: SiteData): SiteData {
       description: replaceLegacyCoachingBrand(upd.description),
     })),
     publicFeedbacks: (data.publicFeedbacks || []).filter((f) => f.approvedForPublic === true),
+    ...(data.appConfig ? { appConfig: { ...data.appConfig } } : {}),
   };
 }
 
@@ -1159,6 +1170,9 @@ export function applyRealtimeCloudUpdate(
     feedbacks: base.feedbacks,
     publicFeedbacks:
       cloud.publicFeedbacks !== undefined ? cloud.publicFeedbacks : base.publicFeedbacks,
+    appConfig: cloud.appConfig
+      ? ({ ...(base.appConfig || {}), ...omitUndefinedKeys<AppSeoConfig>(cloud.appConfig) } as AppSeoConfig)
+      : base.appConfig,
   });
 }
 

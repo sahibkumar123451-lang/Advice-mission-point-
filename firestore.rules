@@ -28,7 +28,10 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'sahibkumar123451@gmail.com';
+      return isVerifiedUser() && (
+        request.auth.token.email == 'sahibkumar123451@gmail.com' ||
+        request.auth.token.email == 'hariomkumar1169@gmail.com'
+      );
     }
 
     function isAdmin() {
@@ -211,6 +214,30 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidAppConfig(data) {
+      return data.keys().hasAll(['seoTitle', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'seoTitle', 'metaDescription', 'keywords', 'canonicalUrl', 'faviconUrl',
+          'ogTitle', 'ogDescription', 'ogImageUrl', 'robotsTxt', 'sitemapXml',
+          'typingAssetsUrl', 'typingAssetsInstallUrl', 'appVersion', 'appReleaseNotes', 'updatedAt'
+        ]) &&
+        data.seoTitle is string && data.seoTitle.size() <= 200 &&
+        (!('metaDescription' in data) || (data.metaDescription is string && data.metaDescription.size() <= 600)) &&
+        (!('keywords' in data) || (data.keywords is string && data.keywords.size() <= 600)) &&
+        (!('canonicalUrl' in data) || (data.canonicalUrl is string && data.canonicalUrl.size() <= 500)) &&
+        (!('faviconUrl' in data) || (data.faviconUrl is string && data.faviconUrl.size() <= 800000)) &&
+        (!('ogTitle' in data) || (data.ogTitle is string && data.ogTitle.size() <= 200)) &&
+        (!('ogDescription' in data) || (data.ogDescription is string && data.ogDescription.size() <= 600)) &&
+        (!('ogImageUrl' in data) || (data.ogImageUrl is string && data.ogImageUrl.size() <= 800000)) &&
+        (!('robotsTxt' in data) || (data.robotsTxt is string && data.robotsTxt.size() <= 4000)) &&
+        (!('sitemapXml' in data) || (data.sitemapXml is string && data.sitemapXml.size() <= 12000)) &&
+        (!('typingAssetsUrl' in data) || (data.typingAssetsUrl is string && data.typingAssetsUrl.size() <= 500)) &&
+        (!('typingAssetsInstallUrl' in data) || (data.typingAssetsInstallUrl is string && data.typingAssetsInstallUrl.size() <= 500)) &&
+        (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 60)) &&
+        (!('appReleaseNotes' in data) || (data.appReleaseNotes is string && data.appReleaseNotes.size() <= 4000)) &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /test/{testId} {
       allow get: if isValidId(testId) && testId == 'connection';
@@ -264,6 +291,20 @@ service cloud.firestore {
           'name', 'roleTitle', 'photoUrl', 'photoCaption', 'introduction',
           'qualifications', 'experience', 'skills',
           'classesTaught', 'subjectsTaught', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'main';
+      allow create: if isAdmin() && isValidId(configId) && configId == 'main' &&
+        isValidAppConfig(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(configId) && configId == 'main' &&
+        isValidAppConfig(incoming()) && incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'seoTitle', 'metaDescription', 'keywords', 'canonicalUrl', 'faviconUrl',
+          'ogTitle', 'ogDescription', 'ogImageUrl', 'robotsTxt', 'sitemapXml',
+          'typingAssetsUrl', 'typingAssetsInstallUrl', 'appVersion', 'appReleaseNotes', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(configId);
     }

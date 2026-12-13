@@ -1,6 +1,6 @@
 import type { AppLanguage } from '../i18n/translations';
 
-export type AppTheme = 'light' | 'dark';
+export type AppTheme = 'navy' | 'dark' | 'light';
 
 export interface AppSettings {
   theme: AppTheme;
@@ -13,13 +13,15 @@ export const LANGUAGE_STORAGE_KEY = 'acc_language_v1';
 export const SOUND_STORAGE_KEY = 'acc_sound_enabled_v1';
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
-  theme: 'light',
+  theme: 'navy',
   language: 'en',
   soundEnabled: false,
 };
 
 export function normalizeTheme(value: unknown): AppTheme {
-  return value === 'dark' ? 'dark' : 'light';
+  if (value === 'dark') return 'dark';
+  if (value === 'light') return 'light';
+  return 'navy';
 }
 
 export function normalizeLanguage(value: unknown): AppLanguage {
@@ -59,17 +61,24 @@ export function persistAppSettings(settings: AppSettings): void {
 export function applyDocumentTheme(theme: AppTheme, language?: AppLanguage): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
+  root.classList.remove('dark', 'light', 'navy');
+  root.dataset.theme = theme;
   if (theme === 'dark') {
     root.classList.add('dark');
+  } else if (theme === 'navy') {
+    root.classList.add('dark', 'navy');
   } else {
-    root.classList.remove('dark');
+    root.classList.add('light');
   }
   if (language) {
     root.lang = language;
   }
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', theme === 'dark' ? '#060E1F' : '#0F1E3D');
+    metaTheme.setAttribute(
+      'content',
+      theme === 'light' ? '#F8FAFC' : theme === 'dark' ? '#040812' : '#071426',
+    );
   }
 }
 

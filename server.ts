@@ -6,16 +6,20 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import type {
+  AppSeoConfig,
   CoachingInfo,
   DailyUpdateItem,
   FeedbackRatingItem,
   GalleryItem,
   LearningResource,
+  PasswordResetRequest,
   PublicFeedbackItem,
   SiteData,
   SocialLinks,
+  StudentProfile,
   TeacherProfile,
 } from './src/types/coaching.ts';
+import type { SelfNoteDocument } from './src/utils/selfNotesLogic.ts';
 import {
   ADMIN_PASSCODE_HASH,
   ADMIN_PASSCODE_SALT,
@@ -43,7 +47,7 @@ import {
   validateTeacherProfile,
   type MultiModelRouteSpec,
 } from './src/utils/coachingLogic.ts';
-import { DEFAULT_SITE_DATA } from './src/utils/seedData.ts';
+import { DEFAULT_APP_SEO_CONFIG, DEFAULT_SITE_DATA } from './src/utils/seedData.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const adminSessions = new Set<string>();
@@ -59,7 +63,44 @@ function verifyAdminPasscode(input: string): boolean {
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'coaching-store.json');
+const STUDENTS_FILE = path.join(DATA_DIR, 'students-store.json');
+const STUDENT_SESSIONS_FILE = path.join(DATA_DIR, 'students-sessions.json');
+const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session-secret');
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+const AVATARS_DIR = path.join(UPLOADS_DIR, 'avatars');
+
+interface StoredStudentRecord extends StudentProfile {
+  passwordHash: string;
+}
+
+interface StudentsStoreData {
+  students: StoredStudentRecord[];
+  passwordResetRequests: PasswordResetRequest[];
+  notesByStudent: Record<string, SelfNoteDocument[]>;
+}
+
+interface StudentSessionRecord {
+  token: string;
+  studentDocId: string;
+  deviceId: string;
+  passwordVersion: number;
+  createdAt: string;
+  expiresAt: string;
+}
+
+interface OfflineSessionGrantPayload {
+  studentDocId: string;
+  studentId: string;
+  deviceId: string;
+  passwordVersion: number;
+  issuedAt: string;
+  expiresAt: string;
+  signature: string;
+}
+
+const OFFLINE_GRANT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const STUDENT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+let cachedSessionSecret: string | null = null;
 
 function ensureStorageDirs() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -68,9 +109,220 @@ function ensureStorageDirs() {
   if (!fs.existsSync(UPLOADS_DIR)) {
     fs.mkdirSync(UPLOADS_DIR, { recursive: true });
   }
+  if (!fs.existsSync(AVATARS_DIR)) {
+    fs.mkdirSync(AVATARS_DIR, { recursive: true });
+  }
   if (!fs.existsSync(DATA_FILE)) {
     fs.writeFileSync(DATA_FILE, JSON.stringify(DEFAULT_SITE_DATA, null, 2), 'utf-8');
   }
+  if (!fs.existsSync(STUDENTS_FILE)) {
+    const emptyStudents: StudentsStoreData = {
+      students: [],
+      passwordResetRequests: [],
+      notesByStudent: {},
+    };
+    fs.writeFileSync(STUDENTS_FILE, JSON.stringify(emptyStudents, null, 2), 'utf-8');
+  }
+  if (!fs.existsSync(STUDENT_SESSIONS_FILE)) {
+    fs.writeFileSync(STUDENT_SESSIONS_FILE, JSON.stringify({}, null, 2), 'utf-8');
+  }
+}
+
+function getSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
+  }
+  if (cachedSessionSecret) return cachedSessionSecret;
+  ensureStorageDirs();
+  try {
+    if (fs.existsSync(SESSION_SECRET_FILE)) {
+      const existing = fs.readFileSync(SESSION_SECRET_FILE, 'utf-8').trim();
+      if (existing.length >= 32) {
+        cachedSessionSecret = existing;
+        return existing;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_FILE, generated, { mode: 0o600, encoding: 'utf-8' });
+    cachedSessionSecret = generated;
+    return generated;
+  } catch {
+    cachedSessionSecret = crypto.randomBytes(32).toString('hex');
+    return cachedSessionSecret;
+  }
+}
+
+function normalizeStudentMobile(raw: string): string {
+  const digits = String(raw || '').replace(/[^\d]/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return digits.slice(1);
+  }
+  return digits;
+}
+
+function hashPasswordScrypt(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPasswordScrypt(password: string, storedHash: string): boolean {
+  if (!password || !storedHash) return false;
+  const parts = storedHash.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function signOfflineGrant(
+  student: StoredStudentRecord,
+  deviceId: string,
+): OfflineSessionGrantPayload {
+  const issuedAtMs = Date.now();
+  const payload = {
+    studentDocId: student.id,
+    studentId: student.studentId,
+    deviceId: deviceId || 'web-device-default',
+    passwordVersion: Number(student.passwordVersion || 1),
+    issuedAt: new Date(issuedAtMs).toISOString(),
+    expiresAt: new Date(issuedAtMs + OFFLINE_GRANT_TTL_MS).toISOString(),
+  };
+  const canonical = `${payload.studentDocId}|${payload.studentId}|${payload.deviceId}|${payload.passwordVersion}|${payload.issuedAt}|${payload.expiresAt}`;
+  const signature = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(canonical)
+    .digest('hex');
+  return { ...payload, signature };
+}
+
+function verifyOfflineGrantSignature(
+  grant: Partial<OfflineSessionGrantPayload> | undefined,
+  deviceId: string,
+): boolean {
+  if (
+    !grant ||
+    !grant.studentDocId ||
+    !grant.studentId ||
+    !grant.deviceId ||
+    !grant.issuedAt ||
+    !grant.expiresAt ||
+    !grant.signature ||
+    typeof grant.passwordVersion !== 'number'
+  ) {
+    return false;
+  }
+  if (grant.deviceId !== deviceId) return false;
+  const expiryMs = Date.parse(grant.expiresAt);
+  if (Number.isNaN(expiryMs) || expiryMs <= Date.now()) return false;
+  const canonical = `${grant.studentDocId}|${grant.studentId}|${grant.deviceId}|${grant.passwordVersion}|${grant.issuedAt}|${grant.expiresAt}`;
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(canonical)
+    .digest();
+  const providedSig = Buffer.from(grant.signature, 'hex');
+  return expectedSig.length === providedSig.length && crypto.timingSafeEqual(expectedSig, providedSig);
+}
+
+function toPublicStudentProfile(rec: StoredStudentRecord): StudentProfile {
+  return {
+    id: rec.id,
+    studentId: rec.studentId,
+    name: rec.name,
+    classLevel: rec.classLevel,
+    mobile: rec.mobile,
+    avatarId: rec.avatarId,
+    photoUrl: rec.photoUrl,
+    isActive: rec.isActive,
+    passwordVersion: rec.passwordVersion,
+    createdAt: rec.createdAt,
+    updatedAt: rec.updatedAt,
+    lastLoginAt: rec.lastLoginAt,
+  };
+}
+
+function readStudentsStore(): StudentsStoreData {
+  ensureStorageDirs();
+  try {
+    const raw = fs.readFileSync(STUDENTS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<StudentsStoreData>;
+    return {
+      students: Array.isArray(parsed.students) ? parsed.students : [],
+      passwordResetRequests: Array.isArray(parsed.passwordResetRequests)
+        ? parsed.passwordResetRequests
+        : [],
+      notesByStudent:
+        parsed.notesByStudent && typeof parsed.notesByStudent === 'object'
+          ? parsed.notesByStudent
+          : {},
+    };
+  } catch {
+    return { students: [], passwordResetRequests: [], notesByStudent: {} };
+  }
+}
+
+function writeStudentsStore(next: StudentsStoreData): void {
+  ensureStorageDirs();
+  const tmpFile = `${STUDENTS_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(next, null, 2), 'utf-8');
+  fs.renameSync(tmpFile, STUDENTS_FILE);
+}
+
+function readStudentSessions(): Record<string, StudentSessionRecord> {
+  ensureStorageDirs();
+  try {
+    const raw = fs.readFileSync(STUDENT_SESSIONS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Record<string, StudentSessionRecord>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStudentSessions(sessions: Record<string, StudentSessionRecord>): void {
+  ensureStorageDirs();
+  const now = Date.now();
+  const pruned: Record<string, StudentSessionRecord> = {};
+  for (const [k, v] of Object.entries(sessions)) {
+    if (v && Date.parse(v.expiresAt) > now) {
+      pruned[k] = v;
+    }
+  }
+  const tmpFile = `${STUDENT_SESSIONS_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(pruned, null, 2), 'utf-8');
+  fs.renameSync(tmpFile, STUDENT_SESSIONS_FILE);
+}
+
+function revokeSessionsForStudent(studentDocId: string, keepToken?: string): void {
+  const sessions = readStudentSessions();
+  for (const [token, rec] of Object.entries(sessions)) {
+    if (rec.studentDocId === studentDocId && token !== keepToken) {
+      delete sessions[token];
+    }
+  }
+  writeStudentSessions(sessions);
+}
+
+function generateNextStudentId(existing: StoredStudentRecord[]): string {
+  let maxNum = 1000;
+  for (const st of existing) {
+    const m = /^ACC-(\d+)$/i.exec(st.studentId || '');
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  return `ACC-${maxNum + 1}`;
 }
 
 function readStore(): SiteData {
@@ -91,6 +343,10 @@ function readStore(): SiteData {
         : DEFAULT_SITE_DATA.dailyUpdates,
       enquiries: Array.isArray(parsed.enquiries) ? parsed.enquiries : [],
       feedbacks: Array.isArray(parsed.feedbacks) ? parsed.feedbacks : [],
+      appConfig: {
+        ...DEFAULT_APP_SEO_CONFIG,
+        ...(parsed.appConfig || {}),
+      },
     });
   } catch {
     return structuredClone(DEFAULT_SITE_DATA);
@@ -110,6 +366,40 @@ function requireAdmin(req: Request, res: Response, next: NextFunction) {
     res.status(401).json({ error: 'Unauthorized. Please sign in to the Admin Panel.' });
     return;
   }
+  next();
+}
+
+interface StudentAuthedRequest extends Request {
+  studentRecord?: StoredStudentRecord;
+  studentSession?: StudentSessionRecord;
+}
+
+function requireStudent(req: StudentAuthedRequest, res: Response, next: NextFunction) {
+  const token = req.header('x-student-token') || '';
+  if (!token) {
+    res.status(401).json({ error: 'Student login required.' });
+    return;
+  }
+  const sessions = readStudentSessions();
+  const sess = sessions[token];
+  if (!sess || Date.parse(sess.expiresAt) <= Date.now()) {
+    if (sess) {
+      delete sessions[token];
+      writeStudentSessions(sessions);
+    }
+    res.status(401).json({ error: 'Session expired. Please sign in again.' });
+    return;
+  }
+  const store = readStudentsStore();
+  const student = store.students.find((s) => s.id === sess.studentDocId);
+  if (!student || !student.isActive || Number(student.passwordVersion || 1) !== sess.passwordVersion) {
+    delete sessions[token];
+    writeStudentSessions(sessions);
+    res.status(401).json({ error: 'Account inactive or credentials changed. Please sign in again.' });
+    return;
+  }
+  req.studentRecord = student;
+  req.studentSession = sess;
   next();
 }
 
@@ -182,6 +472,45 @@ async function startServer() {
     },
   );
 
+  // Student Profile Avatar Binary Upload (Images <= 5MB)
+  app.post(
+    '/api/student/upload-avatar',
+    requireStudent,
+    express.raw({ type: '*/*', limit: '6mb' }),
+    (req: StudentAuthedRequest, res: Response) => {
+      const rawName = decodeURIComponent(req.header('x-filename') || 'avatar.jpg');
+      const filename = path.basename(rawName) || 'avatar.jpg';
+      const mimeType = (req.header('x-mime-type') || req.header('content-type') || '').toLowerCase();
+      const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+
+      if (!buffer.length) {
+        res.status(400).json({ error: 'Selected image is empty.' });
+        return;
+      }
+      if (buffer.length > 5 * 1024 * 1024) {
+        res.status(413).json({ error: 'Profile photo must be under 5 MB.' });
+        return;
+      }
+      const cleanExt = path.extname(filename).toLowerCase();
+      const isImage =
+        mimeType.startsWith('image/') ||
+        /\.(png|jpe?g|gif|webp|avif|bmp|heic)$/.test(cleanExt);
+      if (!isImage) {
+        res.status(400).json({ error: 'Only image files are allowed for profile photos.' });
+        return;
+      }
+      const ext = path.extname(filename).replace(/[^a-zA-Z0-9.]/g, '') || '.jpg';
+      const safeName = `${req.studentRecord!.id}-${Date.now()}-${crypto.randomUUID().slice(0, 6)}${ext}`;
+      const targetPath = path.resolve(AVATARS_DIR, safeName);
+      if (!targetPath.startsWith(AVATARS_DIR + path.sep)) {
+        res.status(400).json({ error: 'Invalid upload destination.' });
+        return;
+      }
+      fs.writeFileSync(targetPath, buffer);
+      res.status(201).json({ url: `/uploads/avatars/${safeName}` });
+    },
+  );
+
   app.use(express.json({ limit: '60mb' }));
   app.use('/uploads', express.static(UPLOADS_DIR));
 
@@ -211,7 +540,430 @@ async function startServer() {
         (data.dailyUpdates || []).filter((item) => item.published),
       ),
       publicFeedbacks,
+      appConfig: data.appConfig || DEFAULT_APP_SEO_CONFIG,
     });
+  });
+
+  // =========================================================================
+  // Student Authentication, Profile & Per-Student Private Notes API
+  // =========================================================================
+
+  app.post('/api/student/register', (req: Request, res: Response) => {
+    const { name, mobile, classLevel, password, deviceId } = (req.body || {}) as {
+      name?: string;
+      mobile?: string;
+      classLevel?: string;
+      password?: string;
+      deviceId?: string;
+    };
+
+    const cleanName = (name || '').trim().slice(0, 120);
+    const cleanClass = (classLevel || '').trim().slice(0, 60) || 'Class 12';
+    const normalizedMobile = normalizeStudentMobile(mobile || '');
+    const cleanPassword = password || '';
+
+    if (cleanName.length < 2) {
+      res.status(400).json({ error: 'Please enter a valid full name.' });
+      return;
+    }
+    if (!/^\d{10,15}$/.test(normalizedMobile)) {
+      res.status(400).json({ error: 'Please enter a valid 10 to 15 digit mobile number.' });
+      return;
+    }
+    if (cleanPassword.length < 6 || cleanPassword.length > 128) {
+      res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      return;
+    }
+
+    const store = readStudentsStore();
+    if (store.students.some((s) => s.mobile === normalizedMobile)) {
+      res.status(409).json({
+        error: 'An account with this mobile number already exists. Please login instead.',
+      });
+      return;
+    }
+
+    const yearStr = String(new Date().getFullYear());
+    const existingYearStudents = store.students.filter((s) =>
+      s.studentId.startsWith(`ACC-${yearStr}-`),
+    );
+    const nextSeq = existingYearStudents.length + 1;
+    const studentId = `ACC-${yearStr}-${String(nextSeq).padStart(4, '0')}`;
+
+    const nowIso = new Date().toISOString();
+    const newStudent: StoredStudentRecord = {
+      id: `stu-${crypto.randomUUID().slice(0, 10)}`,
+      studentId,
+      name: cleanName,
+      classLevel: cleanClass,
+      mobile: normalizedMobile,
+      avatarId: 'scholar-blue',
+      isActive: true,
+      passwordVersion: 1,
+      passwordHash: hashPasswordScrypt(cleanPassword),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastLoginAt: nowIso,
+    };
+
+    store.students = [newStudent, ...store.students];
+    writeStudentsStore(store);
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const cleanDeviceId = (deviceId || 'web-device-default').slice(0, 120);
+    const sessions = readStudentSessions();
+    sessions[token] = {
+      token,
+      studentDocId: newStudent.id,
+      deviceId: cleanDeviceId,
+      passwordVersion: 1,
+      createdAt: nowIso,
+      expiresAt: new Date(Date.now() + STUDENT_SESSION_TTL_MS).toISOString(),
+    };
+    writeStudentSessions(sessions);
+
+    const offlineGrant = signOfflineGrant(newStudent, cleanDeviceId);
+    res.status(201).json({
+      token,
+      student: toPublicStudentProfile(newStudent),
+      offlineGrant,
+    });
+  });
+
+  app.post('/api/student/login', (req: Request, res: Response) => {
+    const { mobile, password, deviceId } = (req.body || {}) as {
+      mobile?: string;
+      password?: string;
+      deviceId?: string;
+    };
+    const normalizedMobile = normalizeStudentMobile(mobile || '');
+    if (!normalizedMobile || !password) {
+      res.status(400).json({ error: 'Please enter mobile number and password.' });
+      return;
+    }
+
+    const store = readStudentsStore();
+    const idx = store.students.findIndex((s) => s.mobile === normalizedMobile);
+    if (idx === -1) {
+      res.status(401).json({ error: 'Invalid mobile number or password.' });
+      return;
+    }
+
+    const student = store.students[idx];
+    if (!student.isActive) {
+      res.status(403).json({
+        error: 'Your student account is currently deactivated. Please contact Admin / Surendra Sir.',
+      });
+      return;
+    }
+
+    if (!verifyPasswordScrypt(password, student.passwordHash)) {
+      res.status(401).json({ error: 'Invalid mobile number or password.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    student.lastLoginAt = nowIso;
+    store.students[idx] = student;
+    writeStudentsStore(store);
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const cleanDeviceId = (deviceId || 'web-device-default').slice(0, 120);
+    const sessions = readStudentSessions();
+    sessions[token] = {
+      token,
+      studentDocId: student.id,
+      deviceId: cleanDeviceId,
+      passwordVersion: Number(student.passwordVersion || 1),
+      createdAt: nowIso,
+      expiresAt: new Date(Date.now() + STUDENT_SESSION_TTL_MS).toISOString(),
+    };
+    writeStudentSessions(sessions);
+
+    const offlineGrant = signOfflineGrant(student, cleanDeviceId);
+    res.json({
+      token,
+      student: toPublicStudentProfile(student),
+      offlineGrant,
+    });
+  });
+
+  app.post('/api/student/verify-session', (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      token?: string;
+      deviceId?: string;
+      offlineGrant?: Partial<OfflineSessionGrantPayload>;
+    };
+    const token = (req.header('x-student-token') || body.token || '').trim();
+    const cleanDeviceId = (body.deviceId || 'web-device-default').slice(0, 120);
+    const sessions = readStudentSessions();
+    const store = readStudentsStore();
+
+    let student: StoredStudentRecord | undefined;
+    let activeToken = token;
+
+    if (token && sessions[token] && Date.parse(sessions[token].expiresAt) > Date.now()) {
+      const sess = sessions[token];
+      const candidate = store.students.find((s) => s.id === sess.studentDocId);
+      if (
+        candidate &&
+        candidate.isActive &&
+        Number(candidate.passwordVersion || 1) === sess.passwordVersion
+      ) {
+        student = candidate;
+      }
+    }
+
+    if (!student && body.offlineGrant && verifyOfflineGrantSignature(body.offlineGrant, cleanDeviceId)) {
+      const candidate = store.students.find((s) => s.id === body.offlineGrant!.studentDocId);
+      if (
+        candidate &&
+        candidate.isActive &&
+        Number(candidate.passwordVersion || 1) === body.offlineGrant.passwordVersion
+      ) {
+        student = candidate;
+        if (!activeToken || !sessions[activeToken]) {
+          activeToken = crypto.randomBytes(32).toString('hex');
+          sessions[activeToken] = {
+            token: activeToken,
+            studentDocId: candidate.id,
+            deviceId: cleanDeviceId,
+            passwordVersion: Number(candidate.passwordVersion || 1),
+            createdAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + STUDENT_SESSION_TTL_MS).toISOString(),
+          };
+          writeStudentSessions(sessions);
+        }
+      }
+    }
+
+    if (!student) {
+      if (token && sessions[token]) {
+        delete sessions[token];
+        writeStudentSessions(sessions);
+      }
+      res.status(401).json({
+        valid: false,
+        error: 'Session expired or credentials updated. Please sign in again.',
+      });
+      return;
+    }
+
+    const offlineGrant = signOfflineGrant(student, cleanDeviceId);
+    res.json({
+      valid: true,
+      token: activeToken,
+      student: toPublicStudentProfile(student),
+      offlineGrant,
+    });
+  });
+
+  app.post('/api/student/logout', (req: Request, res: Response) => {
+    const token = (req.header('x-student-token') || '').trim();
+    if (token) {
+      const sessions = readStudentSessions();
+      if (sessions[token]) {
+        delete sessions[token];
+        writeStudentSessions(sessions);
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/student/me', requireStudent, (req: StudentAuthedRequest, res: Response) => {
+    res.json({ student: toPublicStudentProfile(req.studentRecord!) });
+  });
+
+  app.put('/api/student/profile', requireStudent, (req: StudentAuthedRequest, res: Response) => {
+    const body = (req.body || {}) as {
+      name?: string;
+      classLevel?: string;
+      avatarId?: string;
+      photoUrl?: string;
+    };
+
+    const store = readStudentsStore();
+    const idx = store.students.findIndex((s) => s.id === req.studentRecord!.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Student account not found.' });
+      return;
+    }
+
+    const current = store.students[idx];
+    const nextName = body.name !== undefined ? body.name.trim().slice(0, 120) : current.name;
+    if (!nextName || nextName.length < 2) {
+      res.status(400).json({ error: 'Name must be at least 2 characters.' });
+      return;
+    }
+
+    const nextClass =
+      body.classLevel !== undefined
+        ? body.classLevel.trim().slice(0, 60)
+        : current.classLevel;
+
+    const nextAvatarId =
+      body.avatarId !== undefined ? body.avatarId.trim().slice(0, 60) || undefined : current.avatarId;
+
+    const rawPhoto = body.photoUrl !== undefined ? body.photoUrl.trim() : current.photoUrl || '';
+    const nextPhoto = rawPhoto ? normalizeSafeMediaOrExternalUrl(rawPhoto) : undefined;
+
+    const updated: StoredStudentRecord = {
+      ...current,
+      name: nextName,
+      classLevel: nextClass,
+      avatarId: nextAvatarId,
+      photoUrl: nextPhoto,
+      updatedAt: new Date().toISOString(),
+    };
+
+    store.students[idx] = updated;
+    writeStudentsStore(store);
+    res.json({ student: toPublicStudentProfile(updated) });
+  });
+
+  app.post('/api/student/change-password', requireStudent, (req: StudentAuthedRequest, res: Response) => {
+    const { currentPassword, newPassword, deviceId } = (req.body || {}) as {
+      currentPassword?: string;
+      newPassword?: string;
+      deviceId?: string;
+    };
+
+    if (!currentPassword || !newPassword) {
+      res.status(400).json({ error: 'Current password and new password are required.' });
+      return;
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({ error: 'New password must be 6–128 characters.' });
+      return;
+    }
+
+    const store = readStudentsStore();
+    const idx = store.students.findIndex((s) => s.id === req.studentRecord!.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Student account not found.' });
+      return;
+    }
+
+    const current = store.students[idx];
+    if (!verifyPasswordScrypt(currentPassword, current.passwordHash)) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+
+    const nextVersion = Number(current.passwordVersion || 1) + 1;
+    const updated: StoredStudentRecord = {
+      ...current,
+      passwordHash: hashPasswordScrypt(newPassword),
+      passwordVersion: nextVersion,
+      updatedAt: new Date().toISOString(),
+    };
+
+    store.students[idx] = updated;
+    writeStudentsStore(store);
+
+    const currentToken = req.header('x-student-token') || '';
+    const sessions = readStudentSessions();
+    if (currentToken && sessions[currentToken]) {
+      sessions[currentToken].passwordVersion = nextVersion;
+      writeStudentSessions(sessions);
+    }
+    revokeSessionsForStudent(updated.id, currentToken);
+
+    const cleanDeviceId = (deviceId || req.studentSession?.deviceId || 'web-device-default').slice(0, 120);
+    const offlineGrant = signOfflineGrant(updated, cleanDeviceId);
+    res.json({
+      ok: true,
+      student: toPublicStudentProfile(updated),
+      offlineGrant,
+    });
+  });
+
+  app.post('/api/student/forgot-password', (req: Request, res: Response) => {
+    const { mobile, studentId, note } = (req.body || {}) as {
+      mobile?: string;
+      studentId?: string;
+      note?: string;
+    };
+    const normalizedMobile = normalizeStudentMobile(mobile || '');
+    const cleanStudentId = (studentId || '').trim().slice(0, 60);
+
+    if (!normalizedMobile || !/^\d{10,15}$/.test(normalizedMobile) || !cleanStudentId) {
+      res.status(400).json({ error: 'Valid mobile number and Student ID are required.' });
+      return;
+    }
+
+    const store = readStudentsStore();
+    const matched = store.students.find(
+      (s) =>
+        s.mobile === normalizedMobile &&
+        s.studentId.toLowerCase() === cleanStudentId.toLowerCase(),
+    );
+
+    const reqItem: PasswordResetRequest = {
+      id: `pwr-${crypto.randomUUID().slice(0, 10)}`,
+      studentId: matched ? matched.studentId : cleanStudentId,
+      studentDocId: matched?.id,
+      studentName: matched?.name,
+      mobile: normalizedMobile,
+      note: (note || '').trim().slice(0, 240) || undefined,
+      status: 'pending',
+      requestedAt: new Date().toISOString(),
+    };
+
+    store.passwordResetRequests = [reqItem, ...(store.passwordResetRequests || [])].slice(0, 200);
+    writeStudentsStore(store);
+
+    res.status(201).json({
+      ok: true,
+      message:
+        'Password reset request has been sent to Coaching Admin. Contact Surendra Sir / Admin to receive your new password.',
+    });
+  });
+
+  // Per-Student Isolated Private Self Notes
+  app.get('/api/student/notes', requireStudent, (req: StudentAuthedRequest, res: Response) => {
+    const store = readStudentsStore();
+    const notes = store.notesByStudent[req.studentRecord!.id] || [];
+    res.json({ notes });
+  });
+
+  app.put('/api/student/notes/:noteId', requireStudent, (req: StudentAuthedRequest, res: Response) => {
+    const { noteId } = req.params;
+    const body = (req.body || {}) as Partial<SelfNoteDocument>;
+    if (!noteId || noteId.length > 120) {
+      res.status(400).json({ error: 'Invalid note ID.' });
+      return;
+    }
+
+    const store = readStudentsStore();
+    const existingList = store.notesByStudent[req.studentRecord!.id] || [];
+    const nowIso = new Date().toISOString();
+    const savedNote: SelfNoteDocument = {
+      ...(body as SelfNoteDocument),
+      id: noteId,
+      title: String(body.title || 'Untitled Note').slice(0, 200),
+      content: String(body.content || ''),
+      createdAt: body.createdAt || nowIso,
+      updatedAt: body.updatedAt || nowIso,
+      syncStatus: 'synced',
+      lastSyncedAt: nowIso,
+    };
+
+    const nextList = [savedNote, ...existingList.filter((n) => n.id !== noteId)].sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt),
+    );
+    store.notesByStudent[req.studentRecord!.id] = nextList;
+    writeStudentsStore(store);
+    res.json({ note: savedNote });
+  });
+
+  app.delete('/api/student/notes/:noteId', requireStudent, (req: StudentAuthedRequest, res: Response) => {
+    const { noteId } = req.params;
+    const store = readStudentsStore();
+    const existingList = store.notesByStudent[req.studentRecord!.id] || [];
+    store.notesByStudent[req.studentRecord!.id] = existingList.filter((n) => n.id !== noteId);
+    writeStudentsStore(store);
+    res.json({ ok: true });
   });
 
   // Public User Rating & Feedback submission (name + 1-5 rating required; optional suggestions/email/comment)
@@ -1414,6 +2166,279 @@ STRICT RESPONSE RULES:
     store.dailyUpdates = next;
     writeStore(store);
     res.json({ ok: true });
+  });
+
+  // =========================================================================
+  // Admin Student Management & App / SEO Configuration Routes
+  // =========================================================================
+
+  app.get('/api/admin/students', requireAdmin, (_req: Request, res: Response) => {
+    const store = readStudentsStore();
+    res.json({
+      students: store.students.map(toPublicStudentProfile),
+      passwordResetRequests: store.passwordResetRequests || [],
+    });
+  });
+
+  app.post('/api/admin/students', requireAdmin, (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      name?: string;
+      classLevel?: string;
+      mobile?: string;
+      studentId?: string;
+      password?: string;
+      isActive?: boolean;
+      avatarId?: string;
+    };
+
+    const name = (body.name || '').trim().slice(0, 120);
+    const classLevel = (body.classLevel || '').trim().slice(0, 60);
+    const mobile = normalizeStudentMobile(body.mobile || '');
+    const password = body.password || '';
+
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Student name must be at least 2 characters.' });
+      return;
+    }
+    if (!/^\d{10,15}$/.test(mobile)) {
+      res.status(400).json({ error: 'Enter a valid 10 to 15 digit mobile number.' });
+      return;
+    }
+    if (password.length < 6 || password.length > 128) {
+      res.status(400).json({ error: 'Initial password must be 6 to 128 characters.' });
+      return;
+    }
+
+    const store = readStudentsStore();
+    if (store.students.some((s) => s.mobile === mobile)) {
+      res.status(409).json({ error: 'A student account with this mobile number already exists.' });
+      return;
+    }
+
+    const desiredId = (body.studentId || '').trim().slice(0, 60);
+    const studentId = desiredId || generateNextStudentId(store.students);
+    if (store.students.some((s) => s.studentId.toLowerCase() === studentId.toLowerCase())) {
+      res.status(409).json({ error: `Student ID "${studentId}" is already assigned.` });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const record: StoredStudentRecord = {
+      id: `stu-${crypto.randomUUID().slice(0, 10)}`,
+      studentId,
+      name,
+      classLevel: classLevel || 'Class 12',
+      mobile,
+      avatarId: body.avatarId || 'scholar-blue',
+      isActive: body.isActive ?? true,
+      passwordVersion: 1,
+      passwordHash: hashPasswordScrypt(password),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    store.students = [record, ...store.students];
+    writeStudentsStore(store);
+    res.status(201).json({ student: toPublicStudentProfile(record) });
+  });
+
+  app.put('/api/admin/students/:id', requireAdmin, (req: Request, res: Response) => {
+    const { id } = req.params;
+    const body = (req.body || {}) as {
+      name?: string;
+      classLevel?: string;
+      mobile?: string;
+      studentId?: string;
+      isActive?: boolean;
+    };
+
+    const store = readStudentsStore();
+    const idx = store.students.findIndex((s) => s.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+
+    const current = store.students[idx];
+    const nextName = body.name !== undefined ? body.name.trim().slice(0, 120) : current.name;
+    const nextClass =
+      body.classLevel !== undefined ? body.classLevel.trim().slice(0, 60) : current.classLevel;
+    const nextMobile =
+      body.mobile !== undefined ? normalizeStudentMobile(body.mobile) : current.mobile;
+    const nextStudentId =
+      body.studentId !== undefined ? body.studentId.trim().slice(0, 60) : current.studentId;
+    const nextActive = body.isActive !== undefined ? Boolean(body.isActive) : current.isActive;
+
+    if (nextName.length < 2) {
+      res.status(400).json({ error: 'Student name must be at least 2 characters.' });
+      return;
+    }
+    if (!/^\d{10,15}$/.test(nextMobile)) {
+      res.status(400).json({ error: 'Enter a valid 10 to 15 digit mobile number.' });
+      return;
+    }
+    if (!nextStudentId) {
+      res.status(400).json({ error: 'Student ID cannot be empty.' });
+      return;
+    }
+    if (store.students.some((s) => s.id !== id && s.mobile === nextMobile)) {
+      res.status(409).json({ error: 'Another student already uses this mobile number.' });
+      return;
+    }
+    if (
+      store.students.some(
+        (s) => s.id !== id && s.studentId.toLowerCase() === nextStudentId.toLowerCase(),
+      )
+    ) {
+      res.status(409).json({ error: `Student ID "${nextStudentId}" is already in use.` });
+      return;
+    }
+
+    const updated: StoredStudentRecord = {
+      ...current,
+      name: nextName,
+      classLevel: nextClass,
+      mobile: nextMobile,
+      studentId: nextStudentId,
+      isActive: nextActive,
+      updatedAt: new Date().toISOString(),
+    };
+    store.students[idx] = updated;
+    writeStudentsStore(store);
+
+    if (!nextActive) {
+      revokeSessionsForStudent(updated.id);
+    }
+
+    res.json({ student: toPublicStudentProfile(updated) });
+  });
+
+  app.post('/api/admin/students/:id/reset-password', requireAdmin, (req: Request, res: Response) => {
+    const { id } = req.params;
+    const { newPassword } = (req.body || {}) as { newPassword?: string };
+    if (!newPassword || newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({ error: 'New password must be 6 to 128 characters.' });
+      return;
+    }
+
+    const store = readStudentsStore();
+    const idx = store.students.findIndex((s) => s.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const current = store.students[idx];
+    const updated: StoredStudentRecord = {
+      ...current,
+      passwordHash: hashPasswordScrypt(newPassword),
+      passwordVersion: Number(current.passwordVersion || 1) + 1,
+      updatedAt: nowIso,
+    };
+    store.students[idx] = updated;
+
+    store.passwordResetRequests = (store.passwordResetRequests || []).map((r) =>
+      r.status === 'pending' &&
+      (r.studentDocId === updated.id || r.mobile === updated.mobile)
+        ? { ...r, status: 'resolved', resolvedAt: nowIso }
+        : r,
+    );
+
+    writeStudentsStore(store);
+    revokeSessionsForStudent(updated.id);
+    res.json({ ok: true, student: toPublicStudentProfile(updated) });
+  });
+
+  app.delete('/api/admin/students/:id', requireAdmin, (req: Request, res: Response) => {
+    const { id } = req.params;
+    const store = readStudentsStore();
+    const nextStudents = store.students.filter((s) => s.id !== id);
+    if (nextStudents.length === store.students.length) {
+      res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+    store.students = nextStudents;
+    delete store.notesByStudent[id];
+    writeStudentsStore(store);
+    revokeSessionsForStudent(id);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/password-requests/:id/resolve', requireAdmin, (req: Request, res: Response) => {
+    const { id } = req.params;
+    const store = readStudentsStore();
+    const idx = (store.passwordResetRequests || []).findIndex((r) => r.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Reset request not found.' });
+      return;
+    }
+    store.passwordResetRequests[idx] = {
+      ...store.passwordResetRequests[idx],
+      status: 'resolved',
+      resolvedAt: new Date().toISOString(),
+    };
+    writeStudentsStore(store);
+    res.json({ ok: true, request: store.passwordResetRequests[idx] });
+  });
+
+  app.put('/api/admin/app-config', requireAdmin, (req: Request, res: Response) => {
+    const incoming = (req.body || {}) as Partial<AppSeoConfig>;
+    const store = readStore();
+    const prev = store.appConfig || DEFAULT_APP_SEO_CONFIG;
+
+    const cleanExternal = (val: string | undefined, fallback: string) => {
+      if (val === undefined) return fallback;
+      const trimmed = val.trim();
+      return trimmed ? normalizeExternalUrl(trimmed) : '';
+    };
+
+    const nextConfig: AppSeoConfig = {
+      seoTitle: (incoming.seoTitle ?? prev.seoTitle).trim().slice(0, 160),
+      metaDescription: (incoming.metaDescription ?? prev.metaDescription).trim().slice(0, 400),
+      keywords: (incoming.keywords ?? prev.keywords).trim().slice(0, 500),
+      canonicalUrl: cleanExternal(incoming.canonicalUrl, prev.canonicalUrl),
+      faviconUrl:
+        incoming.faviconUrl !== undefined
+          ? incoming.faviconUrl.trim()
+            ? normalizeSafeMediaOrExternalUrl(incoming.faviconUrl)
+            : '/favicon-512x512.png'
+          : prev.faviconUrl,
+      ogTitle: (incoming.ogTitle ?? prev.ogTitle).trim().slice(0, 160),
+      ogDescription: (incoming.ogDescription ?? prev.ogDescription).trim().slice(0, 400),
+      ogImageUrl:
+        incoming.ogImageUrl !== undefined
+          ? incoming.ogImageUrl.trim()
+            ? normalizeSafeMediaOrExternalUrl(incoming.ogImageUrl)
+            : ''
+          : prev.ogImageUrl,
+      robotsTxt: (incoming.robotsTxt ?? prev.robotsTxt).slice(0, 4000),
+      sitemapXml: (incoming.sitemapXml ?? prev.sitemapXml).slice(0, 20000),
+      typingAssetsUrl: cleanExternal(incoming.typingAssetsUrl, prev.typingAssetsUrl),
+      typingAssetsInstallUrl: cleanExternal(
+        incoming.typingAssetsInstallUrl,
+        prev.typingAssetsInstallUrl,
+      ),
+      appVersion: (incoming.appVersion ?? prev.appVersion).trim().slice(0, 40) || '2.1.0',
+      appReleaseNotes: (incoming.appReleaseNotes ?? prev.appReleaseNotes).trim().slice(0, 2000),
+    };
+
+    store.appConfig = nextConfig;
+    writeStore(store);
+    res.json({ appConfig: nextConfig });
+  });
+
+  // Dynamic robots.txt and sitemap.xml from Admin SEO Config
+  app.get('/robots.txt', (_req: Request, res: Response) => {
+    const store = readStore();
+    const content = store.appConfig?.robotsTxt?.trim() || DEFAULT_APP_SEO_CONFIG.robotsTxt;
+    res.type('text/plain').send(content);
+  });
+
+  app.get('/sitemap.xml', (_req: Request, res: Response) => {
+    const store = readStore();
+    const content = store.appConfig?.sitemapXml?.trim() || DEFAULT_APP_SEO_CONFIG.sitemapXml;
+    res.type('application/xml').send(content);
   });
 
   // Vite Middleware in Development / Static Dist in Production

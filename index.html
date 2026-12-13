@@ -19,7 +19,7 @@
     <link rel="shortcut icon" href="/favicon.ico" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="canonical" href="https://advice-mission-point.vercel.app/" />
-    <meta name="theme-color" content="#0F1E3D" />
+    <meta name="theme-color" content="#071426" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -57,9 +57,15 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('acc_theme_v1');
+          var saved = localStorage.getItem('acc_theme_v1') || 'navy';
+          var root = document.documentElement;
+          root.dataset.theme = saved;
           if (saved === 'dark') {
-            document.documentElement.classList.add('dark');
+            root.classList.add('dark');
+          } else if (saved === 'light') {
+            root.classList.add('light');
+          } else {
+            root.classList.add('dark', 'navy');
           }
         } catch (e) {}
       })();

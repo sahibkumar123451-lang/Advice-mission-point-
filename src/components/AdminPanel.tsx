@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AppSeoConfig,
   CoachingInfo,
   DailyUpdateItem,
   DailyUpdateMediaType,
@@ -69,6 +70,7 @@ import {
   deleteLearningResourceFromCloud,
   loadAllAdminSiteDataFromFirestore,
   refreshAdminAuthSession,
+  saveAppConfigToCloud,
   saveCoachingAndSocialsToCloud,
   saveDailyUpdateToCloud,
   saveGalleryItemToCloud,
@@ -86,29 +88,41 @@ import { ResilientImage } from './ResilientImage';
 import { AdminDailyUpdatesTab } from './admin/AdminDailyUpdatesTab';
 import { AdminFeedbackTab } from './admin/AdminFeedbackTab';
 import { AdminPhotoDescriptionsTab } from './admin/AdminPhotoDescriptionsTab';
+import { AdminSeoAppTab } from './admin/AdminSeoAppTab';
+import { AdminStudentsTab } from './admin/AdminStudentsTab';
 
 export type AdminTab =
   | 'coaching'
+  | 'students'
   | 'teacher'
   | 'photos'
   | 'updates'
   | 'gallery'
   | 'hub'
-  | 'feedback';
+  | 'feedback'
+  | 'seo';
 
 interface AdminPanelProps {
   isOpen: boolean;
   initialTab?: AdminTab;
   onClose: () => void;
   onSiteUpdated: () => Promise<void>;
+  onAdminSessionChange?: (unlocked: boolean) => void;
 }
 
 const INPUT_CLASS =
   'w-full px-3 py-2 text-sm bg-[#09090B] border border-zinc-700 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500';
 const LABEL_CLASS = 'block text-xs font-semibold text-slate-300 mb-1';
 
-export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: AdminPanelProps) {
+export function AdminPanel({
+  isOpen,
+  initialTab,
+  onClose,
+  onSiteUpdated,
+  onAdminSessionChange,
+}: AdminPanelProps) {
   const [passcode, setPasscode] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
@@ -215,6 +229,10 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
     });
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    onAdminSessionChange?.(Boolean(authToken));
+  }, [authToken, onAdminSessionChange]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -2512,15 +2530,25 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
                 >
                   Admin Passcode
                 </label>
-                <input
-                  id="admin-passcode-input"
-                  type="password"
-                  autoComplete="off"
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="Enter admin passcode"
-                  className={INPUT_CLASS}
-                />
+                <div className="relative">
+                  <input
+                    id="admin-passcode-input"
+                    type={showPasscode ? 'text' : 'password'}
+                    autoComplete="off"
+                    value={passcode}
+                    onChange={(e) => setPasscode(e.target.value)}
+                    placeholder="Enter admin passcode"
+                    className={`${INPUT_CLASS} pr-10`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPasscode((prev) => !prev)}
+                    aria-label={showPasscode ? 'Hide admin passcode' : 'Show admin passcode'}
+                    className="w-8 h-8 inline-flex items-center justify-center rounded text-slate-400 hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                  >
+                    {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               {authError && (
@@ -2544,6 +2572,7 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
                 {(
                   [
                     { id: 'coaching', label: 'Coaching, Features & Links' },
+                    { id: 'students', label: 'Student Accounts' },
                     { id: 'teacher', label: 'Teacher Profile' },
                     { id: 'photos', label: 'Photo Descriptions' },
                     { id: 'gallery', label: 'Photos, Videos & PDFs' },
@@ -2556,6 +2585,7 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
                       id: 'feedback',
                       label: `Feedback & Ratings (${adminData?.feedbacks?.length || 0})`,
                     },
+                    { id: 'seo', label: 'SEO & App Links' },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -4814,6 +4844,50 @@ export function AdminPanel({ isOpen, initialTab, onClose, onSiteUpdated }: Admin
                   onDeleteFeedback={handleDeleteFeedback}
                   onRefreshFeedbacks={handleRefreshFeedbacks}
                   refreshing={refreshingFeedbacks}
+                />
+              )}
+
+              {/* Tab 7: Student Accounts & Access Control */}
+              {activeTab === 'students' && authToken && (
+                <AdminStudentsTab
+                  authToken={authToken}
+                  onStatusMessage={(msg) => {
+                    clearErrorBanner();
+                    setStatusMessage(msg);
+                  }}
+                  onErrorMessage={(msg) => {
+                    setStatusMessage(null);
+                    setErrorMessage(msg);
+                  }}
+                />
+              )}
+
+              {/* Tab 8: SEO & Typing Assets / App Info */}
+              {activeTab === 'seo' && authToken && (
+                <AdminSeoAppTab
+                  authToken={authToken}
+                  initialConfig={adminData?.appConfig}
+                  onConfigSaved={async (nextConfig: AppSeoConfig) => {
+                    setAdminData((prev) =>
+                      prev ? { ...prev, appConfig: nextConfig } : prev,
+                    );
+                    if (cloudUser) {
+                      try {
+                        await saveAppConfigToCloud(nextConfig);
+                      } catch {
+                        // Cloud save optional if offline/unauthenticated
+                      }
+                    }
+                    await onSiteUpdated();
+                  }}
+                  onStatusMessage={(msg) => {
+                    clearErrorBanner();
+                    setStatusMessage(msg);
+                  }}
+                  onErrorMessage={(msg) => {
+                    setStatusMessage(null);
+                    setErrorMessage(msg);
+                  }}
                 />
               )}
             </div>

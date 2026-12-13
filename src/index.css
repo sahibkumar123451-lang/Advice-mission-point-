@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant navy (&:where(.navy, .navy *));
 
 @theme {
   --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
@@ -8,32 +9,61 @@
 }
 
 @layer base {
+  :root,
+  html[data-theme="navy"] {
+    --acc-bg: #071426;
+    --acc-card: #0D2038;
+    --acc-secondary: #173453;
+    --acc-accent: #38BDF8;
+    --acc-text: #FFFFFF;
+    --acc-muted: #CBD5E1;
+    --acc-border: rgba(56, 189, 248, 0.22);
+    --acc-footer: #040D1A;
+    color-scheme: dark;
+    background-color: #071426;
+    color: #FFFFFF;
+  }
+
+  html[data-theme="dark"] {
+    --acc-bg: #040812;
+    --acc-card: #0B1220;
+    --acc-secondary: #131E33;
+    --acc-accent: #38BDF8;
+    --acc-text: #F8FAFC;
+    --acc-muted: #94A3B8;
+    --acc-border: rgba(148, 163, 184, 0.2);
+    --acc-footer: #02050B;
+    color-scheme: dark;
+    background-color: #040812;
+    color: #F8FAFC;
+  }
+
+  html[data-theme="light"] {
+    --acc-bg: #F1F5F9;
+    --acc-card: #FFFFFF;
+    --acc-secondary: #E2E8F0;
+    --acc-accent: #0284C7;
+    --acc-text: #0F172A;
+    --acc-muted: #475569;
+    --acc-border: rgba(15, 23, 42, 0.12);
+    --acc-footer: #E2E8F0;
+    color-scheme: light;
+    background-color: #F1F5F9;
+    color: #0F172A;
+  }
+
   html {
     scroll-behavior: smooth;
     font-family: var(--font-sans);
-    color-scheme: light;
-    background-color: #F8FAFC;
-    color: #0F1E3D;
     overflow-x: clip;
-  }
-
-  html.dark {
-    color-scheme: dark;
-    background-color: #060E1F;
-    color: #F8FAFC;
   }
 
   body {
-    background-color: #F8FAFC;
-    color: #0F1E3D;
+    background-color: var(--acc-bg);
+    color: var(--acc-text);
     overflow-x: clip;
     max-width: 100%;
     transition: background-color 200ms cubic-bezier(0.16, 1, 0.3, 1), color 200ms cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  html.dark body {
-    background-color: #060E1F;
-    color: #F8FAFC;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -59,13 +89,10 @@
     bottom: 0.25rem;
     height: 2px;
     border-radius: 9999px;
-    background-color: #1D4ED8;
+    background-color: var(--acc-accent);
     transform: scaleX(0);
     transform-origin: center;
     transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
-  }
-  html.dark .nav-underline::after {
-    background-color: #60A5FA;
   }
   .nav-underline:hover::after,
   .nav-underline:focus-visible::after,

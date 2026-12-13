@@ -25,6 +25,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
+  AppSeoConfig,
   CoachingInfo,
   DailyUpdateItem,
   FeedbackRatingItem,
@@ -168,12 +169,13 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
   const result: Partial<SiteData> = {};
 
   try {
-    const [coachingSnap, socialSnap, teacherSnap] = await retryWithExponentialBackoff(
+    const [coachingSnap, socialSnap, teacherSnap, appConfigSnap] = await retryWithExponentialBackoff(
       () =>
         Promise.all([
           getDoc(doc(db, 'coachingConfig', 'main')),
           getDoc(doc(db, 'socialLinksConfig', 'main')),
           getDoc(doc(db, 'teacherConfig', 'main')),
+          getDoc(doc(db, 'appConfig', 'main')),
         ]),
       { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
     );
@@ -232,6 +234,26 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
         subjectsTaught: Array.isArray(data.subjectsTaught)
           ? data.subjectsTaught.map(String)
           : [],
+      };
+    }
+
+    if (appConfigSnap.exists()) {
+      const data = appConfigSnap.data();
+      result.appConfig = {
+        seoTitle: String(data.seoTitle || ''),
+        metaDescription: String(data.metaDescription || ''),
+        keywords: String(data.keywords || ''),
+        canonicalUrl: String(data.canonicalUrl || ''),
+        faviconUrl: String(data.faviconUrl || ''),
+        ogTitle: String(data.ogTitle || ''),
+        ogDescription: String(data.ogDescription || ''),
+        ogImageUrl: String(data.ogImageUrl || ''),
+        robotsTxt: String(data.robotsTxt || ''),
+        sitemapXml: String(data.sitemapXml || ''),
+        typingAssetsUrl: String(data.typingAssetsUrl || ''),
+        typingAssetsInstallUrl: String(data.typingAssetsInstallUrl || ''),
+        appVersion: String(data.appVersion || 'v2.4.0'),
+        appReleaseNotes: String(data.appReleaseNotes || ''),
       };
     }
   } catch (error) {
@@ -401,6 +423,7 @@ export function subscribeToPublicSiteFromFirestore(
       currentCloud.coaching ||
       currentCloud.socialLinks ||
       currentCloud.teacher ||
+      currentCloud.appConfig ||
       currentCloud.gallery !== undefined ||
       currentCloud.learningHub !== undefined ||
       currentCloud.dailyUpdates !== undefined ||
@@ -630,10 +653,40 @@ export function subscribeToPublicSiteFromFirestore(
     },
   );
 
+  const unsubAppConfig = onSnapshot(
+    doc(db, 'appConfig', 'main'),
+    (snap) => {
+      if (snap.exists()) {
+        const data = snap.data();
+        currentCloud.appConfig = {
+          seoTitle: String(data.seoTitle || ''),
+          metaDescription: String(data.metaDescription || ''),
+          keywords: String(data.keywords || ''),
+          canonicalUrl: String(data.canonicalUrl || ''),
+          faviconUrl: String(data.faviconUrl || ''),
+          ogTitle: String(data.ogTitle || ''),
+          ogDescription: String(data.ogDescription || ''),
+          ogImageUrl: String(data.ogImageUrl || ''),
+          robotsTxt: String(data.robotsTxt || ''),
+          sitemapXml: String(data.sitemapXml || ''),
+          typingAssetsUrl: String(data.typingAssetsUrl || ''),
+          typingAssetsInstallUrl: String(data.typingAssetsInstallUrl || ''),
+          appVersion: String(data.appVersion || 'v2.4.0'),
+          appReleaseNotes: String(data.appReleaseNotes || ''),
+        };
+        emitIfPopulated();
+      }
+    },
+    () => {
+      // Ignore quietly if appConfig/main is not created yet
+    },
+  );
+
   return () => {
     unsubCoaching();
     unsubSocial();
     unsubTeacher();
+    unsubAppConfig();
     unsubGallery();
     unsubHub();
     unsubUpdates();
@@ -1131,6 +1184,36 @@ export async function deleteFeedbackFromCloud(id: string): Promise<void> {
   }
 }
 
+export async function saveAppConfigToCloud(appConfig: AppSeoConfig): Promise<void> {
+  if (!auth.currentUser) return;
+  await refreshAdminAuthSession(false);
+  try {
+    await retryWithExponentialBackoff(
+      () =>
+        setDoc(doc(db, 'appConfig', 'main'), {
+          seoTitle: (appConfig.seoTitle || '').slice(0, 200),
+          metaDescription: (appConfig.metaDescription || '').slice(0, 600),
+          keywords: (appConfig.keywords || '').slice(0, 600),
+          canonicalUrl: (appConfig.canonicalUrl || '').slice(0, 500),
+          faviconUrl: (appConfig.faviconUrl || '').slice(0, 800000),
+          ogTitle: (appConfig.ogTitle || '').slice(0, 200),
+          ogDescription: (appConfig.ogDescription || '').slice(0, 600),
+          ogImageUrl: (appConfig.ogImageUrl || '').slice(0, 800000),
+          robotsTxt: (appConfig.robotsTxt || '').slice(0, 4000),
+          sitemapXml: (appConfig.sitemapXml || '').slice(0, 12000),
+          typingAssetsUrl: (appConfig.typingAssetsUrl || '').slice(0, 500),
+          typingAssetsInstallUrl: (appConfig.typingAssetsInstallUrl || '').slice(0, 500),
+          appVersion: (appConfig.appVersion || '').slice(0, 60),
+          appReleaseNotes: (appConfig.appReleaseNotes || '').slice(0, 4000),
+          updatedAt: serverTimestamp(),
+        }),
+      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'appConfig/main');
+  }
+}
+
 /**
  * Syncs local data into Cloud Firestore without erasing existing cloud items.
  */
@@ -1141,6 +1224,9 @@ export async function syncSiteDataToCloudNonDestructive(data: SiteData): Promise
 
   await saveCoachingAndSocialsToCloud(data.coaching, data.socialLinks);
   await saveTeacherToCloud(data.teacher);
+  if (data.appConfig) {
+    await saveAppConfigToCloud(data.appConfig);
+  }
 
   for (const item of data.gallery) {
     await saveGalleryItemToCloud(item);

@@ -125,6 +125,50 @@ export interface DailyUpdateItem {
   updatedAt: string;
 }
 
+export interface StudentProfile {
+  id: string;
+  studentId: string;
+  name: string;
+  classLevel: string;
+  mobile: string;
+  avatarId?: string;
+  photoUrl?: string;
+  isActive: boolean;
+  passwordVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+}
+
+export interface PasswordResetRequest {
+  id: string;
+  studentId: string;
+  studentDocId?: string;
+  studentName?: string;
+  mobile: string;
+  note?: string;
+  status: 'pending' | 'resolved';
+  requestedAt: string;
+  resolvedAt?: string;
+}
+
+export interface AppSeoConfig {
+  seoTitle: string;
+  metaDescription: string;
+  keywords: string;
+  canonicalUrl: string;
+  faviconUrl: string;
+  ogTitle: string;
+  ogDescription: string;
+  ogImageUrl: string;
+  robotsTxt: string;
+  sitemapXml: string;
+  typingAssetsUrl: string;
+  typingAssetsInstallUrl: string;
+  appVersion: string;
+  appReleaseNotes: string;
+}
+
 export interface SiteData {
   coaching: CoachingInfo;
   socialLinks: SocialLinks;
@@ -135,6 +179,7 @@ export interface SiteData {
   enquiries?: EnquiryItem[];
   feedbacks?: FeedbackRatingItem[];
   publicFeedbacks?: PublicFeedbackItem[];
+  appConfig?: AppSeoConfig;
 }
 
 export interface ChatMessage {

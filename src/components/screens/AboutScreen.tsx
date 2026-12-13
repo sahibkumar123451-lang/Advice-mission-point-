@@ -105,22 +105,22 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
   ];
 
   return (
-    <div className="min-h-screen bg-[#09142A] text-white flex flex-col justify-between selection:bg-[#38BDF8]/30 pb-20">
+    <div className="min-h-screen bg-[var(--acc-bg)] text-[var(--acc-text)] flex flex-col justify-between selection:bg-[#38BDF8]/30 pb-20">
       <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 space-y-6">
 
         {/* DETAIL VIEW HEADER & BACK BUTTON */}
         {activeSection !== null && (
-          <div className="flex items-center gap-3 pb-4 border-b border-white/10">
+          <div className="flex items-center gap-3 pb-4 border-b border-[var(--acc-border)]">
             <button
               type="button"
               onClick={() => setActiveSection(null)}
               aria-label="Back to About menu"
-              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#122245] hover:bg-[#1b3164] border border-white/15 text-xs font-semibold text-sky-400 cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] border border-[var(--acc-border)] text-xs font-semibold text-[var(--acc-accent)] cursor-pointer transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back</span>
             </button>
-            <span className="text-xs font-medium text-slate-400 uppercase tracking-wider">
+            <span className="text-xs font-medium text-[var(--acc-muted)] uppercase tracking-wider">
               About Section Details
             </span>
           </div>
@@ -136,16 +136,16 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
                   key={card.id || 'card'}
                   type="button"
                   onClick={() => setActiveSection(card.id)}
-                  className="rounded-2xl border border-white/15 bg-[#122245] hover:bg-[#1b3164] hover:border-sky-500/40 p-5 sm:p-6 text-left transition-all cursor-pointer shadow-lg flex flex-col justify-between gap-4 group"
+                  className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] hover:border-[#38BDF8]/50 p-5 sm:p-6 text-left transition-all cursor-pointer shadow-lg flex flex-col justify-between gap-4 group"
                 >
-                  <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${card.color} border border-white/10 flex items-center justify-center group-hover:scale-110 transition-transform`}>
+                  <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${card.color} border border-[var(--acc-border)] flex items-center justify-center group-hover:scale-110 transition-transform`}>
                     <Icon className="w-6 h-6" />
                   </div>
                   <div className="space-y-1">
-                    <h2 className="font-display text-base sm:text-lg font-bold text-white group-hover:text-sky-300 transition-colors">
+                    <h2 className="font-display text-base sm:text-lg font-bold text-[var(--acc-text)] group-hover:text-[var(--acc-accent)] transition-colors">
                       {card.title}
                     </h2>
-                    <p className="text-xs text-slate-400 line-clamp-1">
+                    <p className="text-xs text-[var(--acc-muted)] line-clamp-1">
                       {card.subtitle}
                     </p>
                   </div>
@@ -159,37 +159,37 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
         {activeSection === 'about_us' && (
           <div className="space-y-6 animate-fadeIn">
             <div className="space-y-2">
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--acc-text)]">
                 About Advice Coaching Classes
               </h1>
-              <p className="text-sm sm:text-base leading-relaxed text-slate-300">
+              <p className="text-sm sm:text-base leading-relaxed text-[var(--acc-muted)]">
                 Advice Coaching Classes एक शिक्षण संस्थान है, जिसका उद्देश्य विद्यार्थियों को सरल और प्रभावी तरीके से शिक्षा प्रदान करना है। हमारा प्रयास है कि विद्यार्थी विषयों को अच्छी तरह समझें और अपनी पढ़ाई में आत्मविश्वास के साथ आगे बढ़ें।
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-2 shadow-md">
                 <div className="w-9 h-9 rounded-xl bg-blue-500/15 text-sky-400 flex items-center justify-center">
                   <GraduationCap className="w-5 h-5" />
                 </div>
-                <h3 className="text-xs font-semibold text-slate-400 uppercase">Classes</h3>
-                <p className="font-display text-base font-bold text-white">6 to 12</p>
+                <h3 className="text-xs font-semibold text-[var(--acc-muted)] uppercase">Classes</h3>
+                <p className="font-display text-base font-bold text-[var(--acc-text)]">6 to 12</p>
               </div>
 
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-2 shadow-md">
                 <div className="w-9 h-9 rounded-xl bg-teal-500/15 text-teal-400 flex items-center justify-center">
                   <BookOpen className="w-5 h-5" />
                 </div>
-                <h3 className="text-xs font-semibold text-slate-400 uppercase">Main Focus</h3>
-                <p className="font-display text-base font-bold text-white">English</p>
+                <h3 className="text-xs font-semibold text-[var(--acc-muted)] uppercase">Main Focus</h3>
+                <p className="font-display text-base font-bold text-[var(--acc-text)]">English</p>
               </div>
 
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-2 shadow-md">
                 <div className="w-9 h-9 rounded-xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center">
                   <MapPin className="w-5 h-5" />
                 </div>
-                <h3 className="text-xs font-semibold text-slate-400 uppercase">Location</h3>
-                <p className="font-display text-base font-bold text-white">Ramauli, Darbhanga, Bihar</p>
+                <h3 className="text-xs font-semibold text-[var(--acc-muted)] uppercase">Location</h3>
+                <p className="font-display text-base font-bold text-[var(--acc-text)]">Ramauli, Darbhanga, Bihar</p>
               </div>
             </div>
           </div>
@@ -199,7 +199,7 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
         {activeSection === 'our_vision' && (
           <div className="space-y-6 animate-fadeIn">
             <div className="space-y-2">
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--acc-text)]">
                 Our Vision
               </h1>
               <div className="p-5 rounded-2xl bg-gradient-to-r from-sky-500/15 via-sky-500/5 to-transparent border border-sky-500/30">
@@ -207,34 +207,34 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
                   &ldquo;शिक्षा से उज्ज्वल भविष्य&rdquo;
                 </p>
               </div>
-              <p className="text-sm sm:text-base leading-relaxed text-slate-300">
+              <p className="text-sm sm:text-base leading-relaxed text-[var(--acc-muted)]">
                 हमारा लक्ष्य विद्यार्थियों को अच्छी शिक्षा, सही मार्गदर्शन और आत्मविश्वास के साथ आगे बढ़ने का अवसर देना है।
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-2 shadow-md">
                 <div className="w-9 h-9 rounded-xl bg-teal-500/15 text-teal-400 flex items-center justify-center">
                   <Target className="w-5 h-5" />
                 </div>
-                <h3 className="font-display text-base font-bold text-white">Better Learning</h3>
-                <p className="text-xs text-slate-400">बेहतर तरीके से सीखना।</p>
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)]">Better Learning</h3>
+                <p className="text-xs text-[var(--acc-muted)]">बेहतर तरीके से सीखना।</p>
               </div>
 
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-2 shadow-md">
                 <div className="w-9 h-9 rounded-xl bg-blue-500/15 text-sky-400 flex items-center justify-center">
                   <UserCheck className="w-5 h-5" />
                 </div>
-                <h3 className="font-display text-base font-bold text-white">Student Confidence</h3>
-                <p className="text-xs text-slate-400">विद्यार्थियों का आत्मविश्वास बढ़ाना।</p>
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)]">Student Confidence</h3>
+                <p className="text-xs text-[var(--acc-muted)]">विद्यार्थियों का आत्मविश्वास बढ़ाना।</p>
               </div>
 
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-2 shadow-md">
                 <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
                   <Sparkles className="w-5 h-5" />
                 </div>
-                <h3 className="font-display text-base font-bold text-white">Bright Future</h3>
-                <p className="text-xs text-slate-400">उज्ज्वल भविष्य की दिशा में आगे बढ़ना।</p>
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)]">Bright Future</h3>
+                <p className="text-xs text-[var(--acc-muted)]">उज्ज्वल भविष्य की दिशा में आगे बढ़ना।</p>
               </div>
             </div>
           </div>
@@ -244,49 +244,49 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
         {activeSection === 'teaching_approach' && (
           <div className="space-y-6 animate-fadeIn">
             <div className="space-y-1">
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--acc-text)]">
                 Our Teaching Approach
               </h1>
               <p className="text-sm text-sky-300 font-medium">हम कैसे पढ़ाते हैं?</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-3 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-3 shadow-md">
                 <div className="w-10 h-10 rounded-xl bg-blue-500/15 text-sky-400 flex items-center justify-center font-bold">
                   01
                 </div>
-                <h3 className="font-display text-lg font-bold text-white">Concept Clarity</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <h3 className="font-display text-lg font-bold text-[var(--acc-text)]">Concept Clarity</h3>
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed">
                   विषयों को सरल तरीके से समझाना।
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-3 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-3 shadow-md">
                 <div className="w-10 h-10 rounded-xl bg-teal-500/15 text-teal-400 flex items-center justify-center font-bold">
                   02
                 </div>
-                <h3 className="font-display text-lg font-bold text-white">Easy Learning</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <h3 className="font-display text-lg font-bold text-[var(--acc-text)]">Easy Learning</h3>
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed">
                   कठिन बातों को आसान भाषा में बताना।
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-3 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-3 shadow-md">
                 <div className="w-10 h-10 rounded-xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center font-bold">
                   03
                 </div>
-                <h3 className="font-display text-lg font-bold text-white">Regular Practice</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <h3 className="font-display text-lg font-bold text-[var(--acc-text)]">Regular Practice</h3>
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed">
                   अभ्यास के माध्यम से समझ मजबूत करना।
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-3 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-3 shadow-md">
                 <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center font-bold">
                   04
                 </div>
-                <h3 className="font-display text-lg font-bold text-white">Exam Preparation</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <h3 className="font-display text-lg font-bold text-[var(--acc-text)]">Exam Preparation</h3>
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed">
                   परीक्षा की तैयारी में मार्गदर्शन देना।
                 </p>
               </div>
@@ -298,41 +298,41 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
         {activeSection === 'why_choose_us' && (
           <div className="space-y-6 animate-fadeIn">
             <div className="space-y-1">
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--acc-text)]">
                 Why Choose Us?
               </h1>
               <p className="text-sm text-sky-300 font-medium">Advice Coaching Classes क्यों?</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-2 shadow-md">
                 <CheckCircle className="w-6 h-6 text-emerald-400" />
-                <h3 className="font-display text-base font-bold text-white pt-1">Teacher Guidance</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)] pt-1">Teacher Guidance</h3>
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed">
                   शिक्षक द्वारा सही मार्गदर्शन।
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-2 shadow-md">
                 <CheckCircle className="w-6 h-6 text-sky-400" />
-                <h3 className="font-display text-base font-bold text-white pt-1">Simple Learning</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)] pt-1">Simple Learning</h3>
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed">
                   सरल तरीके से पढ़ाई।
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-2 shadow-md">
                 <CheckCircle className="w-6 h-6 text-indigo-400" />
-                <h3 className="font-display text-base font-bold text-white pt-1">Concept Focus</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)] pt-1">Concept Focus</h3>
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed">
                   विषयों की अच्छी समझ पर ध्यान।
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-5 space-y-2 shadow-md">
                 <CheckCircle className="w-6 h-6 text-amber-400" />
-                <h3 className="font-display text-base font-bold text-white pt-1">Practice Based Learning</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)] pt-1">Practice Based Learning</h3>
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed">
                   अभ्यास के माध्यम से सीखना।
                 </p>
               </div>
@@ -343,13 +343,13 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
         {/* CARD 5 – MEET OUR TEACHER DETAIL */}
         {activeSection === 'meet_teacher' && (
           <div className="space-y-6 animate-fadeIn">
-            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--acc-text)]">
               Meet Our Teacher
             </h1>
 
-            <div className="rounded-3xl border border-white/15 bg-[#122245] p-6 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 items-center shadow-xl">
+            <div className="rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-6 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 items-center shadow-xl">
               <div className="md:col-span-4 flex justify-center">
-                <div className="aspect-[4/5] w-full max-w-[220px] rounded-2xl overflow-hidden border border-white/15 bg-slate-900 shadow-md">
+                <div className="aspect-[4/5] w-full max-w-[220px] rounded-2xl overflow-hidden border border-[var(--acc-border)] bg-slate-900 shadow-md">
                   {teacherPhoto ? (
                     <ResilientImage
                       src={teacherPhoto}
@@ -370,24 +370,24 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
                   <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-500/30">
                     8 Years Experience
                   </div>
-                  <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
+                  <h2 className="font-display text-xl sm:text-2xl font-bold text-[var(--acc-text)]">
                     Surendra Sir
                   </h2>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                  <div className="p-3.5 rounded-xl bg-[#09142A] border border-white/15">
-                    <span className="text-[11px] text-slate-400 block uppercase">Qualifications</span>
-                    <span className="font-semibold text-white text-sm">M.A., ITI, CITS (Electrician)</span>
+                  <div className="p-3.5 rounded-xl bg-[var(--acc-secondary)] border border-[var(--acc-border)]">
+                    <span className="text-[11px] text-[var(--acc-muted)] block uppercase">Qualifications</span>
+                    <span className="font-semibold text-[var(--acc-text)] text-sm">M.A., ITI, CITS (Electrician)</span>
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-[#09142A] border border-white/15">
-                    <span className="text-[11px] text-slate-400 block uppercase">Main Subject</span>
-                    <span className="font-semibold text-white text-sm">English (Class 6 to 12)</span>
+                  <div className="p-3.5 rounded-xl bg-[var(--acc-secondary)] border border-[var(--acc-border)]">
+                    <span className="text-[11px] text-[var(--acc-muted)] block uppercase">Main Subject</span>
+                    <span className="font-semibold text-[var(--acc-text)] text-sm">English (Class 6 to 12)</span>
                   </div>
                 </div>
 
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed">
                   Dedicated academic mentorship helping students build strong English grammar, literature comprehension, and exam confidence.
                 </p>
               </div>
@@ -398,27 +398,27 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
         {/* CARD 6 – OUR MOTTO DETAIL */}
         {activeSection === 'our_motto' && (
           <div className="space-y-6 animate-fadeIn">
-            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--acc-text)]">
               Our Motto
             </h1>
 
-            <div className="rounded-3xl border border-purple-500/40 bg-gradient-to-br from-[#121E38] via-[#1A2644] to-[#0D162E] p-8 sm:p-12 text-center space-y-6 shadow-2xl relative overflow-hidden">
-              <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(168,85,247,0.15),transparent_70%)] pointer-events-none" />
+            <div className="rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-8 sm:p-12 text-center space-y-6 shadow-2xl relative overflow-hidden">
+              <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(168,85,247,0.12),transparent_70%)] pointer-events-none" />
 
-              <div className="w-16 h-16 rounded-2xl bg-purple-500/20 border border-purple-500/40 text-purple-300 flex items-center justify-center mx-auto shadow-inner">
+              <div className="w-16 h-16 rounded-2xl bg-purple-500/20 border border-purple-500/40 text-purple-400 flex items-center justify-center mx-auto shadow-inner">
                 <Sparkles className="w-8 h-8" />
               </div>
 
               <div className="space-y-2 relative z-10">
-                <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-white tracking-tight italic">
+                <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-[var(--acc-text)] tracking-tight italic">
                   &ldquo;TO Struggle, Take Success&rdquo;
                 </h2>
-                <p className="text-base sm:text-lg font-medium text-purple-300">
+                <p className="text-base sm:text-lg font-semibold text-[var(--acc-accent)]">
                   &ldquo;संघर्ष करो, सफलता प्राप्त करो।&rdquo;
                 </p>
               </div>
 
-              <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto relative z-10 leading-relaxed">
+              <p className="text-xs sm:text-sm text-[var(--acc-muted)] max-w-md mx-auto relative z-10 leading-relaxed">
                 Kadi mehnat aur sahi disha hi safalta ki kunji hai. Lagataar prayas aur dradh sankalp ke sath apne lakshya ki ore badhein.
               </p>
             </div>
@@ -428,24 +428,24 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
         {/* CARD 7 – CONTACT & LOCATION DETAIL */}
         {activeSection === 'contact_location' && (
           <div className="space-y-6 animate-fadeIn">
-            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--acc-text)]">
               Contact & Location
             </h1>
 
-            <div className="rounded-3xl border border-white/15 bg-[#122245] p-6 sm:p-8 space-y-6 shadow-xl">
+            <div className="rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-6 sm:p-8 space-y-6 shadow-xl">
               <div className="flex items-start gap-4">
                 <div className="w-12 h-12 rounded-2xl bg-rose-500/15 text-rose-400 border border-rose-500/30 flex items-center justify-center shrink-0">
                   <MapPin className="w-6 h-6" />
                 </div>
                 <div className="space-y-1">
-                  <h3 className="font-display text-lg font-bold text-white">Advice Coaching Classes</h3>
-                  <p className="text-sm text-slate-300">Ramauli, Darbhanga, Bihar</p>
+                  <h3 className="font-display text-lg font-bold text-[var(--acc-text)]">Advice Coaching Classes</h3>
+                  <p className="text-sm text-[var(--acc-muted)]">Ramauli, Darbhanga, Bihar</p>
                 </div>
               </div>
 
               {phoneVal && (
-                <div className="pt-4 border-t border-white/15 flex items-center gap-3 text-sm">
-                  <span className="text-slate-400 font-medium">Contact Number:</span>
+                <div className="pt-4 border-t border-[var(--acc-border)] flex items-center gap-3 text-sm">
+                  <span className="text-[var(--acc-muted)] font-medium">Contact Number:</span>
                   <a href={`tel:${phoneVal}`} className="text-sky-400 font-bold hover:underline tabular-nums">
                     {phoneVal}
                   </a>
@@ -453,7 +453,7 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
               )}
 
               {/* Social Channels with Clickable Icons */}
-              <div className="pt-4 border-t border-white/15 space-y-3">
+              <div className="pt-4 border-t border-[var(--acc-border)] space-y-3">
                 <p className="text-xs font-semibold text-blue-300 uppercase tracking-wider">
                   Official Channels & Socials
                 </p>
@@ -462,7 +462,7 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
                     <a
                       href={emailUrl}
                       aria-label="Email"
-                      className="w-11 h-11 rounded-full bg-blue-600/20 hover:bg-blue-600/40 border border-blue-500/30 flex items-center justify-center text-blue-300 hover:text-white transition-all cursor-pointer shadow-md hover:scale-110"
+                      className="w-11 h-11 rounded-full bg-blue-600/20 hover:bg-blue-600/40 border border-blue-500/30 flex items-center justify-center text-blue-300 hover:text-[var(--acc-text)] transition-all cursor-pointer shadow-md hover:scale-110"
                     >
                       <Mail className="w-5 h-5" />
                     </a>
@@ -473,7 +473,7 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label="WhatsApp"
-                      className="w-11 h-11 rounded-full bg-teal-600/20 hover:bg-teal-600/40 border border-teal-500/30 flex items-center justify-center text-teal-300 hover:text-white transition-all cursor-pointer shadow-md hover:scale-110"
+                      className="w-11 h-11 rounded-full bg-teal-600/20 hover:bg-teal-600/40 border border-teal-500/30 flex items-center justify-center text-teal-300 hover:text-[var(--acc-text)] transition-all cursor-pointer shadow-md hover:scale-110"
                     >
                       <MessageCircle className="w-5 h-5" />
                     </a>
@@ -484,7 +484,7 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label="Facebook"
-                      className="w-11 h-11 rounded-full bg-blue-700/20 hover:bg-blue-700/40 border border-blue-600/30 flex items-center justify-center text-blue-400 hover:text-white transition-all cursor-pointer shadow-md hover:scale-110"
+                      className="w-11 h-11 rounded-full bg-blue-700/20 hover:bg-blue-700/40 border border-blue-600/30 flex items-center justify-center text-blue-400 hover:text-[var(--acc-text)] transition-all cursor-pointer shadow-md hover:scale-110"
                     >
                       <Facebook className="w-5 h-5" />
                     </a>
@@ -495,7 +495,7 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label="YouTube"
-                      className="w-11 h-11 rounded-full bg-red-600/20 hover:bg-red-600/40 border border-red-500/30 flex items-center justify-center text-red-400 hover:text-white transition-all cursor-pointer shadow-md hover:scale-110"
+                      className="w-11 h-11 rounded-full bg-red-600/20 hover:bg-red-600/40 border border-red-500/30 flex items-center justify-center text-red-400 hover:text-[var(--acc-text)] transition-all cursor-pointer shadow-md hover:scale-110"
                     >
                       <Youtube className="w-5 h-5" />
                     </a>
@@ -506,7 +506,7 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label="Instagram"
-                      className="w-11 h-11 rounded-full bg-pink-600/20 hover:bg-pink-600/40 border border-pink-500/30 flex items-center justify-center text-pink-400 hover:text-white transition-all cursor-pointer shadow-md hover:scale-110"
+                      className="w-11 h-11 rounded-full bg-pink-600/20 hover:bg-pink-600/40 border border-pink-500/30 flex items-center justify-center text-pink-400 hover:text-[var(--acc-text)] transition-all cursor-pointer shadow-md hover:scale-110"
                     >
                       <Instagram className="w-5 h-5" />
                     </a>
@@ -514,7 +514,7 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-white/15">
+              <div className="pt-4 border-t border-[var(--acc-border)]">
                 <a
                   href={mapsUrl}
                   target="_blank"
@@ -530,13 +530,13 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
 
       </div>
 
-      {/* Footer: Developed by The Nave Blue */}
-      <footer className="mt-12 border-t border-white/10 bg-[#070F22] py-6 text-center space-y-1.5">
-        <p className="font-display text-sm font-bold text-white tracking-tight">
+      {/* Footer: Developed by Hariom Kumar */}
+      <footer className="mt-12 border-t border-[var(--acc-border)] bg-[var(--acc-footer)] py-6 text-center space-y-1.5">
+        <p className="font-display text-sm font-bold text-[var(--acc-text)] tracking-tight">
           Advice Coaching Classes
         </p>
-        <p className="text-xs text-blue-300 font-medium">
-          Developed by <span className="text-white font-semibold">The Nave Blue</span>
+        <p className="text-xs text-[var(--acc-muted)] font-medium">
+          Developed by <span className="text-[#38BDF8] font-semibold">Hariom Kumar</span>
         </p>
       </footer>
     </div>

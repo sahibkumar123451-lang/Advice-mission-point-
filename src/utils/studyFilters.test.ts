@@ -138,12 +138,13 @@ test('filterAndSortVideos and filterAndSortPdfs place Class 12 English items fir
   assert.equal(featured[0].id, 'g1');
 });
 
-test('appSettings normalization defaults sound OFF and light theme + en language', () => {
-  assert.equal(DEFAULT_APP_SETTINGS.theme, 'light');
+test('appSettings normalization defaults sound OFF and navy theme + en language', () => {
+  assert.equal(DEFAULT_APP_SETTINGS.theme, 'navy');
   assert.equal(DEFAULT_APP_SETTINGS.language, 'en');
   assert.equal(DEFAULT_APP_SETTINGS.soundEnabled, false);
   assert.equal(normalizeTheme('dark'), 'dark');
-  assert.equal(normalizeTheme('unexpected'), 'light');
+  assert.equal(normalizeTheme('light'), 'light');
+  assert.equal(normalizeTheme('unexpected'), 'navy');
   assert.equal(normalizeLanguage('hi'), 'hi');
   assert.equal(normalizeLanguage('fr'), 'en');
   assert.equal(normalizeSoundEnabled(undefined), false);

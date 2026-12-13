@@ -149,6 +149,29 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "createdAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "SEO metadata, Typing Assets links, and App version/release notes editable only by Admin.",
+      "type": "object",
+      "properties": {
+        "seoTitle": { "type": "string", "maxLength": 200 },
+        "metaDescription": { "type": "string", "maxLength": 600 },
+        "keywords": { "type": "string", "maxLength": 600 },
+        "canonicalUrl": { "type": "string", "maxLength": 500 },
+        "faviconUrl": { "type": "string", "maxLength": 800000 },
+        "ogTitle": { "type": "string", "maxLength": 200 },
+        "ogDescription": { "type": "string", "maxLength": 600 },
+        "ogImageUrl": { "type": "string", "maxLength": 800000 },
+        "robotsTxt": { "type": "string", "maxLength": 4000 },
+        "sitemapXml": { "type": "string", "maxLength": 12000 },
+        "typingAssetsUrl": { "type": "string", "maxLength": 500 },
+        "typingAssetsInstallUrl": { "type": "string", "maxLength": 500 },
+        "appVersion": { "type": "string", "maxLength": 60 },
+        "appReleaseNotes": { "type": "string", "maxLength": 4000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seoTitle", "updatedAt"]
     }
   },
   "firestore": {
@@ -183,6 +206,10 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Authorized admin accounts for Cloud Firestore writes."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Singleton SEO, Typing Assets links, and App info document ('main')."
     }
   }
 }

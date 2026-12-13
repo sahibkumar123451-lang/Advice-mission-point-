@@ -864,12 +864,21 @@ export function autoFormatLiveDateToken(
 // Synchronous LocalStorage Draft Snapshots (Zero-Loss Auto-Recovery)
 // =========================================================================
 
-const DRAFT_KEY_PREFIX = 'acc_self_note_draft_v2_';
+let activeDraftScopeId = 'guest';
+
+export function setActiveNotesDraftScope(scopeId?: string | null): void {
+  const clean = String(scopeId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  activeDraftScopeId = clean || 'guest';
+}
+
+function getScopedDraftKey(noteId: string): string {
+  return `acc_self_note_draft_v3_${activeDraftScopeId}_${noteId}`;
+}
 
 export function saveLocalDraftSnapshot(draft: NoteDraftSnapshot): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(`${DRAFT_KEY_PREFIX}${draft.noteId}`, JSON.stringify(draft));
+    localStorage.setItem(getScopedDraftKey(draft.noteId), JSON.stringify(draft));
   } catch {
     // Ignore quota errors
   }
@@ -878,7 +887,7 @@ export function saveLocalDraftSnapshot(draft: NoteDraftSnapshot): void {
 export function loadLocalDraftSnapshot(noteId: string): NoteDraftSnapshot | null {
   try {
     if (typeof localStorage === 'undefined' || !noteId) return null;
-    const raw = localStorage.getItem(`${DRAFT_KEY_PREFIX}${noteId}`);
+    const raw = localStorage.getItem(getScopedDraftKey(noteId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as NoteDraftSnapshot;
     if (parsed && parsed.noteId === noteId && parsed.snapshot) {
@@ -893,7 +902,7 @@ export function loadLocalDraftSnapshot(noteId: string): NoteDraftSnapshot | null
 export function clearLocalDraftSnapshot(noteId: string): void {
   try {
     if (typeof localStorage === 'undefined' || !noteId) return;
-    localStorage.removeItem(`${DRAFT_KEY_PREFIX}${noteId}`);
+    localStorage.removeItem(getScopedDraftKey(noteId));
   } catch {
     // Ignore errors
   }

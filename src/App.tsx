@@ -11,15 +11,15 @@ import { HomeScreen } from './components/screens/HomeScreen';
 import { NotesScreen, type NotesSubView } from './components/screens/NotesScreen';
 import { PdfScreen } from './components/screens/PdfScreen';
 import { SettingsScreen } from './components/screens/SettingsScreen';
-import { UpdatesScreen } from './components/screens/UpdatesScreen';
 import { VideoScreen } from './components/screens/VideoScreen';
+import { StudentLoginView } from './components/student/StudentLoginView';
 import {
   GreyMovingLineLoader,
   OpeningLogoReveal,
 } from './components/ui/MotionPrimitives';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { getTranslations } from './i18n/translations';
-import type { SiteData } from './types/coaching';
+import type { SiteData, StudentProfile } from './types/coaching';
 import {
   applyDocumentTheme,
   loadSavedAppSettings,
@@ -40,7 +40,9 @@ import {
   flushSelfNoteSyncQueue,
   listSelfNotesFromDb,
   listSyncQueueFromDb,
+  pullStudentNotesFromServer,
   saveSelfNoteLocallyAndQueue,
+  setActiveNotesStudentScope,
 } from './utils/notesIndexedDb';
 import {
   loadOfflineSiteSnapshot,
@@ -53,6 +55,36 @@ import {
   makeNoteId,
   type SelfNoteDocument,
 } from './utils/selfNotesLogic';
+import {
+  clearStoredStudentSession,
+  loadStoredStudentSession,
+  logoutStudent,
+  saveStoredStudentSession,
+  verifyStudentSessionOnline,
+  type StoredStudentSession,
+} from './utils/studentAuth';
+
+function upsertMetaTag(attr: 'name' | 'property', key: string, content: string): void {
+  if (typeof document === 'undefined' || !content) return;
+  let el = document.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attr, key);
+    document.head.appendChild(el);
+  }
+  el.content = content;
+}
+
+function upsertLinkTag(rel: string, href: string): void {
+  if (typeof document === 'undefined' || !href) return;
+  let el = document.head.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+  if (!el) {
+    el = document.createElement('link');
+    el.rel = rel;
+    document.head.appendChild(el);
+  }
+  el.href = href;
+}
 
 export default function App() {
   const isOnline = useOnlineStatus();
@@ -64,6 +96,14 @@ export default function App() {
   );
   const [initialLoading, setInitialLoading] = useState(true);
   const [revealDone, setRevealDone] = useState(false);
+
+  // Student Authentication & Device-Bound Offline Session
+  const [studentSession, setStudentSession] = useState<StoredStudentSession | null>(() => {
+    const stored = loadStoredStudentSession();
+    setActiveNotesStudentScope(stored?.student?.id);
+    return stored;
+  });
+  const [skipLogin, setSkipLogin] = useState(false);
 
   const [activeScreen, setActiveScreen] = useState<AppScreen>('home');
   const [notesInitialSubView, setNotesInitialSubView] =
@@ -80,16 +120,94 @@ export default function App() {
     return window.location.hash === '#admin' || params.get('admin') === '1';
   });
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('coaching');
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
 
   const t = useMemo(
     () => getTranslations(settings.language),
     [settings.language],
   );
 
+  // Apply theme CSS class & meta theme-color
   useEffect(() => {
     applyDocumentTheme(settings.theme, settings.language);
     persistAppSettings(settings);
   }, [settings]);
+
+  // Apply dynamic SEO metadata from Admin-controlled appConfig
+  useEffect(() => {
+    const cfg = siteData.appConfig;
+    if (!cfg || typeof document === 'undefined') return;
+    if (cfg.seoTitle) {
+      document.title = cfg.seoTitle;
+    }
+    if (cfg.metaDescription) {
+      upsertMetaTag('name', 'description', cfg.metaDescription);
+    }
+    if (cfg.keywords) {
+      upsertMetaTag('name', 'keywords', cfg.keywords);
+    }
+    if (cfg.ogTitle) {
+      upsertMetaTag('property', 'og:title', cfg.ogTitle);
+    }
+    if (cfg.ogDescription) {
+      upsertMetaTag('property', 'og:description', cfg.ogDescription);
+    }
+    if (cfg.ogImageUrl) {
+      upsertMetaTag('property', 'og:image', cfg.ogImageUrl);
+    }
+    if (cfg.canonicalUrl) {
+      upsertLinkTag('canonical', cfg.canonicalUrl);
+    }
+    if (cfg.faviconUrl) {
+      upsertLinkTag('icon', cfg.faviconUrl);
+    }
+  }, [siteData.appConfig]);
+
+  // Keep per-student IndexedDB scope synchronized and load/pull scoped notes
+  const loadScopedNotes = useCallback(async () => {
+    const studentId = studentSession?.student?.id;
+    const token = studentSession?.token;
+    setActiveNotesStudentScope(studentId);
+    if (!studentId || !token) {
+      setSelfNotes([]);
+      setPendingSyncCount(0);
+      setActiveSelfNoteId('');
+      return;
+    }
+    const [notes, queue] = await Promise.all([
+      isOnline ? pullStudentNotesFromServer(token) : listSelfNotesFromDb(),
+      listSyncQueueFromDb(),
+    ]);
+    setSelfNotes(notes);
+    setPendingSyncCount(queue.length);
+  }, [isOnline, studentSession?.student?.id, studentSession?.token]);
+
+  useEffect(() => {
+    void loadScopedNotes();
+  }, [loadScopedNotes]);
+
+  // Automatically reverify stored student session whenever back online
+  useEffect(() => {
+    if (!isOnline || !studentSession) return;
+    let cancelled = false;
+    void verifyStudentSessionOnline(studentSession).then((res) => {
+      if (cancelled) return;
+      if (!res.valid) {
+        clearStoredStudentSession();
+        setActiveNotesStudentScope(null);
+        setStudentSession(null);
+        setSelfNotes([]);
+        setActiveSelfNoteId('');
+      } else if (res.session) {
+        setStudentSession(res.session);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Only trigger when connectivity switches to online or user doc ID changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnline, studentSession?.student?.id]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => {
@@ -102,6 +220,37 @@ export default function App() {
   const openAdminTab = useCallback((tab: AdminTab = 'coaching') => {
     setAdminInitialTab(tab);
     setAdminOpen(true);
+  }, []);
+
+  const handleStudentLoginSuccess = useCallback((session: StoredStudentSession) => {
+    setActiveNotesStudentScope(session.student.id);
+    setStudentSession(session);
+    setActiveScreen('home');
+  }, []);
+
+  const handleStudentLogout = useCallback(async () => {
+    const token = studentSession?.token;
+    await logoutStudent(token);
+    setActiveNotesStudentScope(null);
+    setStudentSession(null);
+    setSelfNotes([]);
+    setPendingSyncCount(0);
+    setActiveSelfNoteId('');
+    setActiveScreen('home');
+  }, [studentSession?.token]);
+
+  const handleStudentProfileUpdated = useCallback((updatedStudent: StudentProfile) => {
+    setStudentSession((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, student: updatedStudent };
+      saveStoredStudentSession(next);
+      return next;
+    });
+  }, []);
+
+  const handleSessionUpdated = useCallback((nextSession: StoredStudentSession) => {
+    saveStoredStudentSession(nextSession);
+    setStudentSession(nextSession);
   }, []);
 
   const navigateScreen = useCallback(
@@ -142,6 +291,7 @@ export default function App() {
         cloudData.coaching ||
           cloudData.socialLinks ||
           cloudData.teacher ||
+          cloudData.appConfig ||
           (cloudData.gallery && cloudData.gallery.length > 0) ||
           (cloudData.learningHub && cloudData.learningHub.length > 0) ||
           (cloudData.dailyUpdates && cloudData.dailyUpdates.length > 0) ||
@@ -152,6 +302,7 @@ export default function App() {
           coaching: cloudData.coaching,
           socialLinks: cloudData.socialLinks,
           teacher: cloudData.teacher,
+          appConfig: cloudData.appConfig,
           gallery:
             cloudData.gallery && cloudData.gallery.length > 0
               ? cloudData.gallery
@@ -195,17 +346,8 @@ export default function App() {
     return () => unsubscribe();
   }, [loadSiteData]);
 
-  // IndexedDB Self Notes loading + online sync queue flushing
-  const refreshLocalSelfNotes = useCallback(async () => {
-    const [notes, queue] = await Promise.all([
-      listSelfNotesFromDb(),
-      listSyncQueueFromDb(),
-    ]);
-    setSelfNotes(notes);
-    setPendingSyncCount(queue.length);
-  }, []);
-
   const syncPendingNotes = useCallback(async () => {
+    if (!studentSession?.student?.id) return;
     setIsSyncingNotes(true);
     setSyncError('');
     try {
@@ -220,17 +362,13 @@ export default function App() {
     } finally {
       setIsSyncingNotes(false);
     }
-  }, [t.status.syncFailed]);
+  }, [studentSession?.student?.id, t.status.syncFailed]);
 
   useEffect(() => {
-    void refreshLocalSelfNotes();
-  }, [refreshLocalSelfNotes]);
-
-  useEffect(() => {
-    if (isOnline && pendingSyncCount > 0) {
+    if (isOnline && pendingSyncCount > 0 && studentSession?.student?.id) {
       void syncPendingNotes();
     }
-  }, [isOnline, pendingSyncCount, syncPendingNotes]);
+  }, [isOnline, pendingSyncCount, studentSession?.student?.id, syncPendingNotes]);
 
   const handleCreateSelfNote = useCallback(async () => {
     const fresh = createEmptySelfNote(t.editor.untitled);
@@ -396,139 +534,162 @@ export default function App() {
         />
       ) : null}
 
-      <AppShell
-        activeScreen={activeScreen}
-        onNavigate={(screen) => {
-          if (screen === 'self-notes') {
-            void handleOpenSelfNote();
-          } else {
-            navigateScreen(screen);
-          }
-        }}
-        onOpenAdmin={() => openAdminTab('coaching')}
-        t={t}
-        isOnline={isOnline}
-        isSyncing={isSyncingNotes || initialLoading}
-        pendingSyncCount={pendingSyncCount}
-      >
-        {initialLoading && !siteData.coaching.name ? (
-          <div className="max-w-3xl mx-auto px-4 py-12">
-            <GreyMovingLineLoader label={t.status.loading} />
-          </div>
-        ) : null}
+      {!studentSession && !skipLogin ? (
+        <StudentLoginView
+          settings={settings}
+          onUpdateSettings={updateSettings}
+          t={t}
+          isOnline={isOnline}
+          coachingName={siteData.coaching.name}
+          tagline={siteData.coaching.tagline}
+          onLoginSuccess={(session) => {
+            setSkipLogin(false);
+            handleStudentLoginSuccess(session);
+          }}
+          onSkipNow={() => setSkipLogin(true)}
+          onOpenAdmin={() => openAdminTab('students')}
+        />
+      ) : (
+        <AppShell
+          activeScreen={activeScreen}
+          onNavigate={(screen) => {
+            if (screen === 'self-notes') {
+              void handleOpenSelfNote();
+            } else {
+              navigateScreen(screen);
+            }
+          }}
+          onOpenAdmin={() => openAdminTab('coaching')}
+          t={t}
+          language={settings.language}
+          student={studentSession?.student || null}
+          isOnline={isOnline}
+          isSyncing={isSyncingNotes || initialLoading}
+          pendingSyncCount={pendingSyncCount}
+        >
+          {initialLoading && !siteData.coaching.name ? (
+            <div className="max-w-3xl mx-auto px-4 py-12">
+              <GreyMovingLineLoader label={t.status.loading} />
+            </div>
+          ) : null}
 
-        {activeScreen === 'home' && (
-          <HomeScreen
-            siteData={siteData}
-            t={t}
-            onNavigate={(target) => {
-              if (target === 'self-notes') {
-                void handleOpenSelfNote();
-              } else {
-                navigateScreen(target);
+          {activeScreen === 'home' && (
+            <HomeScreen
+              siteData={siteData}
+              t={t}
+              language={settings.language}
+              student={studentSession?.student || null}
+              onNavigate={(target) => {
+                if (target === 'self-notes') {
+                  void handleOpenSelfNote();
+                } else {
+                  navigateScreen(target);
+                }
+              }}
+            />
+          )}
+
+          {activeScreen === 'about' && (
+            <AboutScreen siteData={siteData} t={t} />
+          )}
+
+          {activeScreen === 'video' && (
+            <VideoScreen siteData={siteData} t={t} isOnline={isOnline} />
+          )}
+
+          {activeScreen === 'pdf' && (
+            <PdfScreen siteData={siteData} t={t} isOnline={isOnline} />
+          )}
+
+          {activeScreen === 'notes' && (
+            <NotesScreen
+              siteData={siteData}
+              selfNotes={selfNotes}
+              t={t}
+              initialSubView={notesInitialSubView}
+              onOpenSelfNote={(id) => void handleOpenSelfNote(id)}
+              onReadSelfNote={(id) => handleReadSelfNote(id)}
+              onCreateNewSelfNote={() => void handleCreateSelfNote()}
+              onToggleFavoriteNote={(id) => void handleToggleFavoriteNote(id)}
+              onRenameSelfNote={(id, title) => void handleRenameSelfNote(id, title)}
+              onDuplicateSelfNote={(id) => void handleDuplicateSelfNote(id)}
+              onTrashSelfNote={(id) => void handleTrashSelfNote(id)}
+              onRestoreSelfNote={(id) => void handleRestoreSelfNote(id)}
+              onDeleteSelfNote={(id) => void handleDeleteSelfNote(id)}
+              onNavigate={navigateScreen}
+            />
+          )}
+
+          {activeScreen === 'self-notes' && (
+            <SelfNotesEditor
+              notes={selfNotes}
+              activeNoteId={activeSelfNoteId}
+              isOnline={isOnline}
+              t={t}
+              soundEnabled={settings.soundEnabled}
+              onToggleSound={() =>
+                updateSettings({ soundEnabled: !settings.soundEnabled })
               }
-            }}
-          />
-        )}
+              onSelectNote={(id) => setActiveSelfNoteId(id)}
+              onCreateNote={() => void handleCreateSelfNote()}
+              onSaveNote={handleSaveSelfNote}
+              onDeleteNote={handleDeleteSelfNote}
+              onReadNote={(id) => handleReadSelfNote(id)}
+              onBackToNotes={() => {
+                setNotesInitialSubView('mynotes');
+                setActiveScreen('notes');
+              }}
+            />
+          )}
 
-        {activeScreen === 'about' && (
-          <AboutScreen siteData={siteData} t={t} />
-        )}
+          {activeScreen === 'note-reader' && (
+            <NoteReaderView
+              note={
+                selfNotes.find((n) => n.id === activeSelfNoteId) ||
+                selfNotes[0] ||
+                null
+              }
+              untitledLabel={t.editor.untitled}
+              onBackToLibrary={() => {
+                setNotesInitialSubView('mynotes');
+                setActiveScreen('notes');
+              }}
+              onEditNote={(id) => void handleOpenSelfNote(id)}
+              onToggleFavorite={(id) => void handleToggleFavoriteNote(id)}
+            />
+          )}
 
-        {activeScreen === 'updates' && (
-          <UpdatesScreen siteData={siteData} t={t} />
-        )}
+          {activeScreen === 'contact' && (
+            <ContactScreen
+              siteData={siteData}
+              t={t}
+              onFeedbackSound={() =>
+                playSubtleFeedbackTone('save', settings.soundEnabled)
+              }
+            />
+          )}
 
-        {activeScreen === 'video' && (
-          <VideoScreen siteData={siteData} t={t} isOnline={isOnline} />
-        )}
-
-        {activeScreen === 'pdf' && (
-          <PdfScreen siteData={siteData} t={t} isOnline={isOnline} />
-        )}
-
-        {activeScreen === 'notes' && (
-          <NotesScreen
-            siteData={siteData}
-            selfNotes={selfNotes}
-            t={t}
-            initialSubView={notesInitialSubView}
-            onOpenSelfNote={(id) => void handleOpenSelfNote(id)}
-            onReadSelfNote={(id) => handleReadSelfNote(id)}
-            onCreateNewSelfNote={() => void handleCreateSelfNote()}
-            onToggleFavoriteNote={(id) => void handleToggleFavoriteNote(id)}
-            onRenameSelfNote={(id, title) => void handleRenameSelfNote(id, title)}
-            onDuplicateSelfNote={(id) => void handleDuplicateSelfNote(id)}
-            onTrashSelfNote={(id) => void handleTrashSelfNote(id)}
-            onRestoreSelfNote={(id) => void handleRestoreSelfNote(id)}
-            onDeleteSelfNote={(id) => void handleDeleteSelfNote(id)}
-            onNavigate={navigateScreen}
-          />
-        )}
-
-        {activeScreen === 'self-notes' && (
-          <SelfNotesEditor
-            notes={selfNotes}
-            activeNoteId={activeSelfNoteId}
-            isOnline={isOnline}
-            t={t}
-            soundEnabled={settings.soundEnabled}
-            onToggleSound={() =>
-              updateSettings({ soundEnabled: !settings.soundEnabled })
-            }
-            onSelectNote={(id) => setActiveSelfNoteId(id)}
-            onCreateNote={() => void handleCreateSelfNote()}
-            onSaveNote={handleSaveSelfNote}
-            onDeleteNote={handleDeleteSelfNote}
-            onReadNote={(id) => handleReadSelfNote(id)}
-            onBackToNotes={() => {
-              setNotesInitialSubView('mynotes');
-              setActiveScreen('notes');
-            }}
-          />
-        )}
-
-        {activeScreen === 'note-reader' && (
-          <NoteReaderView
-            note={
-              selfNotes.find((n) => n.id === activeSelfNoteId) ||
-              selfNotes[0] ||
-              null
-            }
-            untitledLabel={t.editor.untitled}
-            onBackToLibrary={() => {
-              setNotesInitialSubView('mynotes');
-              setActiveScreen('notes');
-            }}
-            onEditNote={(id) => void handleOpenSelfNote(id)}
-            onToggleFavorite={(id) => void handleToggleFavoriteNote(id)}
-          />
-        )}
-
-        {activeScreen === 'contact' && (
-          <ContactScreen
-            siteData={siteData}
-            t={t}
-            onFeedbackSound={() =>
-              playSubtleFeedbackTone('save', settings.soundEnabled)
-            }
-          />
-        )}
-
-        {activeScreen === 'settings' && (
-          <SettingsScreen
-            settings={settings}
-            onUpdateSettings={updateSettings}
-            t={t}
-            isOnline={isOnline}
-            isSyncing={isSyncingNotes}
-            pendingSyncCount={pendingSyncCount}
-            syncError={syncError}
-            onSyncPendingNow={() => void syncPendingNotes()}
-            onOpenAdmin={() => openAdminTab('coaching')}
-          />
-        )}
-      </AppShell>
+          {activeScreen === 'settings' && (
+            <SettingsScreen
+              settings={settings}
+              onUpdateSettings={updateSettings}
+              t={t}
+              siteData={siteData}
+              studentSession={studentSession}
+              onStudentUpdated={handleStudentProfileUpdated}
+              onSessionUpdated={handleSessionUpdated}
+              onLogout={() => void handleStudentLogout()}
+              isOnline={isOnline}
+              isSyncing={isSyncingNotes}
+              pendingSyncCount={pendingSyncCount}
+              syncError={syncError}
+              onSyncPendingNow={() => void syncPendingNotes()}
+              isAdminUnlocked={isAdminUnlocked}
+              onOpenAdmin={(tab) => openAdminTab(tab || 'coaching')}
+            />
+          )}
+        </AppShell>
+      )}
 
       <OfflineIndicator />
 
@@ -537,6 +698,7 @@ export default function App() {
         initialTab={adminInitialTab}
         onClose={() => setAdminOpen(false)}
         onSiteUpdated={loadSiteData}
+        onAdminSessionChange={setIsAdminUnlocked}
       />
     </MotionConfig>
   );
