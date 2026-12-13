@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   FileText,
@@ -6,43 +6,62 @@ import {
   PenLine,
   Plus,
   Search,
-  Trash2,
   X,
 } from 'lucide-react';
 import type { GalleryItem, SiteData } from '../../types/coaching';
 import type { TranslationBundle } from '../../i18n/translations';
 import type { SelfNoteDocument } from '../../utils/selfNotesLogic';
-import {
-  formatDisplayDate,
-  normalizeSafeMediaOrExternalUrl,
-} from '../../utils/coachingLogic';
+import { normalizeSafeMediaOrExternalUrl } from '../../utils/coachingLogic';
 import { filterAndSortPdfs } from '../../utils/studyFilters';
 import { ResilientImage } from '../ResilientImage';
+import { SavedCopiesLibrary } from '../notes/SavedCopiesLibrary';
 
 interface NotesScreenProps {
   siteData: SiteData;
   selfNotes: SelfNoteDocument[];
   t: TranslationBundle;
+  initialSubView?: NotesSubView;
   onOpenSelfNote: (noteId?: string) => void;
+  onReadSelfNote: (noteId: string) => void;
   onCreateNewSelfNote: () => void;
+  onToggleFavoriteNote: (noteId: string) => void;
+  onRenameSelfNote: (noteId: string, newTitle: string) => void;
+  onDuplicateSelfNote: (noteId: string) => void;
+  onTrashSelfNote: (noteId: string) => void;
+  onRestoreSelfNote: (noteId: string) => void;
   onDeleteSelfNote: (noteId: string) => void;
   onNavigate?: (screen: any) => void;
 }
 
-type NotesSubView = 'menu' | 'pdf' | 'photo' | 'mynotes';
+export type NotesSubView = 'menu' | 'pdf' | 'photo' | 'mynotes';
 
 export function NotesScreen({
   siteData,
   selfNotes,
   t,
+  initialSubView = 'menu',
   onOpenSelfNote,
+  onReadSelfNote,
   onCreateNewSelfNote,
+  onToggleFavoriteNote,
+  onRenameSelfNote,
+  onDuplicateSelfNote,
+  onTrashSelfNote,
+  onRestoreSelfNote,
   onDeleteSelfNote,
 }: NotesScreenProps) {
-  const [subView, setSubView] = useState<NotesSubView>('menu');
+  const [subView, setSubView] = useState<NotesSubView>(initialSubView);
   const [searchQuery, setSearchQuery] = useState('');
   const [activePhoto, setActivePhoto] = useState<GalleryItem | null>(null);
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSubView(initialSubView);
+  }, [initialSubView]);
+
+  const activeCopiesCount = useMemo(
+    () => selfNotes.filter((n) => !n.isTrashed).length,
+    [selfNotes],
+  );
 
   const pdfItems = useMemo(
     () => filterAndSortPdfs(siteData.gallery || [], siteData.learningHub || [], searchQuery, false),
@@ -58,7 +77,7 @@ export function NotesScreen({
 
   return (
     <div className="min-h-screen bg-[#09142A] text-white flex flex-col justify-between selection:bg-blue-600/30 pb-20">
-      <div className="max-w-4xl mx-auto w-full px-4 sm:px-6 py-8 space-y-8">
+      <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-8 space-y-8">
         
         {/* Header with Back button when inside sub-views */}
         <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-white/10">
@@ -77,13 +96,13 @@ export function NotesScreen({
               {subView === 'menu' && t.notes.title}
               {subView === 'pdf' && 'PDF Notes & Handouts'}
               {subView === 'photo' && 'Photo Notes & Board Diagrams'}
-              {subView === 'mynotes' && 'My Saved Notes'}
+              {subView === 'mynotes' && 'Saved Copies Library'}
             </h1>
             <p className="text-sm text-blue-300">
               {subView === 'menu' && t.notes.subtitle}
               {subView === 'pdf' && 'Browse and read coaching PDF study materials'}
               {subView === 'photo' && 'Inspect classroom board captures and study photos'}
-              {subView === 'mynotes' && 'View, open, and edit your personal created notes'}
+              {subView === 'mynotes' && 'Search, organize, read, duplicate, and edit your digital copies'}
             </p>
           </div>
         </header>
@@ -132,7 +151,7 @@ export function NotesScreen({
               </div>
               <div className="space-y-1">
                 <h2 className="font-display text-lg font-bold text-white">My Notes</h2>
-                <p className="text-xs text-slate-300">{selfNotes.length} saved notes (Open & Edit)</p>
+                <p className="text-xs text-slate-300">{activeCopiesCount} saved copies (Open, Read & Edit)</p>
               </div>
             </button>
 
@@ -147,7 +166,7 @@ export function NotesScreen({
               </div>
               <div className="space-y-1">
                 <h2 className="font-display text-lg font-bold text-white">Create Notes</h2>
-                <p className="text-xs text-slate-300">Open digital notebook to write new note</p>
+                <p className="text-xs text-slate-300">Open digital notebook to write new copy</p>
               </div>
             </button>
           </div>
@@ -236,76 +255,22 @@ export function NotesScreen({
           </div>
         )}
 
-        {/* 4. My Notes Sub-View (List of saved self notes that can be opened and edited) */}
+        {/* 4. My Notes / Saved Copies Sub-View */}
         {subView === 'mynotes' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-lg font-bold text-white">Your Saved Notes</h2>
-              <button
-                type="button"
-                onClick={onCreateNewSelfNote}
-                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Create New Note</span>
-              </button>
-            </div>
-
-            {selfNotes.length === 0 ? (
-              <div className="rounded-2xl border border-white/10 bg-[#122245] p-8 text-center space-y-3">
-                <p className="text-sm text-slate-300">No saved notes found. Click below to create your first note.</p>
-                <button
-                  type="button"
-                  onClick={onCreateNewSelfNote}
-                  className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-blue-600 text-white text-xs font-semibold"
-                >
-                  <PenLine className="w-4 h-4" />
-                  <span>Create Note</span>
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {selfNotes.map((note) => {
-                  const previewText = note.content.trim().slice(0, 100);
-                  return (
-                    <article key={note.id} className="rounded-2xl border border-white/10 bg-[#122245] p-5 flex flex-col justify-between gap-4 shadow-md">
-                      <div>
-                        <div className="flex items-center gap-2 text-xs text-blue-300">
-                          <span className="tabular-nums">{formatDisplayDate(note.updatedAt)}</span>
-                        </div>
-                        <h3 className="mt-1.5 font-display text-base font-bold text-white line-clamp-1">
-                          {note.title || t.editor.untitled}
-                        </h3>
-                        <p className="mt-1 text-xs leading-relaxed text-slate-300 line-clamp-2 min-h-[2rem]">
-                          {previewText || t.editor.canvasPlaceholder}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/10">
-                        <button
-                          type="button"
-                          onClick={() => onOpenSelfNote(note.id)}
-                          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 cursor-pointer"
-                        >
-                          <PenLine className="w-3.5 h-3.5" />
-                          <span>Open & Edit</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setPendingDeleteId(note.id)}
-                          aria-label={`Delete note ${note.title || t.editor.untitled}`}
-                          className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-950/30 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          <SavedCopiesLibrary
+            notes={selfNotes}
+            untitledLabel={t.editor.untitled}
+            placeholderPreview={t.editor.canvasPlaceholder}
+            onCreateNewCopy={onCreateNewSelfNote}
+            onOpenCopy={(id) => onOpenSelfNote(id)}
+            onReadCopy={(id) => onReadSelfNote(id)}
+            onToggleFavorite={onToggleFavoriteNote}
+            onRenameCopy={onRenameSelfNote}
+            onDuplicateCopy={onDuplicateSelfNote}
+            onTrashCopy={onTrashSelfNote}
+            onRestoreCopy={onRestoreSelfNote}
+            onDeleteForever={onDeleteSelfNote}
+          />
         )}
 
       </div>
@@ -322,39 +287,6 @@ export function NotesScreen({
             </div>
             <div className="p-4 flex-1 flex items-center justify-center bg-slate-950">
               <img src={normalizeSafeMediaOrExternalUrl(activePhoto.mediaUrl)} alt={activePhoto.title} className="max-h-[75vh] w-auto object-contain rounded-lg" />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Confirmation Modal */}
-      {pendingDeleteId && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setPendingDeleteId(null)}>
-          <div role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#122245] p-6 space-y-4 shadow-xl text-white">
-            <h3 className="font-display text-lg font-bold text-white">
-              {t.notes.confirmDeleteTitle}
-            </h3>
-            <p className="text-sm text-slate-300">
-              {t.notes.confirmDeleteBody}
-            </p>
-            <div className="flex items-center justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setPendingDeleteId(null)}
-                className="h-10 px-4 rounded-xl border border-white/20 text-xs font-semibold text-white cursor-pointer"
-              >
-                {t.notes.cancel}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteSelfNote(pendingDeleteId);
-                  setPendingDeleteId(null);
-                }}
-                className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
-              >
-                {t.notes.deleteNote}
-              </button>
             </div>
           </div>
         </div>

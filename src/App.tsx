@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { AdminPanel, type AdminTab } from './components/AdminPanel';
 import { AppShell, type AppScreen } from './components/layout/AppShell';
+import { NoteReaderView } from './components/notes/NoteReaderView';
 import { SelfNotesEditor } from './components/notes/SelfNotesEditor';
 import { OfflineIndicator } from './components/pwa/OfflineIndicator';
 import { AboutScreen } from './components/screens/AboutScreen';
 import { ContactScreen } from './components/screens/ContactScreen';
 import { HomeScreen } from './components/screens/HomeScreen';
-import { NotesScreen } from './components/screens/NotesScreen';
+import { NotesScreen, type NotesSubView } from './components/screens/NotesScreen';
 import { PdfScreen } from './components/screens/PdfScreen';
 import { SettingsScreen } from './components/screens/SettingsScreen';
 import { UpdatesScreen } from './components/screens/UpdatesScreen';
@@ -47,7 +48,9 @@ import {
 } from './utils/offlineCache';
 import { DEFAULT_SITE_DATA } from './utils/seedData';
 import {
+  clearLocalDraftSnapshot,
   createEmptySelfNote,
+  makeNoteId,
   type SelfNoteDocument,
 } from './utils/selfNotesLogic';
 
@@ -63,6 +66,8 @@ export default function App() {
   const [revealDone, setRevealDone] = useState(false);
 
   const [activeScreen, setActiveScreen] = useState<AppScreen>('home');
+  const [notesInitialSubView, setNotesInitialSubView] =
+    useState<NotesSubView>('menu');
   const [selfNotes, setSelfNotes] = useState<SelfNoteDocument[]>([]);
   const [activeSelfNoteId, setActiveSelfNoteId] = useState('');
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
@@ -102,6 +107,9 @@ export default function App() {
   const navigateScreen = useCallback(
     (screen: AppScreen) => {
       playSubtleFeedbackTone('navigate', settings.soundEnabled);
+      if (screen === 'notes') {
+        setNotesInitialSubView('menu');
+      }
       setActiveScreen(screen);
       if (typeof window !== 'undefined') {
         window.scrollTo({ top: 0, behavior: 'auto' });
@@ -240,14 +248,23 @@ export default function App() {
         navigateScreen('self-notes');
         return;
       }
-      if (selfNotes.length > 0) {
-        setActiveSelfNoteId(selfNotes[0].id);
+      const activePool = selfNotes.filter((n) => !n.isTrashed);
+      if (activePool.length > 0) {
+        setActiveSelfNoteId(activePool[0].id);
         navigateScreen('self-notes');
         return;
       }
       await handleCreateSelfNote();
     },
     [handleCreateSelfNote, navigateScreen, selfNotes],
+  );
+
+  const handleReadSelfNote = useCallback(
+    (noteId: string) => {
+      setActiveSelfNoteId(noteId);
+      navigateScreen('note-reader');
+    },
+    [navigateScreen],
   );
 
   const handleSaveSelfNote = useCallback(
@@ -273,16 +290,89 @@ export default function App() {
     [isOnline, settings.soundEnabled],
   );
 
+  const handleToggleFavoriteNote = useCallback(
+    async (noteId: string) => {
+      const target = selfNotes.find((n) => n.id === noteId);
+      if (!target) return;
+      await handleSaveSelfNote({
+        ...target,
+        isFavorite: !target.isFavorite,
+      });
+    },
+    [handleSaveSelfNote, selfNotes],
+  );
+
+  const handleRenameSelfNote = useCallback(
+    async (noteId: string, newTitle: string) => {
+      const target = selfNotes.find((n) => n.id === noteId);
+      if (!target) return;
+      await handleSaveSelfNote({
+        ...target,
+        title: newTitle.trim() || t.editor.untitled,
+      });
+    },
+    [handleSaveSelfNote, selfNotes, t.editor.untitled],
+  );
+
+  const handleDuplicateSelfNote = useCallback(
+    async (noteId: string) => {
+      const target = selfNotes.find((n) => n.id === noteId);
+      if (!target) return;
+      const now = new Date().toISOString();
+      const copy: SelfNoteDocument = {
+        ...JSON.parse(JSON.stringify(target)),
+        id: makeNoteId('sn'),
+        title: `${target.title || t.editor.untitled} (Copy)`,
+        createdAt: now,
+        updatedAt: now,
+        isFavorite: false,
+        isTrashed: false,
+        trashedAt: undefined,
+        syncStatus: 'pending',
+      };
+      await handleSaveSelfNote(copy);
+    },
+    [handleSaveSelfNote, selfNotes, t.editor.untitled],
+  );
+
+  const handleTrashSelfNote = useCallback(
+    async (noteId: string) => {
+      const target = selfNotes.find((n) => n.id === noteId);
+      if (!target) return;
+      await handleSaveSelfNote({
+        ...target,
+        isTrashed: true,
+        trashedAt: new Date().toISOString(),
+      });
+    },
+    [handleSaveSelfNote, selfNotes],
+  );
+
+  const handleRestoreSelfNote = useCallback(
+    async (noteId: string) => {
+      const target = selfNotes.find((n) => n.id === noteId);
+      if (!target) return;
+      await handleSaveSelfNote({
+        ...target,
+        isTrashed: false,
+        trashedAt: undefined,
+      });
+    },
+    [handleSaveSelfNote, selfNotes],
+  );
+
   const handleDeleteSelfNote = useCallback(
     async (noteId: string) => {
+      clearLocalDraftSnapshot(noteId);
       const queue = await deleteSelfNoteLocallyAndQueue(noteId);
       setSelfNotes((prev) => {
         const remaining = prev.filter((n) => n.id !== noteId);
-        if (activeScreen === 'self-notes') {
+        if (activeScreen === 'self-notes' || activeScreen === 'note-reader') {
           if (remaining.length > 0) {
             setActiveSelfNoteId(remaining[0].id);
           } else {
             setActiveSelfNoteId('');
+            setNotesInitialSubView('mynotes');
             setActiveScreen('notes');
           }
         }
@@ -362,8 +452,15 @@ export default function App() {
             siteData={siteData}
             selfNotes={selfNotes}
             t={t}
+            initialSubView={notesInitialSubView}
             onOpenSelfNote={(id) => void handleOpenSelfNote(id)}
+            onReadSelfNote={(id) => handleReadSelfNote(id)}
             onCreateNewSelfNote={() => void handleCreateSelfNote()}
+            onToggleFavoriteNote={(id) => void handleToggleFavoriteNote(id)}
+            onRenameSelfNote={(id, title) => void handleRenameSelfNote(id, title)}
+            onDuplicateSelfNote={(id) => void handleDuplicateSelfNote(id)}
+            onTrashSelfNote={(id) => void handleTrashSelfNote(id)}
+            onRestoreSelfNote={(id) => void handleRestoreSelfNote(id)}
             onDeleteSelfNote={(id) => void handleDeleteSelfNote(id)}
             onNavigate={navigateScreen}
           />
@@ -375,11 +472,36 @@ export default function App() {
             activeNoteId={activeSelfNoteId}
             isOnline={isOnline}
             t={t}
+            soundEnabled={settings.soundEnabled}
+            onToggleSound={() =>
+              updateSettings({ soundEnabled: !settings.soundEnabled })
+            }
             onSelectNote={(id) => setActiveSelfNoteId(id)}
             onCreateNote={() => void handleCreateSelfNote()}
             onSaveNote={handleSaveSelfNote}
             onDeleteNote={handleDeleteSelfNote}
-            onBackToNotes={() => navigateScreen('notes')}
+            onReadNote={(id) => handleReadSelfNote(id)}
+            onBackToNotes={() => {
+              setNotesInitialSubView('mynotes');
+              setActiveScreen('notes');
+            }}
+          />
+        )}
+
+        {activeScreen === 'note-reader' && (
+          <NoteReaderView
+            note={
+              selfNotes.find((n) => n.id === activeSelfNoteId) ||
+              selfNotes[0] ||
+              null
+            }
+            untitledLabel={t.editor.untitled}
+            onBackToLibrary={() => {
+              setNotesInitialSubView('mynotes');
+              setActiveScreen('notes');
+            }}
+            onEditNote={(id) => void handleOpenSelfNote(id)}
+            onToggleFavorite={(id) => void handleToggleFavoriteNote(id)}
           />
         )}
 

@@ -27,6 +27,7 @@ export type AppScreen =
   | 'video'
   | 'pdf'
   | 'self-notes'
+  | 'note-reader'
   | 'contact';
 
 interface AppShellProps {
@@ -102,7 +103,8 @@ export function AppShell({
             {primaryLinks.map((item) => {
               const isCurrent =
                 activeScreen === item.id ||
-                (item.id === 'notes' && activeScreen === 'self-notes');
+                (item.id === 'notes' &&
+                  (activeScreen === 'self-notes' || activeScreen === 'note-reader'));
               return (
                 <button
                   key={item.id}
@@ -169,7 +171,7 @@ export function AppShell({
       {/* Main Content */}
       <main
         className={`flex-1 w-full ${
-          activeScreen === 'self-notes'
+          activeScreen === 'self-notes' || activeScreen === 'note-reader'
             ? ''
             : 'pb-20 md:pb-10'
         }`}
@@ -180,7 +182,7 @@ export function AppShell({
 
 
       {/* Compact Mobile Thumb Navigation Bar (56px high) */}
-      {activeScreen !== 'self-notes' && (
+      {activeScreen !== 'self-notes' && activeScreen !== 'note-reader' && (
         <nav
           aria-label="Mobile navigation"
           className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-[#09142A] backdrop-blur-md border-t border-blue-500/20 grid grid-cols-5"

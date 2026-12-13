@@ -775,6 +775,82 @@ STRICT RESPONSE RULES:
   app.post('/api/ai/stream', handleMissionAiStream);
   app.post('/api/ai/ask', handleMissionAiAsk);
 
+  // Server-side OCR route for Create Notes (+ OCR Scan Menu: English / Hindi / Both)
+  app.post('/api/ocr', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      mimeType?: string;
+      dataBase64?: string;
+      script?: 'english' | 'hindi' | 'both';
+    };
+
+    const mimeType = (body.mimeType || '').trim().toLowerCase();
+    const rawBase64 = (body.dataBase64 || '').trim();
+    const script =
+      body.script === 'hindi' || body.script === 'english' ? body.script : 'both';
+
+    if (!rawBase64) {
+      res.status(400).json({ error: 'Please select an image or PDF file to scan.' });
+      return;
+    }
+
+    const isSupportedMime =
+      mimeType.startsWith('image/') || mimeType === 'application/pdf';
+    if (!isSupportedMime) {
+      res.status(400).json({ error: 'Only image and PDF files are supported for OCR.' });
+      return;
+    }
+
+    const rawKey = process.env.GEMINI_API_KEY?.trim() || '';
+    if (!rawKey || rawKey === 'MY_GEMINI_API_KEY') {
+      res.status(503).json({
+        error: 'OCR requires GEMINI_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',')[1] : rawBase64;
+    const scriptInstruction =
+      script === 'hindi'
+        ? 'Transcribe all Hindi (Devanagari) text accurately, keeping original line breaks and structure.'
+        : script === 'english'
+          ? 'Transcribe all English text accurately, keeping original line breaks, punctuation, and numbering.'
+          : 'Transcribe all English and Hindi (Devanagari) text accurately, preserving bilingual lines, headings, and lists cleanly.';
+
+    const ai = new GoogleGenAI({
+      apiKey: rawKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType,
+                data: cleanBase64,
+              },
+            },
+            {
+              text: `Perform clean, exact OCR extraction on this document/image. ${scriptInstruction} Output ONLY the extracted text without markdown fences, introductions, or commentary.`,
+            },
+          ],
+        },
+      });
+
+      const text = (response.text || '').trim();
+      if (!text) {
+        res.status(422).json({ error: 'No readable text was detected in this file.' });
+        return;
+      }
+      res.json({ text });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'OCR scanning failed.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
   // Admin Login Verification
   app.post('/api/admin/login', (req: Request, res: Response) => {
     const { passcode } = req.body as { passcode?: string };

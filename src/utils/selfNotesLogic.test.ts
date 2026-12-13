@@ -1,14 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  autoFormatLiveDateToken,
   BASE_SHEET_MIN_HEIGHT_PX,
   BASE_SHEET_WIDTH_PX,
+  clampEditorZoom,
   clampZoom,
+  computeAccountingTotals,
   computeScaledBoxSize,
+  createEmptyAccountingBlock,
   createEmptySelfNote,
   createHistoryState,
+  cyclePageWidthMode,
+  editorZoomInStep,
+  editorZoomOutStep,
   enqueueSyncOperation,
+  extractNotePreviewAndSearchText,
+  formatIndianNumberOnBlur,
+  getDominantPageStyle,
   measureCanvasSheetSize,
+  parseRupeesToPaiseBigInt,
   pushHistorySnapshot,
   reconcileRemoteWithLocalNotes,
   stepRedo,
@@ -46,6 +57,98 @@ test('zoom helpers clamp between 50% and 200% and compute scaled outer container
   const scaled = computeScaledBoxSize(800, 1123, 1.5);
   assert.equal(scaled.scaledWidth, 1200);
   assert.equal(scaled.scaledHeight, 1685);
+});
+
+test('editor zoom clamps between 20% and 150% and width mode cycles 100% -> 135% -> 165%', () => {
+  assert.equal(clampEditorZoom(0.05), 0.2);
+  assert.equal(clampEditorZoom(2.5), 1.5);
+  assert.equal(editorZoomInStep(0.9), 1.0);
+  assert.equal(editorZoomOutStep(0.3), 0.2);
+
+  assert.equal(cyclePageWidthMode('100%'), '135%');
+  assert.equal(cyclePageWidthMode('135%'), '165%');
+  assert.equal(cyclePageWidthMode('165%'), '100%');
+});
+
+test('BigInt accounting calculations & Indian comma blur formatting preserve exact paise', () => {
+  assert.equal(parseRupeesToPaiseBigInt('1,23,456.75'), 12345675n);
+  assert.equal(parseRupeesToPaiseBigInt('5000000000000.50'), 500000000000050n);
+  assert.equal(formatIndianNumberOnBlur('123456'), '1,23,456.00');
+  assert.equal(formatIndianNumberOnBlur('12345678.5'), '1,23,45,678.50');
+
+  const journal = createEmptyAccountingBlock('journal');
+  journal.rows = [
+    { date: '02/03/2026', particulars: 'Cash A/c Dr.', lf: '1', debit: '125000', credit: '' },
+    { date: '', particulars: 'To Capital A/c', lf: '2', debit: '', credit: '1,25,000.00' },
+  ];
+  const totals = computeAccountingTotals(journal);
+  assert.equal(totals.balanced, true);
+  assert.equal(totals.drPaise, 12500000n);
+  assert.equal(totals.statusLabel, 'Dr. & Cr. Balanced');
+
+  const ledger = createEmptyAccountingBlock('ledger');
+  ledger.rows = [{ date: '', particulars: 'To Sales A/c', jf: '', amount: '5000' }];
+  ledger.rightRows = [{ date: '', particulars: 'By Rent A/c', jf: '', amount: '3500' }];
+  const ledgerTotals = computeAccountingTotals(ledger);
+  assert.equal(ledgerTotals.balanced, false);
+  assert.equal(ledgerTotals.diffPaise, 150000n);
+  assert.equal(ledgerTotals.statusLabel, 'Diff ₹ 1,500.00 Dr. higher');
+});
+
+test('autoFormatLiveDateToken formats dates step-by-step during typing', () => {
+  assert.deepEqual(autoFormatLiveDateToken('2 ', '2', true), {
+    startOffset: 0,
+    replacement: '02/',
+  });
+  assert.deepEqual(autoFormatLiveDateToken('02/3', '02/', true), {
+    startOffset: 0,
+    replacement: '02/03',
+  });
+  assert.deepEqual(autoFormatLiveDateToken('02/03 ', '02/03', true), {
+    startOffset: 0,
+    replacement: '02/03/',
+  });
+  assert.deepEqual(autoFormatLiveDateToken('02-03-2002', '02-03-200', true), {
+    startOffset: 0,
+    replacement: '02/03/2002',
+  });
+  assert.deepEqual(autoFormatLiveDateToken('02032002', '0203200', true), {
+    startOffset: 0,
+    replacement: '02/03/2002',
+  });
+
+  // Prose mode preserves text prefix
+  assert.deepEqual(
+    autoFormatLiveDateToken('Dated 02-03-2002', 'Dated 02-03-200', false),
+    {
+      startOffset: 6,
+      replacement: '02/03/2002',
+    },
+  );
+  // Deleting never triggers replacement
+  assert.equal(autoFormatLiveDateToken('02/0', '02/03', true), null);
+});
+
+test('extractNotePreviewAndSearchText & getDominantPageStyle inspect multi-page documents', () => {
+  const note = createEmptySelfNote('Accounts Ch1');
+  note.pages = [
+    {
+      id: 'p1',
+      pageStyle: 'hindi',
+      blocks: [
+        { id: 'b1', type: 'prose', html: '<div>Journal &amp; Ledger Notes</div>' },
+        {
+          ...createEmptyAccountingBlock('journal'),
+          rows: [{ date: '01/04/2026', particulars: 'Cash A/c Dr.', lf: '', debit: '500', credit: '' }],
+        },
+      ],
+      shapes: [],
+    },
+  ];
+  assert.equal(getDominantPageStyle(note), 'Hindi Page');
+  const preview = extractNotePreviewAndSearchText(note);
+  assert.ok(preview.includes('Journal & Ledger Notes'));
+  assert.ok(preview.includes('Cash A/c Dr.'));
 });
 
 test('undo and redo history stack steps cleanly and clears future on new edits', () => {
