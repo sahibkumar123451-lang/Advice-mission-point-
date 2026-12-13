@@ -41,45 +41,18 @@ export function cleanTeacherSummary(raw: string, fallback: string): string {
 
 export function getTimeOfDayGreeting(
   hour: number,
-  studentName: string,
   language: AppLanguage = 'en',
-): { primary: string; subtitle: string } {
-  const safeName = studentName.trim() || (language === 'hi' ? 'विद्यार्थी' : 'Student');
+): string {
   if (language === 'hi') {
-    if (hour >= 4 && hour < 12) {
-      return {
-        primary: `सुप्रभात, ${safeName}`,
-        subtitle: 'आज के अध्ययन और नोट्स के लिए शुभकामनाएँ।',
-      };
-    }
-    if (hour >= 12 && hour < 17) {
-      return {
-        primary: `नमस्कार, ${safeName}`,
-        subtitle: 'दोपहर के अभ्यास और रिवीजन में निरंतर बने रहें।',
-      };
-    }
-    return {
-      primary: `शुभ संध्या, ${safeName}`,
-      subtitle: 'शाम के अध्ययन सत्र और नोट्स रिवीजन के लिए तैयार रहें।',
-    };
+    if (hour >= 5 && hour < 12) return 'सुप्रभात (Good Morning)';
+    if (hour >= 12 && hour < 17) return 'नमस्कार (Good Afternoon)';
+    if (hour >= 17 && hour < 21) return 'शुभ संध्या (Good Evening)';
+    return 'शुभ रात्रि (Good Night)';
   }
-
-  if (hour >= 4 && hour < 12) {
-    return {
-      primary: `Good Morning, ${safeName}`,
-      subtitle: 'Ready for today’s classes, study notes, and revision.',
-    };
-  }
-  if (hour >= 12 && hour < 17) {
-    return {
-      primary: `Good Afternoon, ${safeName}`,
-      subtitle: 'Keep building concepts and practicing your notes.',
-    };
-  }
-  return {
-    primary: `Good Evening, ${safeName}`,
-    subtitle: 'Great time to review lessons and organize your notes.',
-  };
+  if (hour >= 5 && hour < 12) return 'Good Morning';
+  if (hour >= 12 && hour < 17) return 'Good Afternoon';
+  if (hour >= 17 && hour < 21) return 'Good Evening';
+  return 'Good Night';
 }
 
 export function HomeScreen({
@@ -97,10 +70,6 @@ export function HomeScreen({
     return () => window.clearInterval(timer);
   }, []);
 
-  const greeting = student
-    ? getTimeOfDayGreeting(currentHour, student.name, language)
-    : null;
-
   const whatsappUrl = normalizeWhatsAppUrl(siteData.socialLinks.whatsapp || '');
   const instagramUrl = normalizeExternalUrl(siteData.socialLinks.instagram || '');
   const facebookUrl = normalizeExternalUrl(siteData.socialLinks.facebook || '');
@@ -117,25 +86,36 @@ export function HomeScreen({
 
   return (
     <div className="min-h-screen bg-[var(--acc-bg)] text-[var(--acc-text)] flex flex-col justify-between selection:bg-[#38BDF8]/30 pb-20">
-      <div className="max-w-4xl mx-auto w-full px-4 sm:px-6 py-5 space-y-5 sm:space-y-6">
-        {/* Personalized Real-Time Greeting Card */}
-        {greeting && student && (
-          <section
-            aria-label="Student Greeting"
-            className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] px-4 py-3.5 sm:px-5 sm:py-4 shadow-md flex items-center justify-between gap-3"
-          >
-            <div className="min-w-0 space-y-0.5">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--acc-accent)] uppercase tracking-wider">
-                <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{student.studentId}</span>
-                {student.classLevel ? <span>· {student.classLevel}</span> : null}
+      <div className="max-w-4xl mx-auto w-full px-4 sm:px-6 py-5 space-y-4 sm:space-y-5">
+        {/* Clean & Compact Student Welcome Section */}
+        {student && (
+          <section aria-label="Student Welcome" className="py-1 space-y-1.5">
+            <div className="text-[10px] font-bold text-[var(--acc-accent)] uppercase tracking-widest">
+              WELCOME
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-full overflow-hidden border-2 border-[#38BDF8]/60 bg-[var(--acc-card)] shadow-md shrink-0 flex items-center justify-center">
+                {student.photoUrl ? (
+                  <ResilientImage
+                    src={student.photoUrl}
+                    alt={student.name}
+                    className="w-full h-full object-cover"
+                    fallbackLabel={student.name}
+                  />
+                ) : (
+                  <span className="text-xl font-bold text-[#38BDF8]">
+                    {student.name.charAt(0).toUpperCase()}
+                  </span>
+                )}
               </div>
-              <h1 className="font-display text-lg sm:text-xl font-extrabold text-[var(--acc-text)] truncate">
-                {greeting.primary}
-              </h1>
-              <p className="text-xs text-[var(--acc-muted)] line-clamp-1">
-                {greeting.subtitle}
-              </p>
+              <div className="min-w-0 space-y-0.5">
+                <h1 className="font-display text-base sm:text-lg font-extrabold text-[var(--acc-text)] truncate">
+                  {student.name}
+                </h1>
+                <p className="text-xs sm:text-sm font-semibold text-[var(--acc-accent)]">
+                  {getTimeOfDayGreeting(currentHour, language)}
+                </p>
+              </div>
             </div>
           </section>
         )}
