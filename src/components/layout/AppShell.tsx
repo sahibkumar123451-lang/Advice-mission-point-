@@ -164,8 +164,12 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Thin subtle sync line when cloud/local sync is actively processing */}
-        {isSyncing ? <GreyMovingLineLoader /> : null}
+        {/* Thin subtle sync line positioned absolutely so it never shifts page height */}
+        {isSyncing && activeScreen !== 'self-notes' && activeScreen !== 'note-reader' ? (
+          <div className="absolute bottom-0 left-0 right-0 pointer-events-none">
+            <GreyMovingLineLoader />
+          </div>
+        ) : null}
       </header>
 
       {/* Main Content */}

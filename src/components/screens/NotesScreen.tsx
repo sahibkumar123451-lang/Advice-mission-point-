@@ -292,13 +292,13 @@ export function NotesScreen({
         </div>
       )}
 
-      {/* Footer: Coaching name and Developer Hariom Kumar only */}
+      {/* Footer: Coaching name and Developer The Nave Blue only */}
       <footer className="mt-12 border-t border-white/10 bg-[#070F22] py-6 text-center space-y-1.5">
         <p className="font-display text-sm font-bold text-white tracking-tight">
           Advice Coaching Classes
         </p>
         <p className="text-xs text-blue-300 font-medium">
-          Developer: <span className="text-white font-semibold">Hariom Kumar</span>
+          Developed by <span className="text-white font-semibold">The Nave Blue</span>
         </p>
       </footer>
     </div>

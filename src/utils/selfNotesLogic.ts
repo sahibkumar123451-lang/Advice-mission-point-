@@ -117,7 +117,7 @@ export interface SyncQueueEntry {
 
 export const BASE_SHEET_WIDTH_PX = 794;
 export const BASE_SHEET_MIN_HEIGHT_PX = 1123;
-export const PAGE_MIN_HEIGHT_PX = 720;
+export const PAGE_MIN_HEIGHT_PX = 680;
 export const MAX_NOTE_PAGES = 50;
 export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 2.0;
@@ -196,64 +196,66 @@ export function createDefaultAccountingRows(
 ): { rows: AccountingRowRecord[]; rightRows?: AccountingRowRecord[]; title?: string } {
   if (formatType === 'journal') {
     return {
-      title: 'Journal Entries',
-      rows: [
-        { date: '', particulars: '', lf: '', debit: '', credit: '' },
-        { date: '', particulars: '', lf: '', debit: '', credit: '' },
-      ],
+      title: 'Journal Entry',
+      rows: Array.from({ length: 5 }, () => ({
+        date: '',
+        particulars: '',
+        lf: '',
+        debit: '',
+        credit: '',
+      })),
     };
   }
   if (formatType === 'ledger') {
     return {
       title: 'Cash A/c',
-      rows: [
-        { date: '', particulars: 'To ', jf: '', amount: '' },
-        { date: '', particulars: 'To ', jf: '', amount: '' },
-      ],
-      rightRows: [
-        { date: '', particulars: 'By ', jf: '', amount: '' },
-        { date: '', particulars: 'By ', jf: '', amount: '' },
-      ],
+      rows: Array.from({ length: 4 }, () => ({
+        date: '',
+        particulars: 'To ',
+        jf: '',
+        amount: '',
+      })),
+      rightRows: Array.from({ length: 4 }, () => ({
+        date: '',
+        particulars: 'By ',
+        jf: '',
+        amount: '',
+      })),
     };
   }
   if (formatType === 'cash_book') {
     return {
-      title: 'Single Column Cash Book',
-      rows: [
-        {
-          drDate: '',
-          receipts: 'To ',
-          drAmount: '',
-          crDate: '',
-          payments: 'By ',
-          crAmount: '',
-        },
-        {
-          drDate: '',
-          receipts: 'To ',
-          drAmount: '',
-          crDate: '',
-          payments: 'By ',
-          crAmount: '',
-        },
-      ],
+      title: 'Cash Book',
+      rows: Array.from({ length: 4 }, () => ({
+        drDate: '',
+        receipts: 'To ',
+        drAmount: '',
+        crDate: '',
+        payments: 'By ',
+        crAmount: '',
+      })),
     };
   }
   if (formatType === 'trial_balance') {
     return {
       title: 'Trial Balance',
-      rows: [
-        { sno: '1', accountName: '', lf: '', debit: '', credit: '' },
-        { sno: '2', accountName: '', lf: '', debit: '', credit: '' },
-      ],
+      rows: Array.from({ length: 4 }, (_, idx) => ({
+        sno: String(idx + 1),
+        accountName: '',
+        lf: '',
+        debit: '',
+        credit: '',
+      })),
     };
   }
   return {
     title: 'Balance Sheet',
-    rows: [
-      { liabilities: '', liabAmount: '', assets: '', assetAmount: '' },
-      { liabilities: '', liabAmount: '', assets: '', assetAmount: '' },
-    ],
+    rows: Array.from({ length: 4 }, () => ({
+      liabilities: '',
+      liabAmount: '',
+      assets: '',
+      assetAmount: '',
+    })),
   };
 }
 
@@ -394,9 +396,9 @@ export function zoomOutStep(currentZoom: number): number {
 }
 
 export function getBaseWidthPxForMode(mode: PageWidthMode): number {
-  if (mode === '135%') return Math.round(BASE_SHEET_WIDTH_PX * 1.35);
-  if (mode === '165%') return Math.round(BASE_SHEET_WIDTH_PX * 1.65);
-  return BASE_SHEET_WIDTH_PX;
+  if (mode === '135%') return 1160;
+  if (mode === '165%') return 1420;
+  return 860;
 }
 
 export function cyclePageWidthMode(current: PageWidthMode): PageWidthMode {

@@ -15,7 +15,7 @@ export const TRANSLATIONS = {
   en: {
     brandName: 'Advice Coaching Classes',
     brandShort: 'Advice Class',
-    tagline: 'TO Struggle, Take Success',
+    tagline: 'To Struggle, Take Success',
     nav: {
       home: 'Home',
       notes: 'Notes',
@@ -214,7 +214,7 @@ export const TRANSLATIONS = {
   hi: {
     brandName: 'एडवाइस कोचिंग क्लासेस',
     brandShort: 'एडवाइस क्लास',
-    tagline: 'TO Struggle, Take Success',
+    tagline: 'To Struggle, Take Success',
     nav: {
       home: 'होम',
       notes: 'नोट्स',

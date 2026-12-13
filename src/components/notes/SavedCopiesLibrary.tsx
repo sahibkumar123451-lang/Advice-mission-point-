@@ -247,7 +247,6 @@ export function SavedCopiesLibrary({
             const preview = extractNotePreviewAndSearchText(note);
             const subjectLabel = (note.subject || 'General').trim();
             const notebookLabel = (note.notebook || 'General').trim();
-            const pageCount = Array.isArray(note.pages) ? note.pages.length : 1;
 
             return (
               <article
@@ -255,23 +254,18 @@ export function SavedCopiesLibrary({
                 className="rounded-2xl border border-white/10 bg-[#122245] p-5 flex flex-col justify-between gap-3.5 shadow-lg hover:border-blue-500/40 transition-colors"
               >
                 <div className="space-y-2">
-                  {/* Top Title + Style Badge + Favorite Star */}
+                  {/* Top Title + Style Label + Favorite Star */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center flex-wrap gap-1.5">
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${
-                            pageStyleLabel === 'Hindi Page'
-                              ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                              : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
-                          }`}
-                        >
-                          {pageStyleLabel}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-white/5 text-slate-300 border border-white/10 tabular-nums">
-                          {pageCount} {pageCount === 1 ? 'Page' : 'Pages'}
-                        </span>
-                      </div>
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${
+                          pageStyleLabel === 'Hindi Page'
+                            ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                            : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
+                        }`}
+                      >
+                        {pageStyleLabel}
+                      </span>
 
                       <h3 className="font-display text-base font-bold text-white line-clamp-1">
                         {note.title || untitledLabel}

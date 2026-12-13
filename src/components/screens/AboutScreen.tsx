@@ -1,144 +1,544 @@
-import { BookOpen, Clock, GraduationCap, MapPin } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  Award,
+  BookOpen,
+  CheckCircle,
+  Compass,
+  Facebook,
+  GraduationCap,
+  Instagram,
+  Mail,
+  MapPin,
+  MessageCircle,
+  Sparkles,
+  Target,
+  UserCheck,
+  Youtube,
+} from 'lucide-react';
 import type { SiteData } from '../../types/coaching';
 import type { TranslationBundle } from '../../i18n/translations';
+import { normalizeExternalUrl, normalizeWhatsAppUrl } from '../../utils/coachingLogic';
 import { ResilientImage } from '../ResilientImage';
-import { cleanTeacherSummary } from './HomeScreen';
 
 interface AboutScreenProps {
   siteData: SiteData;
   t: TranslationBundle;
 }
 
-export function AboutScreen({ siteData, t }: AboutScreenProps) {
-  const teacherPhoto = siteData.teacher.photoUrl?.trim() || '';
-  const cleanedAbout = (siteData.coaching.aboutDescription || '')
-    .replace(/[━🌟📚❤️🎯📖✨🚀✅💡💎🔹🌺👉🏿🎓]+/gu, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+type AboutSectionKey =
+  | 'about_us'
+  | 'our_vision'
+  | 'teaching_approach'
+  | 'why_choose_us'
+  | 'meet_teacher'
+  | 'our_motto'
+  | 'contact_location'
+  | null;
 
-  const cleanedSkills = (siteData.teacher.skills || [])
-    .map((s) => s.replace(/[━🌟📚❤️🎯📖✨🚀✅💡💎🔹🌺👉🏿🎓]+/gu, '').trim())
-    .filter((s) => s.length > 4 && !s.startsWith('TEACHING SKILLS'));
+export function AboutScreen({ siteData }: AboutScreenProps) {
+  const [activeSection, setActiveSection] = useState<AboutSectionKey>(null);
+
+  const teacherPhoto = siteData.teacher.photoUrl?.trim() || '';
+  const mapsUrl = normalizeExternalUrl(
+    siteData.coaching.googleMapsUrl ||
+      'https://www.google.com/maps/search/?api=1&query=Ramauli+Darbhanga',
+  );
+  const phoneVal = siteData.coaching.phone?.trim() || '';
+
+  const whatsappUrl = normalizeWhatsAppUrl(siteData.socialLinks.whatsapp || '');
+  const instagramUrl = normalizeExternalUrl(siteData.socialLinks.instagram || '');
+  const facebookUrl = normalizeExternalUrl(siteData.socialLinks.facebook || '');
+  const youtubeUrl = normalizeExternalUrl(siteData.socialLinks.youtube || '');
+  const emailUrl = siteData.coaching.email ? `mailto:${siteData.coaching.email}` : '';
+
+  const cardsList = [
+    {
+      id: 'about_us' as AboutSectionKey,
+      title: 'About Us',
+      subtitle: 'Introduction & Overview',
+      icon: BookOpen,
+      color: 'from-blue-600/20 to-blue-900/20 text-sky-400',
+    },
+    {
+      id: 'our_vision' as AboutSectionKey,
+      title: 'Our Vision',
+      subtitle: 'Core Mission & Goals',
+      icon: Target,
+      color: 'from-teal-600/20 to-teal-900/20 text-teal-400',
+    },
+    {
+      id: 'teaching_approach' as AboutSectionKey,
+      title: 'Teaching Approach',
+      subtitle: 'How We Educate',
+      icon: Compass,
+      color: 'from-indigo-600/20 to-indigo-900/20 text-indigo-400',
+    },
+    {
+      id: 'why_choose_us' as AboutSectionKey,
+      title: 'Why Choose Us',
+      subtitle: 'Key Strengths',
+      icon: CheckCircle,
+      color: 'from-emerald-600/20 to-emerald-900/20 text-emerald-400',
+    },
+    {
+      id: 'meet_teacher' as AboutSectionKey,
+      title: 'Meet Our Teacher',
+      subtitle: 'Surendra Sir',
+      icon: GraduationCap,
+      color: 'from-amber-600/20 to-amber-900/20 text-amber-400',
+    },
+    {
+      id: 'our_motto' as AboutSectionKey,
+      title: 'Our Motto',
+      subtitle: 'To Struggle, Take Success',
+      icon: Sparkles,
+      color: 'from-purple-600/20 to-purple-900/20 text-purple-400',
+    },
+    {
+      id: 'contact_location' as AboutSectionKey,
+      title: 'Contact & Location',
+      subtitle: 'Address & Maps',
+      icon: MapPin,
+      color: 'from-rose-600/20 to-rose-900/20 text-rose-400',
+    },
+  ];
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      <header className="space-y-2">
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F1E3D] dark:text-white text-balance">
-          {t.about.title}
-        </h1>
-        <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400">
-          {t.about.subtitle}
-        </p>
-      </header>
+    <div className="min-h-screen bg-[#09142A] text-white flex flex-col justify-between selection:bg-[#38BDF8]/30 pb-20">
+      <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 space-y-6">
 
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B162C] p-6 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-        <div className="md:col-span-4">
-          <div className="aspect-[4/5] max-w-[240px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900">
-            {teacherPhoto ? (
-              <ResilientImage
-                src={teacherPhoto}
-                alt={t.home.teacherName}
-                className="w-full h-full object-cover"
-                fallbackLabel={t.home.teacherName}
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center">
-                <GraduationCap className="w-10 h-10 text-[#1D4ED8]" aria-hidden="true" />
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="md:col-span-8 space-y-4">
-          <div>
-            <h2 className="font-display text-xl sm:text-2xl font-bold text-[#0F1E3D] dark:text-white">
-              {t.home.teacherName}
-            </h2>
-            <p className="text-sm text-[#0D9488] dark:text-teal-400 font-medium mt-0.5">
-              {siteData.teacher.roleTitle || 'Founder & Teacher'}
-            </p>
-          </div>
-
-          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800 text-sm">
-            <div>
-              <dt className="text-xs text-slate-500 dark:text-slate-400">
-                {t.about.qualificationsLabel}
-              </dt>
-              <dd className="font-semibold text-[#0F1E3D] dark:text-white mt-0.5">
-                {t.home.teacherQualifications}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-slate-500 dark:text-slate-400">
-                {t.about.experienceLabel}
-              </dt>
-              <dd className="font-semibold text-[#0F1E3D] dark:text-white mt-0.5">
-                {t.home.teacherExperience}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-slate-500 dark:text-slate-400">
-                {t.about.classesLabel}
-              </dt>
-              <dd className="font-semibold text-[#0F1E3D] dark:text-white mt-0.5">
-                {t.home.classRangeValue}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-slate-500 dark:text-slate-400">
-                {t.about.subjectsLabel}
-              </dt>
-              <dd className="font-semibold text-[#0F1E3D] dark:text-white mt-0.5">
-                {t.home.subjectFocusValue}
-              </dd>
-            </div>
-          </dl>
-
-          <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-            {cleanTeacherSummary(siteData.teacher.introduction || '', t.home.teacherDefaultBio)}
-          </p>
-        </div>
-      </section>
-
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B162C] p-6 sm:p-8 space-y-4">
-        <h2 className="font-display text-lg font-bold text-[#0F1E3D] dark:text-white flex items-center gap-2">
-          <BookOpen className="w-5 h-5 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
-          <span>{t.about.visionHeading}</span>
-        </h2>
-        <div className="text-sm leading-relaxed text-slate-700 dark:text-slate-300 whitespace-pre-line">
-          {cleanedAbout || t.home.heroSummary}
-        </div>
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-6 text-xs text-slate-600 dark:text-slate-400">
-          <span className="inline-flex items-center gap-1.5">
-            <MapPin className="w-4 h-4 text-[#0D9488]" aria-hidden="true" />
-            <span>{siteData.coaching.address || t.home.locationValue}</span>
-          </span>
-          {siteData.coaching.officeHours ? (
-            <span className="inline-flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
-              <span>{siteData.coaching.officeHours}</span>
+        {/* DETAIL VIEW HEADER & BACK BUTTON */}
+        {activeSection !== null && (
+          <div className="flex items-center gap-3 pb-4 border-b border-white/10">
+            <button
+              type="button"
+              onClick={() => setActiveSection(null)}
+              aria-label="Back to About menu"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#122245] hover:bg-[#1b3164] border border-white/15 text-xs font-semibold text-sky-400 cursor-pointer transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+            <span className="text-xs font-medium text-slate-400 uppercase tracking-wider">
+              About Section Details
             </span>
-          ) : null}
-        </div>
-      </section>
+          </div>
+        )}
 
-      {cleanedSkills.length > 0 && (
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B162C] p-6 sm:p-8 space-y-4">
-          <h2 className="font-display text-lg font-bold text-[#0F1E3D] dark:text-white">
-            {t.about.skillsHeading}
-          </h2>
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm text-slate-700 dark:text-slate-300">
-            {cleanedSkills.slice(0, 8).map((skill, idx) => (
-              <li
-                key={idx}
-                className="rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-[#09142A] px-4 py-3"
-              >
-                {skill}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+        {/* 1. INITIAL SCREEN: EXACTLY 7 CLICKABLE CARDS */}
+        {activeSection === null && (
+          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5">
+            {cardsList.map((card) => {
+              const Icon = card.icon;
+              return (
+                <button
+                  key={card.id || 'card'}
+                  type="button"
+                  onClick={() => setActiveSection(card.id)}
+                  className="rounded-2xl border border-white/15 bg-[#122245] hover:bg-[#1b3164] hover:border-sky-500/40 p-5 sm:p-6 text-left transition-all cursor-pointer shadow-lg flex flex-col justify-between gap-4 group"
+                >
+                  <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${card.color} border border-white/10 flex items-center justify-center group-hover:scale-110 transition-transform`}>
+                    <Icon className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <h2 className="font-display text-base sm:text-lg font-bold text-white group-hover:text-sky-300 transition-colors">
+                      {card.title}
+                    </h2>
+                    <p className="text-xs text-slate-400 line-clamp-1">
+                      {card.subtitle}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* CARD 1 – ABOUT US DETAIL */}
+        {activeSection === 'about_us' && (
+          <div className="space-y-6 animate-fadeIn">
+            <div className="space-y-2">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+                About Advice Coaching Classes
+              </h1>
+              <p className="text-sm sm:text-base leading-relaxed text-slate-300">
+                Advice Coaching Classes एक शिक्षण संस्थान है, जिसका उद्देश्य विद्यार्थियों को सरल और प्रभावी तरीके से शिक्षा प्रदान करना है। हमारा प्रयास है कि विद्यार्थी विषयों को अच्छी तरह समझें और अपनी पढ़ाई में आत्मविश्वास के साथ आगे बढ़ें।
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+                <div className="w-9 h-9 rounded-xl bg-blue-500/15 text-sky-400 flex items-center justify-center">
+                  <GraduationCap className="w-5 h-5" />
+                </div>
+                <h3 className="text-xs font-semibold text-slate-400 uppercase">Classes</h3>
+                <p className="font-display text-base font-bold text-white">6 to 12</p>
+              </div>
+
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+                <div className="w-9 h-9 rounded-xl bg-teal-500/15 text-teal-400 flex items-center justify-center">
+                  <BookOpen className="w-5 h-5" />
+                </div>
+                <h3 className="text-xs font-semibold text-slate-400 uppercase">Main Focus</h3>
+                <p className="font-display text-base font-bold text-white">English</p>
+              </div>
+
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+                <div className="w-9 h-9 rounded-xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center">
+                  <MapPin className="w-5 h-5" />
+                </div>
+                <h3 className="text-xs font-semibold text-slate-400 uppercase">Location</h3>
+                <p className="font-display text-base font-bold text-white">Ramauli, Darbhanga, Bihar</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* CARD 2 – OUR VISION DETAIL */}
+        {activeSection === 'our_vision' && (
+          <div className="space-y-6 animate-fadeIn">
+            <div className="space-y-2">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+                Our Vision
+              </h1>
+              <div className="p-5 rounded-2xl bg-gradient-to-r from-sky-500/15 via-sky-500/5 to-transparent border border-sky-500/30">
+                <p className="font-display text-lg sm:text-xl font-bold text-sky-300 italic">
+                  &ldquo;शिक्षा से उज्ज्वल भविष्य&rdquo;
+                </p>
+              </div>
+              <p className="text-sm sm:text-base leading-relaxed text-slate-300">
+                हमारा लक्ष्य विद्यार्थियों को अच्छी शिक्षा, सही मार्गदर्शन और आत्मविश्वास के साथ आगे बढ़ने का अवसर देना है।
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+                <div className="w-9 h-9 rounded-xl bg-teal-500/15 text-teal-400 flex items-center justify-center">
+                  <Target className="w-5 h-5" />
+                </div>
+                <h3 className="font-display text-base font-bold text-white">Better Learning</h3>
+                <p className="text-xs text-slate-400">बेहतर तरीके से सीखना।</p>
+              </div>
+
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+                <div className="w-9 h-9 rounded-xl bg-blue-500/15 text-sky-400 flex items-center justify-center">
+                  <UserCheck className="w-5 h-5" />
+                </div>
+                <h3 className="font-display text-base font-bold text-white">Student Confidence</h3>
+                <p className="text-xs text-slate-400">विद्यार्थियों का आत्मविश्वास बढ़ाना।</p>
+              </div>
+
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <h3 className="font-display text-base font-bold text-white">Bright Future</h3>
+                <p className="text-xs text-slate-400">उज्ज्वल भविष्य की दिशा में आगे बढ़ना।</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* CARD 3 – TEACHING APPROACH DETAIL */}
+        {activeSection === 'teaching_approach' && (
+          <div className="space-y-6 animate-fadeIn">
+            <div className="space-y-1">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+                Our Teaching Approach
+              </h1>
+              <p className="text-sm text-sky-300 font-medium">हम कैसे पढ़ाते हैं?</p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-3 shadow-md">
+                <div className="w-10 h-10 rounded-xl bg-blue-500/15 text-sky-400 flex items-center justify-center font-bold">
+                  01
+                </div>
+                <h3 className="font-display text-lg font-bold text-white">Concept Clarity</h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  विषयों को सरल तरीके से समझाना।
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-3 shadow-md">
+                <div className="w-10 h-10 rounded-xl bg-teal-500/15 text-teal-400 flex items-center justify-center font-bold">
+                  02
+                </div>
+                <h3 className="font-display text-lg font-bold text-white">Easy Learning</h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  कठिन बातों को आसान भाषा में बताना।
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-3 shadow-md">
+                <div className="w-10 h-10 rounded-xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center font-bold">
+                  03
+                </div>
+                <h3 className="font-display text-lg font-bold text-white">Regular Practice</h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  अभ्यास के माध्यम से समझ मजबूत करना।
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-3 shadow-md">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center font-bold">
+                  04
+                </div>
+                <h3 className="font-display text-lg font-bold text-white">Exam Preparation</h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  परीक्षा की तैयारी में मार्गदर्शन देना।
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* CARD 4 – WHY CHOOSE US DETAIL */}
+        {activeSection === 'why_choose_us' && (
+          <div className="space-y-6 animate-fadeIn">
+            <div className="space-y-1">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+                Why Choose Us?
+              </h1>
+              <p className="text-sm text-sky-300 font-medium">Advice Coaching Classes क्यों?</p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+                <CheckCircle className="w-6 h-6 text-emerald-400" />
+                <h3 className="font-display text-base font-bold text-white pt-1">Teacher Guidance</h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  शिक्षक द्वारा सही मार्गदर्शन।
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+                <CheckCircle className="w-6 h-6 text-sky-400" />
+                <h3 className="font-display text-base font-bold text-white pt-1">Simple Learning</h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  सरल तरीके से पढ़ाई।
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+                <CheckCircle className="w-6 h-6 text-indigo-400" />
+                <h3 className="font-display text-base font-bold text-white pt-1">Concept Focus</h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  विषयों की अच्छी समझ पर ध्यान।
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-white/15 bg-[#122245] p-5 space-y-2 shadow-md">
+                <CheckCircle className="w-6 h-6 text-amber-400" />
+                <h3 className="font-display text-base font-bold text-white pt-1">Practice Based Learning</h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  अभ्यास के माध्यम से सीखना।
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* CARD 5 – MEET OUR TEACHER DETAIL */}
+        {activeSection === 'meet_teacher' && (
+          <div className="space-y-6 animate-fadeIn">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+              Meet Our Teacher
+            </h1>
+
+            <div className="rounded-3xl border border-white/15 bg-[#122245] p-6 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 items-center shadow-xl">
+              <div className="md:col-span-4 flex justify-center">
+                <div className="aspect-[4/5] w-full max-w-[220px] rounded-2xl overflow-hidden border border-white/15 bg-slate-900 shadow-md">
+                  {teacherPhoto ? (
+                    <ResilientImage
+                      src={teacherPhoto}
+                      alt="Surendra Sir"
+                      className="w-full h-full object-cover"
+                      fallbackLabel="Surendra Sir"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center">
+                      <GraduationCap className="w-12 h-12 text-sky-400" />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="md:col-span-8 space-y-4">
+                <div className="space-y-1">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                    8 Years Experience
+                  </div>
+                  <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
+                    Surendra Sir
+                  </h2>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                  <div className="p-3.5 rounded-xl bg-[#09142A] border border-white/15">
+                    <span className="text-[11px] text-slate-400 block uppercase">Qualifications</span>
+                    <span className="font-semibold text-white text-sm">M.A., ITI, CITS (Electrician)</span>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#09142A] border border-white/15">
+                    <span className="text-[11px] text-slate-400 block uppercase">Main Subject</span>
+                    <span className="font-semibold text-white text-sm">English (Class 6 to 12)</span>
+                  </div>
+                </div>
+
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Dedicated academic mentorship helping students build strong English grammar, literature comprehension, and exam confidence.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* CARD 6 – OUR MOTTO DETAIL */}
+        {activeSection === 'our_motto' && (
+          <div className="space-y-6 animate-fadeIn">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+              Our Motto
+            </h1>
+
+            <div className="rounded-3xl border border-purple-500/40 bg-gradient-to-br from-[#121E38] via-[#1A2644] to-[#0D162E] p-8 sm:p-12 text-center space-y-6 shadow-2xl relative overflow-hidden">
+              <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(168,85,247,0.15),transparent_70%)] pointer-events-none" />
+
+              <div className="w-16 h-16 rounded-2xl bg-purple-500/20 border border-purple-500/40 text-purple-300 flex items-center justify-center mx-auto shadow-inner">
+                <Sparkles className="w-8 h-8" />
+              </div>
+
+              <div className="space-y-2 relative z-10">
+                <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-white tracking-tight italic">
+                  &ldquo;TO Struggle, Take Success&rdquo;
+                </h2>
+                <p className="text-base sm:text-lg font-medium text-purple-300">
+                  &ldquo;संघर्ष करो, सफलता प्राप्त करो।&rdquo;
+                </p>
+              </div>
+
+              <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto relative z-10 leading-relaxed">
+                Kadi mehnat aur sahi disha hi safalta ki kunji hai. Lagataar prayas aur dradh sankalp ke sath apne lakshya ki ore badhein.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* CARD 7 – CONTACT & LOCATION DETAIL */}
+        {activeSection === 'contact_location' && (
+          <div className="space-y-6 animate-fadeIn">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+              Contact & Location
+            </h1>
+
+            <div className="rounded-3xl border border-white/15 bg-[#122245] p-6 sm:p-8 space-y-6 shadow-xl">
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-rose-500/15 text-rose-400 border border-rose-500/30 flex items-center justify-center shrink-0">
+                  <MapPin className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="font-display text-lg font-bold text-white">Advice Coaching Classes</h3>
+                  <p className="text-sm text-slate-300">Ramauli, Darbhanga, Bihar</p>
+                </div>
+              </div>
+
+              {phoneVal && (
+                <div className="pt-4 border-t border-white/15 flex items-center gap-3 text-sm">
+                  <span className="text-slate-400 font-medium">Contact Number:</span>
+                  <a href={`tel:${phoneVal}`} className="text-sky-400 font-bold hover:underline tabular-nums">
+                    {phoneVal}
+                  </a>
+                </div>
+              )}
+
+              {/* Social Channels with Clickable Icons */}
+              <div className="pt-4 border-t border-white/15 space-y-3">
+                <p className="text-xs font-semibold text-blue-300 uppercase tracking-wider">
+                  Official Channels & Socials
+                </p>
+                <div className="flex items-center gap-4 flex-wrap">
+                  {emailUrl && (
+                    <a
+                      href={emailUrl}
+                      aria-label="Email"
+                      className="w-11 h-11 rounded-full bg-blue-600/20 hover:bg-blue-600/40 border border-blue-500/30 flex items-center justify-center text-blue-300 hover:text-white transition-all cursor-pointer shadow-md hover:scale-110"
+                    >
+                      <Mail className="w-5 h-5" />
+                    </a>
+                  )}
+                  {whatsappUrl && (
+                    <a
+                      href={whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="WhatsApp"
+                      className="w-11 h-11 rounded-full bg-teal-600/20 hover:bg-teal-600/40 border border-teal-500/30 flex items-center justify-center text-teal-300 hover:text-white transition-all cursor-pointer shadow-md hover:scale-110"
+                    >
+                      <MessageCircle className="w-5 h-5" />
+                    </a>
+                  )}
+                  {facebookUrl && (
+                    <a
+                      href={facebookUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Facebook"
+                      className="w-11 h-11 rounded-full bg-blue-700/20 hover:bg-blue-700/40 border border-blue-600/30 flex items-center justify-center text-blue-400 hover:text-white transition-all cursor-pointer shadow-md hover:scale-110"
+                    >
+                      <Facebook className="w-5 h-5" />
+                    </a>
+                  )}
+                  {youtubeUrl && (
+                    <a
+                      href={youtubeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="YouTube"
+                      className="w-11 h-11 rounded-full bg-red-600/20 hover:bg-red-600/40 border border-red-500/30 flex items-center justify-center text-red-400 hover:text-white transition-all cursor-pointer shadow-md hover:scale-110"
+                    >
+                      <Youtube className="w-5 h-5" />
+                    </a>
+                  )}
+                  {instagramUrl && (
+                    <a
+                      href={instagramUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Instagram"
+                      className="w-11 h-11 rounded-full bg-pink-600/20 hover:bg-pink-600/40 border border-pink-500/30 flex items-center justify-center text-pink-400 hover:text-white transition-all cursor-pointer shadow-md hover:scale-110"
+                    >
+                      <Instagram className="w-5 h-5" />
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-white/15">
+                <a
+                  href={mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center w-full h-12 rounded-xl bg-sky-500 hover:bg-sky-400 text-[#09142A] text-sm font-bold shadow-lg transition-colors cursor-pointer"
+                >
+                  Open in Google Maps
+                </a>
+              </div>
+            </div>
+          </div>
+        )}
+
+      </div>
+
+      {/* Footer: Developed by The Nave Blue */}
+      <footer className="mt-12 border-t border-white/10 bg-[#070F22] py-6 text-center space-y-1.5">
+        <p className="font-display text-sm font-bold text-white tracking-tight">
+          Advice Coaching Classes
+        </p>
+        <p className="text-xs text-blue-300 font-medium">
+          Developed by <span className="text-white font-semibold">The Nave Blue</span>
+        </p>
+      </footer>
     </div>
   );
 }

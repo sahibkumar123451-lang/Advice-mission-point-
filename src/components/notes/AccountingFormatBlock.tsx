@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { CheckCircle2, Plus, Scale, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Minus, Plus, Scale, Trash2 } from 'lucide-react';
 import {
   autoFormatLiveDateToken,
   computeAccountingTotals,
@@ -20,17 +20,17 @@ interface ColumnSpec {
 }
 
 const JOURNAL_COLUMNS: ColumnSpec[] = [
-  { key: 'date', label: 'Date', widthPct: '14%', kind: 'date', placeholder: 'DD/MM/YY' },
+  { key: 'date', label: 'Date', widthPct: '14%', kind: 'date', placeholder: 'DD/MM/YYYY' },
   {
     key: 'particulars',
     label: 'Particulars',
     widthPct: '44%',
     kind: 'text',
-    placeholder: 'Account Dr. / To Account Cr.',
+    placeholder: '',
   },
-  { key: 'lf', label: 'L.F.', widthPct: '8%', kind: 'text', placeholder: '' },
-  { key: 'debit', label: 'Debit ₹', widthPct: '17%', kind: 'amount', placeholder: '0.00' },
-  { key: 'credit', label: 'Credit ₹', widthPct: '17%', kind: 'amount', placeholder: '0.00' },
+  { key: 'lf', label: 'L.F.', widthPct: '8%', kind: 'text', placeholder: 'LF' },
+  { key: 'debit', label: 'Debit (₹)', widthPct: '17%', kind: 'amount', placeholder: '0.00' },
+  { key: 'credit', label: 'Credit (₹)', widthPct: '17%', kind: 'amount', placeholder: '0.00' },
 ];
 
 const LEDGER_SIDE_COLUMNS: ColumnSpec[] = [
@@ -42,17 +42,17 @@ const LEDGER_SIDE_COLUMNS: ColumnSpec[] = [
     kind: 'text',
     placeholder: 'To / By...',
   },
-  { key: 'jf', label: 'J.F.', widthPct: '10%', kind: 'text', placeholder: '' },
-  { key: 'amount', label: 'Amount ₹', widthPct: '30%', kind: 'amount', placeholder: '0.00' },
+  { key: 'jf', label: 'J.F.', widthPct: '10%', kind: 'text', placeholder: 'JF' },
+  { key: 'amount', label: 'Amount (₹)', widthPct: '30%', kind: 'amount', placeholder: '0.00' },
 ];
 
 const CASH_BOOK_COLUMNS: ColumnSpec[] = [
   { key: 'drDate', label: 'Date', widthPct: '11%', kind: 'date', placeholder: 'DD/MM' },
   { key: 'receipts', label: 'Receipts Dr.', widthPct: '24%', kind: 'text', placeholder: 'To ...' },
-  { key: 'drAmount', label: 'Cash Dr. ₹', widthPct: '15%', kind: 'amount', placeholder: '0.00' },
+  { key: 'drAmount', label: 'Cash Dr. (₹)', widthPct: '15%', kind: 'amount', placeholder: '0.00' },
   { key: 'crDate', label: 'Date', widthPct: '11%', kind: 'date', placeholder: 'DD/MM' },
   { key: 'payments', label: 'Payments Cr.', widthPct: '24%', kind: 'text', placeholder: 'By ...' },
-  { key: 'crAmount', label: 'Cash Cr. ₹', widthPct: '15%', kind: 'amount', placeholder: '0.00' },
+  { key: 'crAmount', label: 'Cash Cr. (₹)', widthPct: '15%', kind: 'amount', placeholder: '0.00' },
 ];
 
 const TRIAL_BALANCE_COLUMNS: ColumnSpec[] = [
@@ -62,19 +62,19 @@ const TRIAL_BALANCE_COLUMNS: ColumnSpec[] = [
     label: 'Name of Accounts',
     widthPct: '50%',
     kind: 'text',
-    placeholder: 'Account Head',
+    placeholder: 'Account Name',
   },
-  { key: 'lf', label: 'L.F.', widthPct: '8%', kind: 'text', placeholder: '' },
+  { key: 'lf', label: 'L.F.', widthPct: '8%', kind: 'text', placeholder: 'LF' },
   {
     key: 'debit',
-    label: 'Debit Balance ₹',
+    label: 'Debit Balance (₹)',
     widthPct: '17%',
     kind: 'amount',
     placeholder: '0.00',
   },
   {
     key: 'credit',
-    label: 'Credit Balance ₹',
+    label: 'Credit Balance (₹)',
     widthPct: '17%',
     kind: 'amount',
     placeholder: '0.00',
@@ -91,7 +91,7 @@ const BALANCE_SHEET_COLUMNS: ColumnSpec[] = [
   },
   {
     key: 'liabAmount',
-    label: 'Amount ₹',
+    label: 'Amount (₹)',
     widthPct: '18%',
     kind: 'amount',
     placeholder: '0.00',
@@ -105,7 +105,7 @@ const BALANCE_SHEET_COLUMNS: ColumnSpec[] = [
   },
   {
     key: 'assetAmount',
-    label: 'Amount ₹',
+    label: 'Amount (₹)',
     widthPct: '18%',
     kind: 'amount',
     placeholder: '0.00',
@@ -174,7 +174,6 @@ interface AccountingCellInputProps {
   kind: ColumnSpec['kind'];
   lineStep: number;
   readOnly?: boolean;
-  borderColor: string;
   cellKey: string;
   registerRef: (cellKey: string, el: HTMLTextAreaElement | null) => void;
   onChangeValue: (nextVal: string) => void;
@@ -229,10 +228,19 @@ function AccountingCellInput({
   const syncHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
-    el.style.height = 'auto';
-    const rawHeight = Math.max(lineStep, el.scrollHeight);
-    const snapped = Math.max(1, Math.ceil(rawHeight / lineStep)) * lineStep;
-    el.style.height = `${snapped}px`;
+    const currentHeight = parseInt(el.style.height || '0', 10);
+    if (currentHeight > lineStep) {
+      el.style.height = `${lineStep}px`;
+    }
+    const scrollH = el.scrollHeight;
+    if (scrollH > lineStep + 2) {
+      const snapped = Math.max(1, Math.ceil(scrollH / lineStep)) * lineStep;
+      if (snapped !== currentHeight) {
+        el.style.height = `${snapped}px`;
+      }
+    } else if (currentHeight !== lineStep) {
+      el.style.height = `${lineStep}px`;
+    }
   }, [lineStep]);
 
   useEffect(() => {
@@ -243,7 +251,7 @@ function AccountingCellInput({
   if (readOnly) {
     return (
       <div
-        className={`w-full px-1.5 whitespace-pre-wrap break-words text-[14px] text-slate-900 ${
+        className={`w-full px-1.5 whitespace-pre-wrap break-words text-[13.5px] text-slate-900 ${
           kind === 'amount'
             ? 'text-right tabular-nums font-medium'
             : kind === 'sno'
@@ -267,6 +275,7 @@ function AccountingCellInput({
         registerRef(cellKey, el);
       }}
       rows={1}
+      cols={1}
       value={value}
       placeholder={placeholder}
       data-cell-key={cellKey}
@@ -316,7 +325,7 @@ function AccountingCellInput({
         }
       }}
       onKeyDown={(e) => onNavigateCell(e, cellKey)}
-      className={`w-full bg-transparent resize-none overflow-hidden px-1.5 py-0 text-[14px] text-slate-900 placeholder:text-slate-400/70 focus:outline-none focus:bg-blue-500/10 transition-colors ${
+      className={`block w-full min-w-0 bg-transparent resize-none overflow-hidden px-1 py-0 text-[13px] text-slate-900 placeholder:text-slate-400/65 focus:outline-none focus:bg-blue-500/8 transition-colors ${
         kind === 'amount'
           ? 'text-right tabular-nums font-medium'
           : kind === 'sno'
@@ -324,6 +333,7 @@ function AccountingCellInput({
             : 'text-left'
       }`}
       style={{
+        height: `${lineStep}px`,
         minHeight: `${lineStep}px`,
         lineHeight: `${lineStep}px`,
       }}
@@ -361,21 +371,19 @@ export function AccountingFormatBlock({
 
   const totals = useMemo(() => computeAccountingTotals(block), [block]);
 
-  const ruleBorderColor =
+  // Page nature drives table aesthetics:
+  // - Hindi / English: open-sided red/coral column rules drawn directly onto copy blue lines
+  // - Plain: crisp neutral slate register grid for blank paper
+  const isRuledCopy = pageStyle === 'hindi' || pageStyle === 'english';
+  const rulePrimaryColor = isRuledCopy ? '#EF4444' : '#475569';
+  const ruleColColor = isRuledCopy ? '#F87171' : '#94A3B8';
+  const rowHorizontalBorder =
     pageStyle === 'hindi'
-      ? 'rgba(59, 130, 246, 0.42)'
+      ? '1.5px solid #93C5FD'
       : pageStyle === 'english'
-        ? 'rgba(99, 102, 241, 0.35)'
-        : 'rgba(100, 116, 139, 0.38)';
+        ? '1.5px solid #BFDBFE'
+        : '1px solid #CBD5E1';
 
-  const outerBorderColor =
-    pageStyle === 'hindi'
-      ? 'rgba(37, 99, 235, 0.55)'
-      : pageStyle === 'english'
-        ? 'rgba(79, 70, 229, 0.48)'
-        : 'rgba(71, 85, 105, 0.48)';
-
-  // Build ordered navigation list for keyboard movement
   const orderedCellKeys = useMemo(() => {
     if (block.formatType === 'ledger') {
       const leftCols = LEDGER_SIDE_COLUMNS;
@@ -462,7 +470,6 @@ export function AccountingFormatBlock({
         onChangeBlock({ ...block, rows: nextRows });
         return `L:${nextIdx}:date`;
       }
-      // Both sides
       const nextL = block.rows.length;
       const nextR = (block.rightRows || []).length;
       onChangeBlock({
@@ -483,21 +490,17 @@ export function AccountingFormatBlock({
     return `M:${nextIdx}:${firstCol}`;
   };
 
-  const handleDeleteRow = (side: 'main' | 'left' | 'right', rowIndex: number) => {
-    if (side === 'right') {
-      const current = block.rightRows || [];
-      if (current.length <= 1) return;
-      onChangeBlock({
-        ...block,
-        rightRows: current.filter((_, idx) => idx !== rowIndex),
-      });
+  const handleRemoveLastRow = () => {
+    if (block.formatType === 'ledger') {
+      const nextRows = block.rows.length > 1 ? block.rows.slice(0, -1) : block.rows;
+      const currentRight = block.rightRows || [];
+      const nextRight =
+        currentRight.length > 1 ? currentRight.slice(0, -1) : currentRight;
+      onChangeBlock({ ...block, rows: nextRows, rightRows: nextRight });
       return;
     }
     if (block.rows.length <= 1) return;
-    onChangeBlock({
-      ...block,
-      rows: block.rows.filter((_, idx) => idx !== rowIndex),
-    });
+    onChangeBlock({ ...block, rows: block.rows.slice(0, -1) });
   };
 
   const handleNavigateCell = (
@@ -508,7 +511,6 @@ export function AccountingFormatBlock({
     const [sideTag, rowStr, colKey] = cellKey.split(':');
     const rowIndex = Number(rowStr);
 
-    // Ctrl+Enter -> Add new row immediately and focus it
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       const targetSide =
@@ -518,7 +520,6 @@ export function AccountingFormatBlock({
       return;
     }
 
-    // Tab / Shift+Tab -> move across ordered cells
     if (e.key === 'Tab') {
       const idx = orderedCellKeys.indexOf(cellKey);
       if (idx !== -1) {
@@ -538,7 +539,6 @@ export function AccountingFormatBlock({
       return;
     }
 
-    // ArrowLeft / ArrowRight when caret is at boundary
     if (e.key === 'ArrowLeft' && el.selectionStart === 0 && el.selectionEnd === 0) {
       const idx = orderedCellKeys.indexOf(cellKey);
       if (idx > 0) {
@@ -561,7 +561,6 @@ export function AccountingFormatBlock({
       return;
     }
 
-    // ArrowUp / ArrowDown
     if (e.key === 'ArrowUp') {
       const beforeCaret = el.value.slice(0, el.selectionStart ?? 0);
       if (!beforeCaret.includes('\n')) {
@@ -590,36 +589,46 @@ export function AccountingFormatBlock({
     block.formatType === 'journal'
       ? 'Journal Entry'
       : block.formatType === 'ledger'
-        ? 'Ledger Account (T-Format)'
+        ? 'Ledger Account'
         : block.formatType === 'cash_book'
           ? 'Cash Book'
           : block.formatType === 'trial_balance'
             ? 'Trial Balance'
             : 'Balance Sheet';
 
+  const canRemoveRow =
+    block.formatType === 'ledger'
+      ? block.rows.length > 1 || (block.rightRows || []).length > 1
+      : block.rows.length > 1;
+
   return (
     <div
       contentEditable={false}
       data-accounting-block={block.id}
-      className="my-2 select-none w-full"
-      style={{ backgroundColor: 'transparent' }}
+      className="select-none w-full"
+      style={{
+        backgroundColor: 'transparent',
+        marginTop: 0,
+        marginBottom: 0,
+      }}
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Top Format Strip (Transparent blend with smart Dr./Cr. tally & controls) */}
+      {/* Top Format Title Line (Exact height = lineStep, zero box background) */}
       <div
-        className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 border-t border-x rounded-t-md"
+        className="flex items-center justify-between gap-2 px-1"
         style={{
-          borderColor: outerBorderColor,
-          backgroundColor: 'rgba(15, 23, 42, 0.035)',
+          height: `${lineStep}px`,
+          lineHeight: `${lineStep}px`,
+          backgroundColor: 'transparent',
         }}
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 shrink-0">
+          <span className="text-[12.5px] font-bold text-slate-900 tracking-tight shrink-0">
             {formatLabel}
           </span>
-          {block.formatType === 'ledger' ? (
+          {block.formatType === 'ledger' && (
             readOnly ? (
-              <span className="text-sm font-bold text-slate-900">
+              <span className="text-[13px] font-bold text-slate-900 truncate">
                 — {block.title || 'Cash A/c'}
               </span>
             ) : (
@@ -627,125 +636,132 @@ export function AccountingFormatBlock({
                 type="text"
                 value={block.title || ''}
                 onChange={(e) => onChangeBlock({ ...block, title: e.target.value })}
-                placeholder="Account Title (e.g. Cash A/c)"
-                className="h-6 px-2 rounded border border-slate-400/50 bg-transparent text-xs font-bold text-slate-900 focus:outline-none focus:border-blue-600 min-w-[140px]"
+                placeholder="Account Name (e.g. Cash A/c)"
+                className="h-6 px-2 border-b border-rose-500/80 bg-transparent text-[13px] font-bold text-slate-900 focus:outline-none focus:border-blue-600 w-44 max-w-full min-w-0"
               />
             )
-          ) : null}
-        </div>
-
-        <div className="flex items-center flex-wrap gap-2">
-          {/* Live BigInt Balance Badge */}
-          <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold tabular-nums ${
-              totals.balanced
-                ? 'bg-emerald-500/15 text-emerald-800 border border-emerald-600/30'
-                : 'bg-amber-500/15 text-amber-900 border border-amber-600/35'
-            }`}
-          >
-            {totals.balanced ? (
-              <CheckCircle2 className="w-3 h-3 shrink-0" />
-            ) : (
-              <Scale className="w-3 h-3 shrink-0" />
-            )}
-            <span>{totals.statusLabel}</span>
-          </span>
-
-          {!readOnly && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  const nextKey = handleAddRow('main');
-                  requestAnimationFrame(() => focusCell(nextKey));
-                }}
-                title="Add Row (Ctrl+Enter)"
-                className="inline-flex items-center gap-1 h-6 px-2 rounded border border-slate-400/50 hover:bg-blue-600 hover:text-white hover:border-blue-600 text-[11px] font-semibold text-slate-800 transition-colors cursor-pointer"
-              >
-                <Plus className="w-3 h-3" />
-                <span>Row</span>
-              </button>
-
-              {onDeleteBlock && (
-                <button
-                  type="button"
-                  onClick={onDeleteBlock}
-                  title="Remove format table"
-                  aria-label="Remove format table"
-                  className="inline-flex items-center justify-center w-6 h-6 rounded border border-red-400/50 text-red-700 hover:bg-red-600 hover:text-white transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
-              )}
-            </>
           )}
         </div>
+
+        {!readOnly && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const nextKey = handleAddRow('main');
+                requestAnimationFrame(() => focusCell(nextKey));
+              }}
+              title="Add Row (Ctrl+Enter)"
+              className="inline-flex items-center gap-0.5 h-6 px-2 rounded border border-slate-300/80 bg-white/80 text-[11px] font-semibold text-slate-800 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-400 active:scale-95 transition-all cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+              <span>Row</span>
+            </button>
+
+            {canRemoveRow && (
+              <button
+                type="button"
+                onClick={handleRemoveLastRow}
+                title="Remove Last Row"
+                className="inline-flex items-center gap-0.5 h-6 px-2 rounded border border-slate-300/80 bg-white/80 text-[11px] font-semibold text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 active:scale-95 transition-all cursor-pointer"
+              >
+                <Minus className="w-3 h-3" />
+                <span>Row</span>
+              </button>
+            )}
+
+            {onDeleteBlock && (
+              <button
+                type="button"
+                onClick={onDeleteBlock}
+                title="Remove format table"
+                aria-label="Remove format table"
+                className="inline-flex items-center justify-center w-6 h-6 rounded border border-rose-200 bg-white/80 text-rose-600 hover:bg-rose-50 hover:border-rose-400 active:scale-95 transition-all cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Format Body: Ledger T-Format vs Unified Column Table */}
+      {/* Format Body: Open-sided copy register (no outer left/right box borders) */}
       {block.formatType === 'ledger' ? (
         <div
-          className="grid grid-cols-1 md:grid-cols-2 border rounded-b-md overflow-hidden"
-          style={{ borderColor: outerBorderColor }}
+          className="grid grid-cols-2 w-full"
+          style={{
+            borderTop: `1.5px solid ${rulePrimaryColor}`,
+            borderBottom: `2px solid ${rulePrimaryColor}`,
+            backgroundColor: 'transparent',
+          }}
         >
           {/* Left Side: Debit (Dr.) */}
           <div
-            className="border-b md:border-b-0 md:border-r-2"
-            style={{ borderColor: outerBorderColor }}
+            className="min-w-0 border-r-2"
+            style={{ borderColor: rulePrimaryColor }}
           >
             <div
-              className="flex items-center justify-between px-2 py-0.5 text-[11px] font-bold text-slate-800 border-b"
+              className="flex items-center justify-between px-1.5 text-[11.5px] font-bold text-slate-900"
               style={{
-                borderColor: ruleBorderColor,
-                backgroundColor: 'rgba(30, 64, 175, 0.06)',
+                height: `${lineStep}px`,
+                lineHeight: `${lineStep}px`,
+                borderBottom: `1.5px solid ${ruleColColor}`,
+                backgroundColor: 'transparent',
               }}
             >
-              <span>Dr. (Debit)</span>
-              <span className="tabular-nums">
-                Total: ₹ {formatPaiseBigIntToIndian(totals.drPaise)}
+              <span>Dr.</span>
+              <span className="tabular-nums text-[11px] text-slate-700">
+                ₹ {formatPaiseBigIntToIndian(totals.drPaise)}
               </span>
             </div>
-            <table className="w-full table-fixed border-collapse">
+            <table className="w-full table-fixed border-collapse bg-transparent">
               <colgroup>
                 {LEDGER_SIDE_COLUMNS.map((col) => (
                   <col key={col.key} style={{ width: col.widthPct }} />
                 ))}
-                {!readOnly && <col style={{ width: '24px' }} />}
               </colgroup>
               <thead>
                 <tr
-                  className="border-b"
                   style={{
-                    borderColor: outerBorderColor,
-                    backgroundColor: 'rgba(15, 23, 42, 0.03)',
+                    height: `${lineStep}px`,
+                    backgroundColor: 'transparent',
                   }}
                 >
                   {LEDGER_SIDE_COLUMNS.map((col, idx) => (
                     <th
                       key={col.key}
-                      className={`px-1.5 py-1 text-[11px] font-bold text-slate-800 ${
+                      className={`px-1 py-0 text-[11px] font-bold text-slate-900 truncate ${
                         col.kind === 'amount' ? 'text-right' : 'text-left'
-                      } ${idx > 0 ? 'border-l' : ''}`}
-                      style={{ borderColor: ruleBorderColor }}
+                      }`}
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderRight:
+                          idx < LEDGER_SIDE_COLUMNS.length - 1
+                            ? `1.5px solid ${ruleColColor}`
+                            : 'none',
+                        borderBottom: `1.5px solid ${rulePrimaryColor}`,
+                      }}
                     >
                       {col.label}
                     </th>
                   ))}
-                  {!readOnly && <th className="w-6" />}
                 </tr>
               </thead>
               <tbody>
                 {block.rows.map((row, rowIndex) => (
-                  <tr
-                    key={`L-${rowIndex}`}
-                    className="border-b group"
-                    style={{ borderColor: ruleBorderColor }}
-                  >
+                  <tr key={`L-${rowIndex}`}>
                     {LEDGER_SIDE_COLUMNS.map((col, colIdx) => (
                       <td
                         key={col.key}
-                        className={`align-top p-0 ${colIdx > 0 ? 'border-l' : ''}`}
-                        style={{ borderColor: ruleBorderColor }}
+                        className="align-top p-0"
+                        style={{
+                          borderRight:
+                            colIdx < LEDGER_SIDE_COLUMNS.length - 1
+                              ? `1.5px solid ${ruleColColor}`
+                              : 'none',
+                          borderBottom: rowHorizontalBorder,
+                        }}
                       >
                         <AccountingCellInput
                           value={row[col.key] || ''}
@@ -753,7 +769,6 @@ export function AccountingFormatBlock({
                           kind={col.kind}
                           lineStep={lineStep}
                           readOnly={readOnly}
-                          borderColor={ruleBorderColor}
                           cellKey={`L:${rowIndex}:${col.key}`}
                           registerRef={registerRef}
                           onChangeValue={(nextVal) =>
@@ -767,94 +782,113 @@ export function AccountingFormatBlock({
                         />
                       </td>
                     ))}
-                    {!readOnly && (
-                      <td className="align-middle text-center p-0">
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteRow('left', rowIndex)}
-                          disabled={block.rows.length <= 1}
-                          aria-label="Delete Dr row"
-                          className="w-5 h-5 inline-flex items-center justify-center rounded text-slate-400 hover:text-red-600 disabled:opacity-20 cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </td>
-                    )}
                   </tr>
                 ))}
+                <tr className="font-bold text-slate-900" style={{ height: `${lineStep}px` }}>
+                  <td
+                    style={{
+                      height: `${lineStep}px`,
+                      borderRight: `1.5px solid ${ruleColColor}`,
+                      borderTop: `1.5px solid ${rulePrimaryColor}`,
+                    }}
+                  />
+                  <td
+                    className="px-1 py-0 text-left text-[11.5px]"
+                    style={{
+                      height: `${lineStep}px`,
+                      lineHeight: `${lineStep}px`,
+                      borderRight: `1.5px solid ${ruleColColor}`,
+                      borderTop: `1.5px solid ${rulePrimaryColor}`,
+                    }}
+                  >
+                    Total
+                  </td>
+                  <td
+                    style={{
+                      height: `${lineStep}px`,
+                      borderRight: `1.5px solid ${ruleColColor}`,
+                      borderTop: `1.5px solid ${rulePrimaryColor}`,
+                    }}
+                  />
+                  <td
+                    className="px-1 py-0 text-right text-[11.5px] tabular-nums"
+                    style={{
+                      height: `${lineStep}px`,
+                      lineHeight: `${lineStep}px`,
+                      borderTop: `1.5px solid ${rulePrimaryColor}`,
+                    }}
+                  >
+                    {formatPaiseBigIntToIndian(totals.drPaise)}
+                  </td>
+                </tr>
               </tbody>
             </table>
-            {!readOnly && (
-              <div className="px-2 py-1 flex justify-start">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const key = handleAddRow('left');
-                    requestAnimationFrame(() => focusCell(key));
-                  }}
-                  className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
-                >
-                  + Dr. Row
-                </button>
-              </div>
-            )}
           </div>
 
           {/* Right Side: Credit (Cr.) */}
-          <div>
+          <div className="min-w-0">
             <div
-              className="flex items-center justify-between px-2 py-0.5 text-[11px] font-bold text-slate-800 border-b"
+              className="flex items-center justify-between px-1.5 text-[11.5px] font-bold text-slate-900"
               style={{
-                borderColor: ruleBorderColor,
-                backgroundColor: 'rgba(30, 64, 175, 0.06)',
+                height: `${lineStep}px`,
+                lineHeight: `${lineStep}px`,
+                borderBottom: `1.5px solid ${ruleColColor}`,
+                backgroundColor: 'transparent',
               }}
             >
-              <span>Cr. (Credit)</span>
-              <span className="tabular-nums">
-                Total: ₹ {formatPaiseBigIntToIndian(totals.crPaise)}
+              <span>Cr.</span>
+              <span className="tabular-nums text-[11px] text-slate-700">
+                ₹ {formatPaiseBigIntToIndian(totals.crPaise)}
               </span>
             </div>
-            <table className="w-full table-fixed border-collapse">
+            <table className="w-full table-fixed border-collapse bg-transparent">
               <colgroup>
                 {LEDGER_SIDE_COLUMNS.map((col) => (
                   <col key={col.key} style={{ width: col.widthPct }} />
                 ))}
-                {!readOnly && <col style={{ width: '24px' }} />}
               </colgroup>
               <thead>
                 <tr
-                  className="border-b"
                   style={{
-                    borderColor: outerBorderColor,
-                    backgroundColor: 'rgba(15, 23, 42, 0.03)',
+                    height: `${lineStep}px`,
+                    backgroundColor: 'transparent',
                   }}
                 >
                   {LEDGER_SIDE_COLUMNS.map((col, idx) => (
                     <th
                       key={col.key}
-                      className={`px-1.5 py-1 text-[11px] font-bold text-slate-800 ${
+                      className={`px-1 py-0 text-[11px] font-bold text-slate-900 truncate ${
                         col.kind === 'amount' ? 'text-right' : 'text-left'
-                      } ${idx > 0 ? 'border-l' : ''}`}
-                      style={{ borderColor: ruleBorderColor }}
+                      }`}
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderRight:
+                          idx < LEDGER_SIDE_COLUMNS.length - 1
+                            ? `1.5px solid ${ruleColColor}`
+                            : 'none',
+                        borderBottom: `1.5px solid ${rulePrimaryColor}`,
+                      }}
                     >
                       {col.label}
                     </th>
                   ))}
-                  {!readOnly && <th className="w-6" />}
                 </tr>
               </thead>
               <tbody>
                 {(block.rightRows || []).map((row, rowIndex) => (
-                  <tr
-                    key={`R-${rowIndex}`}
-                    className="border-b group"
-                    style={{ borderColor: ruleBorderColor }}
-                  >
+                  <tr key={`R-${rowIndex}`}>
                     {LEDGER_SIDE_COLUMNS.map((col, colIdx) => (
                       <td
                         key={col.key}
-                        className={`align-top p-0 ${colIdx > 0 ? 'border-l' : ''}`}
-                        style={{ borderColor: ruleBorderColor }}
+                        className="align-top p-0"
+                        style={{
+                          borderRight:
+                            colIdx < LEDGER_SIDE_COLUMNS.length - 1
+                              ? `1.5px solid ${ruleColColor}`
+                              : 'none',
+                          borderBottom: rowHorizontalBorder,
+                        }}
                       >
                         <AccountingCellInput
                           value={row[col.key] || ''}
@@ -862,7 +896,6 @@ export function AccountingFormatBlock({
                           kind={col.kind}
                           lineStep={lineStep}
                           readOnly={readOnly}
-                          borderColor={ruleBorderColor}
                           cellKey={`R:${rowIndex}:${col.key}`}
                           registerRef={registerRef}
                           onChangeValue={(nextVal) =>
@@ -876,76 +909,96 @@ export function AccountingFormatBlock({
                         />
                       </td>
                     ))}
-                    {!readOnly && (
-                      <td className="align-middle text-center p-0">
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteRow('right', rowIndex)}
-                          disabled={(block.rightRows || []).length <= 1}
-                          aria-label="Delete Cr row"
-                          className="w-5 h-5 inline-flex items-center justify-center rounded text-slate-400 hover:text-red-600 disabled:opacity-20 cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </td>
-                    )}
                   </tr>
                 ))}
+                <tr className="font-bold text-slate-900" style={{ height: `${lineStep}px` }}>
+                  <td
+                    style={{
+                      height: `${lineStep}px`,
+                      borderRight: `1.5px solid ${ruleColColor}`,
+                      borderTop: `1.5px solid ${rulePrimaryColor}`,
+                    }}
+                  />
+                  <td
+                    className="px-1 py-0 text-left text-[11.5px]"
+                    style={{
+                      height: `${lineStep}px`,
+                      lineHeight: `${lineStep}px`,
+                      borderRight: `1.5px solid ${ruleColColor}`,
+                      borderTop: `1.5px solid ${rulePrimaryColor}`,
+                    }}
+                  >
+                    Total
+                  </td>
+                  <td
+                    style={{
+                      height: `${lineStep}px`,
+                      borderRight: `1.5px solid ${ruleColColor}`,
+                      borderTop: `1.5px solid ${rulePrimaryColor}`,
+                    }}
+                  />
+                  <td
+                    className="px-1 py-0 text-right text-[11.5px] tabular-nums"
+                    style={{
+                      height: `${lineStep}px`,
+                      lineHeight: `${lineStep}px`,
+                      borderTop: `1.5px solid ${rulePrimaryColor}`,
+                    }}
+                  >
+                    {formatPaiseBigIntToIndian(totals.crPaise)}
+                  </td>
+                </tr>
               </tbody>
             </table>
-            {!readOnly && (
-              <div className="px-2 py-1 flex justify-start">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const key = handleAddRow('right');
-                    requestAnimationFrame(() => focusCell(key));
-                  }}
-                  className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
-                >
-                  + Cr. Row
-                </button>
-              </div>
-            )}
           </div>
         </div>
       ) : (
-        <div
-          className="border rounded-b-md overflow-hidden"
-          style={{ borderColor: outerBorderColor }}
-        >
-          <table className="w-full table-fixed border-collapse">
+        <div className="w-full" style={{ backgroundColor: 'transparent' }}>
+          <table className="w-full table-fixed border-collapse bg-transparent">
             <colgroup>
               {getColumnsForFormat(block.formatType).map((col) => (
                 <col key={col.key} style={{ width: col.widthPct }} />
               ))}
-              {!readOnly && <col style={{ width: '26px' }} />}
             </colgroup>
 
             <thead>
               <tr
-                className="border-b"
                 style={{
-                  borderColor: outerBorderColor,
-                  backgroundColor: 'rgba(15, 23, 42, 0.03)',
+                  height: `${lineStep}px`,
+                  backgroundColor: 'transparent',
                 }}
               >
-                {getColumnsForFormat(block.formatType).map((col, idx) => (
-                  <th
-                    key={col.key}
-                    className={`px-1.5 py-1.5 text-[11px] font-bold text-slate-800 ${
-                      col.kind === 'amount'
-                        ? 'text-right'
-                        : col.kind === 'sno'
-                          ? 'text-center'
-                          : 'text-left'
-                    } ${idx > 0 ? 'border-l' : ''}`}
-                    style={{ borderColor: ruleBorderColor }}
-                  >
-                    {col.label}
-                  </th>
-                ))}
-                {!readOnly && <th className="w-6" />}
+                {getColumnsForFormat(block.formatType).map((col, idx, cols) => {
+                  const isRightOfCenterSplit =
+                    (block.formatType === 'cash_book' && idx === 2) ||
+                    (block.formatType === 'balance_sheet' && idx === 1);
+                  return (
+                    <th
+                      key={col.key}
+                      className={`px-1.5 py-0 text-[11.5px] font-bold text-slate-900 ${
+                        col.kind === 'amount'
+                          ? 'text-right'
+                          : col.kind === 'sno'
+                            ? 'text-center'
+                            : 'text-left'
+                      }`}
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `1.5px solid ${rulePrimaryColor}`,
+                        borderRight:
+                          idx < cols.length - 1
+                            ? isRightOfCenterSplit
+                              ? `2px solid ${rulePrimaryColor}`
+                              : `1.5px solid ${ruleColColor}`
+                            : 'none',
+                      }}
+                    >
+                      {col.label}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
 
@@ -953,130 +1006,230 @@ export function AccountingFormatBlock({
               {block.rows.map((row, rowIndex) => {
                 const cols = getColumnsForFormat(block.formatType);
                 return (
-                  <tr
-                    key={`M-${rowIndex}`}
-                    className="border-b"
-                    style={{ borderColor: ruleBorderColor }}
-                  >
-                    {cols.map((col, colIdx) => (
-                      <td
-                        key={col.key}
-                        className={`align-top p-0 ${colIdx > 0 ? 'border-l' : ''}`}
-                        style={{ borderColor: ruleBorderColor }}
-                      >
-                        <AccountingCellInput
-                          value={row[col.key] || ''}
-                          placeholder={col.placeholder}
-                          kind={col.kind}
-                          lineStep={lineStep}
-                          readOnly={readOnly}
-                          borderColor={ruleBorderColor}
-                          cellKey={`M:${rowIndex}:${col.key}`}
-                          registerRef={registerRef}
-                          onChangeValue={(nextVal) =>
-                            updateRowCell('main', rowIndex, col.key, nextVal)
-                          }
-                          onBlurFormat={() =>
-                            handleBlurFormat('main', rowIndex, col.key)
-                          }
-                          onNavigateCell={handleNavigateCell}
-                          searchQuery={searchQuery}
-                        />
-                      </td>
-                    ))}
-                    {!readOnly && (
-                      <td className="align-middle text-center p-0">
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteRow('main', rowIndex)}
-                          disabled={block.rows.length <= 1}
-                          aria-label="Delete row"
-                          className="w-5 h-5 inline-flex items-center justify-center rounded text-slate-400 hover:text-red-600 disabled:opacity-20 cursor-pointer"
+                  <tr key={`M-${rowIndex}`}>
+                    {cols.map((col, colIdx) => {
+                      const isRightOfCenterSplit =
+                        (block.formatType === 'cash_book' && colIdx === 2) ||
+                        (block.formatType === 'balance_sheet' && colIdx === 1);
+                      return (
+                        <td
+                          key={col.key}
+                          className="align-top p-0"
+                          style={{
+                            borderRight:
+                              colIdx < cols.length - 1
+                                ? isRightOfCenterSplit
+                                  ? `2px solid ${rulePrimaryColor}`
+                                  : `1.5px solid ${ruleColColor}`
+                                : 'none',
+                            borderBottom: rowHorizontalBorder,
+                          }}
                         >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </td>
-                    )}
+                          <AccountingCellInput
+                            value={row[col.key] || ''}
+                            placeholder={col.placeholder}
+                            kind={col.kind}
+                            lineStep={lineStep}
+                            readOnly={readOnly}
+                            cellKey={`M:${rowIndex}:${col.key}`}
+                            registerRef={registerRef}
+                            onChangeValue={(nextVal) =>
+                              updateRowCell('main', rowIndex, col.key, nextVal)
+                            }
+                            onBlurFormat={() =>
+                              handleBlurFormat('main', rowIndex, col.key)
+                            }
+                            onNavigateCell={handleNavigateCell}
+                            searchQuery={searchQuery}
+                          />
+                        </td>
+                      );
+                    })}
                   </tr>
                 );
               })}
 
-              {/* Summary Total Footer Row */}
+              {/* Summary Total Footer Row (Exact height = lineStep, transparent paper pass-through) */}
               <tr
                 className="font-bold text-slate-900"
-                style={{ backgroundColor: 'rgba(15, 23, 42, 0.035)' }}
+                style={{
+                  height: `${lineStep}px`,
+                  backgroundColor: 'transparent',
+                }}
               >
                 {block.formatType === 'cash_book' ? (
                   <>
                     <td
-                      colSpan={2}
-                      className="px-2 py-1 text-right text-xs border-r"
-                      style={{ borderColor: ruleBorderColor }}
+                      className="py-0"
+                      style={{
+                        height: `${lineStep}px`,
+                        borderRight: `1.5px solid ${ruleColColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
+                    />
+                    <td
+                      className="px-2 py-0 text-right text-[12px]"
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderRight: `1.5px solid ${ruleColColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
                     >
                       Dr. Total
                     </td>
                     <td
-                      className="px-1.5 py-1 text-right text-xs tabular-nums border-r"
-                      style={{ borderColor: ruleBorderColor }}
+                      className="px-1.5 py-0 text-right text-[12px] tabular-nums"
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderRight: `2px solid ${rulePrimaryColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
                     >
-                      ₹ {formatPaiseBigIntToIndian(totals.drPaise)}
+                      {formatPaiseBigIntToIndian(totals.drPaise)}
                     </td>
                     <td
-                      colSpan={2}
-                      className="px-2 py-1 text-right text-xs border-r"
-                      style={{ borderColor: ruleBorderColor }}
+                      className="py-0"
+                      style={{
+                        height: `${lineStep}px`,
+                        borderRight: `1.5px solid ${ruleColColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
+                    />
+                    <td
+                      className="px-2 py-0 text-right text-[12px]"
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderRight: `1.5px solid ${ruleColColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
                     >
                       Cr. Total
                     </td>
-                    <td className="px-1.5 py-1 text-right text-xs tabular-nums">
-                      ₹ {formatPaiseBigIntToIndian(totals.crPaise)}
+                    <td
+                      className="px-1.5 py-0 text-right text-[12px] tabular-nums"
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
+                    >
+                      {formatPaiseBigIntToIndian(totals.crPaise)}
                     </td>
-                    {!readOnly && <td />}
                   </>
                 ) : block.formatType === 'balance_sheet' ? (
                   <>
                     <td
-                      className="px-2 py-1 text-right text-xs border-r"
-                      style={{ borderColor: ruleBorderColor }}
-                    >
-                      Total Liabilities
-                    </td>
-                    <td
-                      className="px-1.5 py-1 text-right text-xs tabular-nums border-r"
-                      style={{ borderColor: ruleBorderColor }}
-                    >
-                      ₹ {formatPaiseBigIntToIndian(totals.drPaise)}
-                    </td>
-                    <td
-                      className="px-2 py-1 text-right text-xs border-r"
-                      style={{ borderColor: ruleBorderColor }}
-                    >
-                      Total Assets
-                    </td>
-                    <td className="px-1.5 py-1 text-right text-xs tabular-nums">
-                      ₹ {formatPaiseBigIntToIndian(totals.crPaise)}
-                    </td>
-                    {!readOnly && <td />}
-                  </>
-                ) : (
-                  <>
-                    <td
-                      colSpan={3}
-                      className="px-2 py-1 text-right text-xs border-r"
-                      style={{ borderColor: ruleBorderColor }}
+                      className="px-2 py-0 text-right text-[12px]"
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderRight: `1.5px solid ${ruleColColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
                     >
                       Total
                     </td>
                     <td
-                      className="px-1.5 py-1 text-right text-xs tabular-nums border-r"
-                      style={{ borderColor: ruleBorderColor }}
+                      className="px-1.5 py-0 text-right text-[12px] tabular-nums"
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderRight: `2px solid ${rulePrimaryColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
                     >
-                      ₹ {formatPaiseBigIntToIndian(totals.drPaise)}
+                      {formatPaiseBigIntToIndian(totals.drPaise)}
                     </td>
-                    <td className="px-1.5 py-1 text-right text-xs tabular-nums">
-                      ₹ {formatPaiseBigIntToIndian(totals.crPaise)}
+                    <td
+                      className="px-2 py-0 text-right text-[12px]"
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderRight: `1.5px solid ${ruleColColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
+                    >
+                      Total
                     </td>
-                    {!readOnly && <td />}
+                    <td
+                      className="px-1.5 py-0 text-right text-[12px] tabular-nums"
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
+                    >
+                      {formatPaiseBigIntToIndian(totals.crPaise)}
+                    </td>
+                  </>
+                ) : (
+                  <>
+                    <td
+                      className="py-0"
+                      style={{
+                        height: `${lineStep}px`,
+                        borderRight: `1.5px solid ${ruleColColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
+                    />
+                    <td
+                      className="px-2 py-0 text-left text-[12px]"
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderRight: `1.5px solid ${ruleColColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
+                    >
+                      Total
+                    </td>
+                    <td
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderRight: `1.5px solid ${ruleColColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
+                    />
+                    <td
+                      className="px-1.5 py-0 text-right text-[12px] tabular-nums"
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderRight: `1.5px solid ${ruleColColor}`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
+                    >
+                      {formatPaiseBigIntToIndian(totals.drPaise)}
+                    </td>
+                    <td
+                      className="px-1.5 py-0 text-right text-[12px] tabular-nums"
+                      style={{
+                        height: `${lineStep}px`,
+                        lineHeight: `${lineStep}px`,
+                        borderTop: `1.5px solid ${rulePrimaryColor}`,
+                        borderBottom: `2px solid ${rulePrimaryColor}`,
+                      }}
+                    >
+                      {formatPaiseBigIntToIndian(totals.crPaise)}
+                    </td>
                   </>
                 )}
               </tr>
@@ -1084,6 +1237,29 @@ export function AccountingFormatBlock({
           </table>
         </div>
       )}
+
+      {/* Clean Right-Aligned Balance Tally Line (No Pill Box, Exact height = lineStep) */}
+      <div
+        className="flex items-center justify-end px-1"
+        style={{
+          height: `${lineStep}px`,
+          lineHeight: `${lineStep}px`,
+          backgroundColor: 'transparent',
+        }}
+      >
+        <span
+          className={`inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
+            totals.balanced ? 'text-emerald-700' : 'text-amber-700'
+          }`}
+        >
+          {totals.balanced ? (
+            <CheckCircle2 className="w-3 h-3 shrink-0" />
+          ) : (
+            <Scale className="w-3 h-3 shrink-0" />
+          )}
+          <span>{totals.statusLabel}</span>
+        </span>
+      </div>
     </div>
   );
 }

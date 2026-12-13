@@ -73,7 +73,7 @@ export function HomeScreen({ siteData }: HomeScreenProps) {
                 Advice Coaching Classes
               </h2>
               <p className="text-[11px] text-blue-300 font-medium">
-                TO Struggle, Take Success
+                To Struggle, Take Success
               </p>
             </div>
           </div>
@@ -122,10 +122,10 @@ export function HomeScreen({ siteData }: HomeScreenProps) {
           </div>
         </motion.div>
 
-        {/* Contact for Official Channels (Icons ONLY) */}
+        {/* Official Channels (Icons ONLY) */}
         <section className="space-y-2.5 pt-1">
           <p className="text-xs font-semibold text-blue-300 uppercase tracking-wider text-center">
-            CONTACT FOR OFFICIAL CHANNEL
+            CONTACT OFFICIAL CHANNELS
           </p>
           <div className="flex items-center justify-center gap-5 sm:gap-7 py-1.5">
             {emailUrl && (
@@ -211,13 +211,13 @@ export function HomeScreen({ siteData }: HomeScreenProps) {
 
       </div>
 
-      {/* Footer: Coaching name and Developer Hariom Kumar only */}
+      {/* Footer: Coaching name and Developer The Nave Blue only */}
       <footer className="mt-8 border-t border-white/10 bg-[#070F22] py-5 text-center space-y-1">
         <p className="font-display text-xs sm:text-sm font-bold text-white tracking-tight">
           Advice Coaching Classes
         </p>
         <p className="text-[11px] text-blue-300 font-medium">
-          Developer: <span className="text-white font-semibold">Hariom Kumar</span>
+          Developed by <span className="text-white font-semibold">The Nave Blue</span>
         </p>
       </footer>
     </div>
