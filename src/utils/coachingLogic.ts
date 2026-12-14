@@ -1125,30 +1125,6 @@ export function formatFriendlyAiError(rawMessage: string): string {
 }
 
 
-export const ADMIN_PASSCODE_SALT = 'amp-admin-rauli-v1';
-export const ADMIN_PASSCODE_HASH =
-  '37bf71c059da69581cfea52fa79cb0a43026cc8c86c02fa985640eda3d4ad6b4';
-
-export async function verifyAdminPasscodeHash(input: string): Promise<boolean> {
-  if (!input || !globalThis.crypto?.subtle) {
-    return false;
-  }
-  const encoded = new TextEncoder().encode(`${ADMIN_PASSCODE_SALT}:${input}`);
-  const digestBuffer = await globalThis.crypto.subtle.digest('SHA-256', encoded);
-  const digestHex = Array.from(new Uint8Array(digestBuffer))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-
-  if (digestHex.length !== ADMIN_PASSCODE_HASH.length) {
-    return false;
-  }
-  let mismatch = 0;
-  for (let i = 0; i < digestHex.length; i += 1) {
-    mismatch |= digestHex.charCodeAt(i) ^ ADMIN_PASSCODE_HASH.charCodeAt(i);
-  }
-  return mismatch === 0;
-}
-
 export function applyRealtimeCloudUpdate(
   base: SiteData,
   cloud: Partial<SiteData>,

@@ -7,12 +7,11 @@ import {
   PenLine,
   Phone,
   Settings,
-  Shield,
   X,
 } from 'lucide-react';
 import type { AppLanguage, TranslationBundle } from '../../i18n/translations';
 import type { StudentProfile } from '../../types/coaching';
-import { getAvatarPreset } from '../../utils/studentAuth';
+import { getAvatarPreset } from '../../utils/studentProfile';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { GreyMovingLineLoader } from '../ui/MotionPrimitives';
 
@@ -30,10 +29,10 @@ export type AppScreen =
 interface AppShellProps {
   activeScreen: AppScreen;
   onNavigate: (screen: AppScreen) => void;
-  onOpenAdmin: () => void;
   t: TranslationBundle;
   language?: AppLanguage;
   student?: StudentProfile | null;
+  onOpenProfileModal: () => void;
   isOnline: boolean;
   isSyncing: boolean;
   pendingSyncCount: number;
@@ -43,10 +42,10 @@ interface AppShellProps {
 export function AppShell({
   activeScreen,
   onNavigate,
-  onOpenAdmin,
   t,
   language = 'en',
   student,
+  onOpenProfileModal,
   isSyncing,
   children,
 }: AppShellProps) {
@@ -122,16 +121,16 @@ export function AppShell({
             })}
           </nav>
 
-          {/* Zone 3: PWA Install Button + Student Avatar + Self Notes + Mobile Menu */}
+          {/* Zone 3: PWA Install Button + Student Profile + Self Notes + Mobile Menu */}
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton variant="header" language={language} />
 
-            {student && (
+            {student ? (
               <button
                 type="button"
-                onClick={() => handleMobileNav('settings')}
-                title={`${student.name} (${student.studentId})`}
-                className="hidden sm:inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-full border border-[var(--acc-border)] bg-[var(--acc-card)] hover:border-[var(--acc-accent)] transition-colors cursor-pointer"
+                onClick={onOpenProfileModal}
+                title={student.name}
+                className="hidden sm:inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-full border border-[var(--acc-border)] bg-[var(--acc-card)] hover:border-sky-400 transition-colors cursor-pointer"
               >
                 {student.photoUrl ? (
                   <img
@@ -154,6 +153,15 @@ export function AppShell({
                 <span className="text-xs font-semibold text-[var(--acc-text)] max-w-[96px] truncate">
                   {student.name.split(' ')[0]}
                 </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenProfileModal}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-xs font-semibold text-sky-300 transition-colors cursor-pointer"
+              >
+                <span>👤</span>
+                <span>{language === 'hi' ? 'प्रोफाइल' : 'Profile'}</span>
               </button>
             )}
 
@@ -302,22 +310,10 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => handleMobileNav('settings')}
-                className="flex items-center gap-2.5 px-3.5 h-11 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-secondary)] text-sm font-medium text-[var(--acc-text)] cursor-pointer"
+                className="col-span-2 flex items-center justify-center gap-2.5 px-3.5 h-11 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-secondary)] text-sm font-medium text-[var(--acc-text)] cursor-pointer"
               >
                 <Settings className="w-4 h-4 text-sky-400" aria-hidden="true" />
                 <span>{t.nav.settings}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenAdmin();
-                }}
-                className="flex items-center gap-2.5 px-3.5 h-11 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-secondary)] text-sm font-medium text-[var(--acc-text)] cursor-pointer"
-              >
-                <Shield className="w-4 h-4 text-amber-400" aria-hidden="true" />
-                <span>{t.nav.admin}</span>
               </button>
 
               <div className="col-span-2 pt-1">

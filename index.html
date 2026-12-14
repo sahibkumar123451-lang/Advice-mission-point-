@@ -22,7 +22,7 @@
     <meta name="theme-color" content="#071426" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <meta name="application-name" content="Advice Coaching Classes" />
     <meta name="apple-mobile-web-app-title" content="Advice Class" />
@@ -62,10 +62,13 @@
           root.dataset.theme = saved;
           if (saved === 'dark') {
             root.classList.add('dark');
+            root.style.backgroundColor = '#040812';
           } else if (saved === 'light') {
             root.classList.add('light');
+            root.style.backgroundColor = '#F1F5F9';
           } else {
             root.classList.add('dark', 'navy');
+            root.style.backgroundColor = '#071426';
           }
         } catch (e) {}
       })();
@@ -141,7 +144,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#F8FAFC] text-[#0F1E3D] dark:bg-[#060E1F] dark:text-[#F8FAFC] antialiased selection:bg-[#1D4ED8]/20 selection:text-[#0F1E3D] dark:selection:text-white overflow-x-clip">
+  <body class="bg-[#071426] text-white antialiased selection:bg-[#38BDF8]/25 selection:text-white overflow-x-clip">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

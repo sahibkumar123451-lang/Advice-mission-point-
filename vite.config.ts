@@ -30,8 +30,8 @@ export default defineConfig(() => {
           short_name: 'Advice Class',
           description:
             'Official coaching PWA for Advice Coaching Classes in Ramauli, Darbhanga, Bihar — TO STRUGGLE, TAKE SUCCESS.',
-          theme_color: '#060E1F',
-          background_color: '#060E1F',
+          theme_color: '#071426',
+          background_color: '#071426',
           display: 'standalone',
           start_url: '/',
           scope: '/',

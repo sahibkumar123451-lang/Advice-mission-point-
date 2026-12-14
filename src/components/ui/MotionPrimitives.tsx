@@ -17,11 +17,11 @@ export function GreyMovingLineLoader({
       aria-label={label || 'Loading'}
       aria-valuetext={label || 'Loading'}
     >
-      <div className="h-[2px] w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-        <div className="h-full w-1/3 rounded-full bg-slate-500 dark:bg-slate-400 animate-grey-line" />
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-sky-500/20">
+        <div className="h-full w-2/5 rounded-full bg-[#38BDF8] animate-grey-line" />
       </div>
       {label ? (
-        <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+        <p className="mt-1.5 text-xs text-slate-400">
           {label}
         </p>
       ) : null}
@@ -32,6 +32,7 @@ export function GreyMovingLineLoader({
 interface OpeningLogoRevealProps {
   tagline: string;
   brandName: string;
+  isReady?: boolean;
   onComplete: () => void;
 }
 
@@ -54,9 +55,11 @@ export function shouldSkipOpeningReveal(): boolean {
 export function OpeningLogoReveal({
   tagline,
   brandName,
+  isReady = true,
   onComplete,
 }: OpeningLogoRevealProps) {
   const [visible, setVisible] = useState(() => !shouldSkipOpeningReveal());
+  const [minDelayPassed, setMinDelayPassed] = useState(false);
 
   useEffect(() => {
     if (!visible) {
@@ -68,12 +71,27 @@ export function OpeningLogoReveal({
     } catch {
       // Ignore storage failures
     }
-    const timer = window.setTimeout(() => {
+    const minTimer = window.setTimeout(() => {
+      setMinDelayPassed(true);
+    }, 900);
+    const maxCapTimer = window.setTimeout(() => {
       setVisible(false);
       onComplete();
-    }, 950);
-    return () => window.clearTimeout(timer);
+    }, 2200);
+    return () => {
+      window.clearTimeout(minTimer);
+      window.clearTimeout(maxCapTimer);
+    };
   }, [visible, onComplete]);
+
+  useEffect(() => {
+    if (!visible || !minDelayPassed || !isReady) return;
+    const hideTimer = window.setTimeout(() => {
+      setVisible(false);
+      onComplete();
+    }, 150);
+    return () => window.clearTimeout(hideTimer);
+  }, [visible, minDelayPassed, isReady, onComplete]);
 
   return (
     <AnimatePresence>
@@ -81,30 +99,30 @@ export function OpeningLogoReveal({
         <motion.div
           initial={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#F8FAFC] dark:bg-[#060E1F] px-6"
+          transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[var(--acc-bg,#071426)] px-6"
           aria-live="polite"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.92, y: 8 }}
+            initial={{ opacity: 0, scale: 0.94, y: 6 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
             className="flex flex-col items-center text-center max-w-sm w-full"
           >
-            <div className="w-20 h-20 rounded-full overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B162C] shadow-sm p-1">
+            <div className="w-24 h-24 rounded-full overflow-hidden border-2 border-sky-400/35 bg-[#0D2038] shadow-xl p-1.5">
               <img
                 src="/logo.png"
                 alt={brandName}
                 className="w-full h-full object-contain rounded-full"
               />
             </div>
-            <h1 className="mt-4 text-xl font-bold tracking-tight text-[#0F1E3D] dark:text-white">
+            <h1 className="mt-5 font-display text-xl sm:text-2xl font-bold tracking-tight text-white">
               {brandName}
             </h1>
-            <p className="mt-1 text-xs font-medium tracking-wide text-slate-600 dark:text-slate-300">
+            <p className="mt-1.5 text-xs font-medium tracking-wide text-sky-300/90">
               {tagline}
             </p>
-            <div className="mt-6 w-44">
+            <div className="mt-7 w-48">
               <GreyMovingLineLoader />
             </div>
           </motion.div>

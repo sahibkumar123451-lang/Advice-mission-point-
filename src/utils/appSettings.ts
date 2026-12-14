@@ -65,10 +65,13 @@ export function applyDocumentTheme(theme: AppTheme, language?: AppLanguage): voi
   root.dataset.theme = theme;
   if (theme === 'dark') {
     root.classList.add('dark');
+    root.style.backgroundColor = '#040812';
   } else if (theme === 'navy') {
     root.classList.add('dark', 'navy');
+    root.style.backgroundColor = '#071426';
   } else {
     root.classList.add('light');
+    root.style.backgroundColor = '#F1F5F9';
   }
   if (language) {
     root.lang = language;
@@ -77,7 +80,7 @@ export function applyDocumentTheme(theme: AppTheme, language?: AppLanguage): voi
   if (metaTheme) {
     metaTheme.setAttribute(
       'content',
-      theme === 'light' ? '#F8FAFC' : theme === 'dark' ? '#040812' : '#071426',
+      theme === 'light' ? '#F1F5F9' : theme === 'dark' ? '#040812' : '#071426',
     );
   }
 }

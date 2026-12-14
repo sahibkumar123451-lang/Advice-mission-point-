@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   Cloud,
   Download,
@@ -10,13 +11,19 @@ import {
   EyeOff,
   FileText,
   Film,
+  Globe,
+  Image,
+  LayoutDashboard,
   Lock,
   LogOut,
   Plus,
   RefreshCw,
   Search,
+  Settings,
+  Shield,
   Trash2,
   Upload,
+  Users,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -61,7 +68,6 @@ import {
   validateGalleryInput,
   validateLearningResourceInput,
   validateTeacherProfile,
-  verifyAdminPasscodeHash,
 } from '../utils/coachingLogic';
 import {
   deleteDailyUpdateFromCloud,
@@ -86,12 +92,15 @@ import { compressImageToDataUrl, readSmallPdfAsDataUrl } from '../utils/mediaHel
 import { DEFAULT_SITE_DATA } from '../utils/seedData';
 import { ResilientImage } from './ResilientImage';
 import { AdminDailyUpdatesTab } from './admin/AdminDailyUpdatesTab';
+import { AdminDashboardTab, type AdminMainSection } from './admin/AdminDashboardTab';
 import { AdminFeedbackTab } from './admin/AdminFeedbackTab';
 import { AdminPhotoDescriptionsTab } from './admin/AdminPhotoDescriptionsTab';
+import { AdminSecurityTab } from './admin/AdminSecurityTab';
 import { AdminSeoAppTab } from './admin/AdminSeoAppTab';
 import { AdminStudentsTab } from './admin/AdminStudentsTab';
 
 export type AdminTab =
+  | 'dashboard'
   | 'coaching'
   | 'students'
   | 'teacher'
@@ -100,7 +109,28 @@ export type AdminTab =
   | 'gallery'
   | 'hub'
   | 'feedback'
-  | 'seo';
+  | 'seo'
+  | 'security';
+
+function resolveMainSection(tab: AdminTab): AdminMainSection {
+  if (tab === 'dashboard') return 'dashboard';
+  if (tab === 'students') return 'students';
+  if (tab === 'coaching' || tab === 'teacher' || tab === 'updates') return 'content';
+  if (tab === 'hub') return 'notes';
+  if (tab === 'gallery' || tab === 'photos') return 'media';
+  if (tab === 'seo' || tab === 'feedback') return 'settings';
+  return 'security';
+}
+
+const SECTION_DEFAULT_TAB: Record<AdminMainSection, AdminTab> = {
+  dashboard: 'dashboard',
+  students: 'students',
+  content: 'coaching',
+  notes: 'hub',
+  media: 'gallery',
+  settings: 'seo',
+  security: 'security',
+};
 
 interface AdminPanelProps {
   isOpen: boolean;
@@ -126,8 +156,16 @@ export function AdminPanel({
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
+  const [cloudFallbackAvailable, setCloudFallbackAvailable] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab || 'coaching');
+  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab || 'dashboard');
   const [adminData, setAdminData] = useState<SiteData | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -643,8 +681,17 @@ export function AdminPanel({
     );
   }
 
-  async function handleRestoreBackupFile(file: File | undefined) {
+  async function handleRestoreBackupFile(file: File | undefined, confirmed = false) {
     if (!file || !authToken) return;
+    if (!confirmed) {
+      setPendingConfirm({
+        title: 'Restore & Merge Backup JSON?',
+        description: `This will merge data from "${file.name}" into your live coaching library and cloud sync store.`,
+        confirmLabel: 'Restore & Merge Backup',
+        onConfirm: () => handleRestoreBackupFile(file, true),
+      });
+      return;
+    }
     setCloudBusy(true);
     clearErrorBanner();
     setStatusMessage(null);
@@ -714,49 +761,57 @@ export function AdminPanel({
     setAuthError(null);
     setLoggingIn(true);
     try {
-      let fallbackToCloudLogin = false;
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode }),
+      });
 
-      try {
-        const res = await fetch('/api/admin/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ passcode }),
-        });
-
-        const contentType = res.headers.get('content-type') || '';
-        if (res.ok && contentType.includes('application/json')) {
-          const body = (await res.json()) as { ok?: boolean; token?: string; error?: string };
-          if (body.token) {
-            await fetchAdminData(body.token);
-            setAuthToken(body.token);
-            setPasscode('');
-            return;
-          }
-        }
-
-        if (res.status === 401) {
-          const body = (await res.json().catch(() => ({}))) as { error?: string };
-          setAuthError(body.error || 'Incorrect admin passcode.');
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        const body = (await res.json()) as { ok?: boolean; token?: string; error?: string };
+        if (body.token) {
+          await fetchAdminData(body.token);
+          setAuthToken(body.token);
+          setPasscode('');
+          setCloudFallbackAvailable(false);
           return;
         }
-
-        fallbackToCloudLogin = true;
-      } catch {
-        fallbackToCloudLogin = true;
       }
 
-      if (fallbackToCloudLogin) {
-        const valid = await verifyAdminPasscodeHash(passcode);
-        if (!valid) {
-          setAuthError('Incorrect admin passcode.');
-          return;
-        }
-        await fetchAdminData('cloud-session');
-        setAuthToken('cloud-session');
-        setPasscode('');
+      if (res.status === 401 || res.status === 429) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setAuthError(body.error || 'Incorrect admin passcode.');
+        return;
       }
+
+      setCloudFallbackAvailable(true);
+      setAuthError(
+        'Server API unavailable. Use your Authorized Google Admin Account below for Cloud Console access.',
+      );
     } catch {
-      setAuthError('Unable to verify admin passcode.');
+      setCloudFallbackAvailable(true);
+      setAuthError(
+        'Server API unavailable. Use your Authorized Google Admin Account below for Cloud Console access.',
+      );
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
+  async function handleGoogleAdminSignIn() {
+    setAuthError(null);
+    setLoggingIn(true);
+    try {
+      const user = await signInAdminWithGoogle();
+      setCloudUser(user);
+      await fetchAdminData('cloud-session');
+      setAuthToken('cloud-session');
+      setPasscode('');
+      setCloudFallbackAvailable(false);
+    } catch (err) {
+      const formatted = formatFirebaseAdminError(err);
+      setAuthError(formatted.hint ? `${formatted.message} (${formatted.hint})` : formatted.message);
     } finally {
       setLoggingIn(false);
     }
@@ -1008,10 +1063,19 @@ export function AdminPanel({
     }
   }
 
-  async function handleDeleteDailyUpdate(id: string): Promise<void> {
+  async function handleDeleteDailyUpdate(id: string, confirmed = false): Promise<void> {
     if (!authToken) return;
+    if (!confirmed) {
+      setPendingConfirm({
+        title: 'Delete Daily Update?',
+        description: 'This announcement will be permanently deleted from the website and cloud sync.',
+        confirmLabel: 'Delete Update',
+        onConfirm: () => handleDeleteDailyUpdate(id, true),
+      });
+      return;
+    }
     const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => handleDeleteDailyUpdate(id)))) return;
+    if (isCloudOnly && !(await ensureCloudWriterReady(() => handleDeleteDailyUpdate(id, true)))) return;
 
     clearErrorBanner();
     try {
@@ -2099,10 +2163,20 @@ export function AdminPanel({
     }
   }
 
-  async function deleteGalleryItem(id: string) {
+  async function deleteGalleryItem(id: string, confirmed = false) {
     if (!authToken) return;
+    if (!confirmed) {
+      const target = adminData?.gallery?.find((g) => g.id === id);
+      setPendingConfirm({
+        title: 'Delete Media Item?',
+        description: `Permanently delete "${target?.title || 'this item'}" from Photos, Videos & PDFs?`,
+        confirmLabel: 'Delete Item',
+        onConfirm: () => deleteGalleryItem(id, true),
+      });
+      return;
+    }
     const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => deleteGalleryItem(id)))) return;
+    if (isCloudOnly && !(await ensureCloudWriterReady(() => deleteGalleryItem(id, true)))) return;
 
     clearErrorBanner();
     try {
@@ -2416,10 +2490,20 @@ export function AdminPanel({
     }
   }
 
-  async function deleteHubResource(id: string) {
+  async function deleteHubResource(id: string, confirmed = false) {
     if (!authToken) return;
+    if (!confirmed) {
+      const target = adminData?.learningHub?.find((h) => h.id === id);
+      setPendingConfirm({
+        title: 'Delete Study Guide / PDF?',
+        description: `Permanently delete "${target?.title || 'this study guide'}" from the Learning Hub?`,
+        confirmLabel: 'Delete Guide',
+        onConfirm: () => deleteHubResource(id, true),
+      });
+      return;
+    }
     const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => deleteHubResource(id)))) return;
+    if (isCloudOnly && !(await ensureCloudWriterReady(() => deleteHubResource(id, true)))) return;
 
     clearErrorBanner();
     try {
@@ -2456,27 +2540,27 @@ export function AdminPanel({
       aria-modal="true"
       aria-labelledby="admin-panel-heading"
     >
-      <div className="w-full max-w-5xl max-h-[92vh] bg-[#111318] rounded-2xl border border-zinc-800 shadow-2xl flex flex-col overflow-hidden text-slate-100">
+      <div className="w-full max-w-6xl max-h-[92vh] bg-[#071426] rounded-2xl border border-sky-500/25 shadow-2xl flex flex-col overflow-hidden text-slate-100">
         {/* Top Admin Bar */}
-        <div className="px-5 sm:px-6 py-4 border-b border-zinc-800 bg-[#09090B] flex items-center justify-between gap-4">
+        <div className="px-5 sm:px-6 py-4 border-b border-sky-500/20 bg-[#040D1A] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/logo.png"
               alt="Advice Coaching Classes Logo"
               width={40}
               height={40}
-              className="w-10 h-10 rounded-full object-contain shrink-0"
+              className="w-10 h-10 rounded-full object-contain shrink-0 border border-sky-500/30"
             />
             <div className="min-w-0">
-              <h2 id="admin-panel-heading" className="text-lg sm:text-xl font-bold text-white truncate">
-                Advice Coaching Classes — Admin Dashboard
+              <h2 id="admin-panel-heading" className="text-base sm:text-lg font-bold text-white truncate">
+                Advice Coaching Classes — Admin Panel
               </h2>
-              <p className="text-xs text-slate-400">
-                Manage Daily Updates, User Feedback &amp; Ratings, teacher profile, gallery media, and Learning Hub notes.
+              <p className="text-xs text-slate-400 truncate">
+                Manage students, security, study notes, media gallery, daily notices &amp; SEO.
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {authToken && (
               <button
                 type="button"
@@ -2492,17 +2576,17 @@ export function AdminPanel({
                     });
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 border border-zinc-700 hover:bg-zinc-800 rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 border border-sky-500/30 bg-[#0D2038] hover:bg-[#173453] rounded-lg cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5 text-red-400" aria-hidden="true" />
-                <span>Sign Out</span>
+                <LogOut className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                <span className="hidden sm:inline">Sign Out</span>
               </button>
             )}
             <button
               type="button"
               aria-label="Close Admin Panel"
               onClick={onClose}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-zinc-700 text-slate-300 hover:bg-zinc-800 hover:text-white cursor-pointer"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-sky-500/30 text-slate-300 hover:bg-[#173453] hover:text-white cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -2510,102 +2594,211 @@ export function AdminPanel({
         </div>
 
         {/* Content Body */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           {!authToken ? (
-            <form onSubmit={handleLogin} autoComplete="off" className="max-w-md mx-auto py-10 space-y-4">
-              <div className="w-12 h-12 rounded-xl bg-red-500/15 border border-red-500/40 text-red-400 flex items-center justify-center mx-auto">
-                <Lock className="w-6 h-6" aria-hidden="true" />
-              </div>
-              <div className="text-center">
-                <h3 className="text-xl font-bold text-white">Administrator Access</h3>
-                <p className="mt-1 text-sm text-slate-400">
-                  Enter your coaching admin password to access Daily Updates, private User Feedback &amp; Ratings, and site controls.
-                </p>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="admin-passcode-input"
-                  className="block text-sm font-semibold text-slate-200 mb-1.5"
-                >
-                  Admin Passcode
-                </label>
-                <div className="relative">
-                  <input
-                    id="admin-passcode-input"
-                    type={showPasscode ? 'text' : 'password'}
-                    autoComplete="off"
-                    value={passcode}
-                    onChange={(e) => setPasscode(e.target.value)}
-                    placeholder="Enter admin passcode"
-                    className={`${INPUT_CLASS} pr-10`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPasscode((prev) => !prev)}
-                    aria-label={showPasscode ? 'Hide admin passcode' : 'Show admin passcode'}
-                    className="w-8 h-8 inline-flex items-center justify-center rounded text-slate-400 hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
-                  >
-                    {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+            <div className="max-w-md mx-auto py-8 space-y-5">
+              <form onSubmit={handleLogin} autoComplete="off" className="space-y-4">
+                <div className="w-12 h-12 rounded-xl bg-sky-500/15 border border-sky-500/40 text-sky-400 flex items-center justify-center mx-auto">
+                  <Lock className="w-6 h-6" aria-hidden="true" />
                 </div>
-              </div>
+                <div className="text-center">
+                  <h3 className="text-xl font-bold text-white">Administrator Access</h3>
+                  <p className="mt-1 text-sm text-slate-400">
+                    Sign in with your institute admin passcode or authorized Google account.
+                  </p>
+                </div>
 
-              {authError && (
-                <p role="alert" className="text-sm text-red-400 font-medium">
-                  {authError}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={loggingIn || !passcode.trim()}
-                className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-lg cursor-pointer"
-              >
-                {loggingIn ? 'Verifying...' : 'Unlock Admin Dashboard'}
-              </button>
-            </form>
-          ) : (
-            <div>
-              {/* Admin Section Tabs */}
-              <div className="flex flex-wrap gap-2 pb-5 border-b border-zinc-800 mb-6">
-                {(
-                  [
-                    { id: 'coaching', label: 'Coaching, Features & Links' },
-                    { id: 'students', label: 'Student Accounts' },
-                    { id: 'teacher', label: 'Teacher Profile' },
-                    { id: 'photos', label: 'Photo Descriptions' },
-                    { id: 'gallery', label: 'Photos, Videos & PDFs' },
-                    { id: 'hub', label: 'Notes & Study PDFs' },
-                    {
-                      id: 'updates',
-                      label: `Daily Updates (${adminData?.dailyUpdates?.length || 0})`,
-                    },
-                    {
-                      id: 'feedback',
-                      label: `Feedback & Ratings (${adminData?.feedbacks?.length || 0})`,
-                    },
-                    { id: 'seo', label: 'SEO & App Links' },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(tab.id);
-                      setStatusMessage(null);
-                      clearErrorBanner();
-                    }}
-                    className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                      activeTab === tab.id
-                        ? 'bg-blue-600 text-white border border-blue-500'
-                        : 'bg-[#0D0F14] text-slate-300 border border-zinc-800 hover:border-zinc-700 hover:text-white'
-                    }`}
+                <div>
+                  <label
+                    htmlFor="admin-passcode-input"
+                    className="block text-sm font-semibold text-slate-200 mb-1.5"
                   >
-                    {tab.label}
-                  </button>
-                ))}
+                    Admin Passcode
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="admin-passcode-input"
+                      type={showPasscode ? 'text' : 'password'}
+                      autoComplete="off"
+                      value={passcode}
+                      onChange={(e) => setPasscode(e.target.value)}
+                      placeholder="Enter admin passcode"
+                      className={`${INPUT_CLASS} pr-10`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPasscode((prev) => !prev)}
+                      aria-label={showPasscode ? 'Hide admin passcode' : 'Show admin passcode'}
+                      className="w-8 h-8 inline-flex items-center justify-center rounded text-slate-400 hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    >
+                      {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {authError && (
+                  <p role="alert" className="text-sm text-rose-400 font-medium">
+                    {authError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loggingIn || !passcode.trim()}
+                  className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-50 rounded-lg cursor-pointer"
+                >
+                  {loggingIn ? 'Verifying...' : 'Unlock Admin Panel'}
+                </button>
+              </form>
+
+              <div className="pt-3 border-t border-sky-500/20 space-y-2 text-center">
+                <p className="text-xs text-slate-400">
+                  {cloudFallbackAvailable
+                    ? 'Static / cloud console fallback:'
+                    : 'Or sign in directly via Firebase Admin Google Auth:'}
+                </p>
+                <button
+                  type="button"
+                  disabled={loggingIn}
+                  onClick={() => void handleGoogleAdminSignIn()}
+                  className="w-full py-2.5 px-4 text-xs sm:text-sm font-semibold text-sky-300 bg-[#0D2038] hover:bg-[#173453] border border-sky-500/35 rounded-lg inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Cloud className="w-4 h-4 text-sky-400" />
+                  <span>Sign in with Authorized Google Account</span>
+                </button>
               </div>
+            </div>
+          ) : (() => {
+            const currentSection = resolveMainSection(activeTab);
+            const mainNavItems: Array<{
+              section: AdminMainSection;
+              label: string;
+              icon: typeof LayoutDashboard;
+            }> = [
+              { section: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+              { section: 'students', label: 'Students', icon: Users },
+              { section: 'content', label: 'Website Content', icon: Globe },
+              { section: 'notes', label: 'Notes', icon: BookOpen },
+              { section: 'media', label: 'Media', icon: Image },
+              { section: 'settings', label: 'Settings', icon: Settings },
+              { section: 'security', label: 'Security', icon: Shield },
+            ];
+
+            return (
+              <div className="flex flex-col lg:flex-row gap-6">
+                {/* Desktop Sidebar + Mobile Scrollable Navigation */}
+                <aside className="lg:w-56 shrink-0">
+                  <nav
+                    aria-label="Admin sections"
+                    className="flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0 lg:sticky lg:top-0"
+                  >
+                    {mainNavItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = currentSection === item.section;
+                      return (
+                        <button
+                          key={item.section}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(SECTION_DEFAULT_TAB[item.section]);
+                            setStatusMessage(null);
+                            clearErrorBanner();
+                          }}
+                          className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-sky-600 text-white border border-sky-400/50 shadow-sm'
+                              : 'bg-[#0D2038] text-slate-300 border border-sky-500/15 hover:bg-[#173453] hover:text-white'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </nav>
+                </aside>
+
+                {/* Active Workspace Column */}
+                <div className="flex-1 min-w-0">
+                  {/* Contextual Sub-Tabs for Grouped Sections */}
+                  {currentSection === 'content' && (
+                    <div className="flex flex-wrap gap-2 pb-4 mb-5 border-b border-sky-500/20">
+                      {(
+                        [
+                          { id: 'coaching', label: 'Coaching, Features & Links' },
+                          { id: 'teacher', label: 'Teacher Profile' },
+                          {
+                            id: 'updates',
+                            label: `Daily Updates (${adminData?.dailyUpdates?.length || 0})`,
+                          },
+                        ] as const
+                      ).map((sub) => (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => setActiveTab(sub.id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                            activeTab === sub.id
+                              ? 'bg-sky-500/25 text-sky-300 border border-sky-400/60'
+                              : 'bg-[#0D2038] text-slate-300 border border-sky-500/15 hover:text-white'
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {currentSection === 'media' && (
+                    <div className="flex flex-wrap gap-2 pb-4 mb-5 border-b border-sky-500/20">
+                      {(
+                        [
+                          { id: 'gallery', label: 'Photos, Videos & PDFs' },
+                          { id: 'photos', label: 'Photo Descriptions' },
+                        ] as const
+                      ).map((sub) => (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => setActiveTab(sub.id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                            activeTab === sub.id
+                              ? 'bg-sky-500/25 text-sky-300 border border-sky-400/60'
+                              : 'bg-[#0D2038] text-slate-300 border border-sky-500/15 hover:text-white'
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {currentSection === 'settings' && (
+                    <div className="flex flex-wrap gap-2 pb-4 mb-5 border-b border-sky-500/20">
+                      {(
+                        [
+                          { id: 'seo', label: 'SEO & App Links' },
+                          {
+                            id: 'feedback',
+                            label: `Feedback & Ratings (${adminData?.feedbacks?.length || 0})`,
+                          },
+                        ] as const
+                      ).map((sub) => (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => setActiveTab(sub.id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                            activeTab === sub.id
+                              ? 'bg-sky-500/25 text-sky-300 border border-sky-400/60'
+                              : 'bg-[#0D2038] text-slate-300 border border-sky-500/15 hover:text-white'
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
               {/* Permanent Cloud Persistence & Backup Bar */}
               <div className="mb-5 p-3.5 sm:p-4 rounded-xl border border-zinc-800 bg-[#0D0F14] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -4890,10 +5083,101 @@ export function AdminPanel({
                   }}
                 />
               )}
-            </div>
-          )}
+
+              {/* Dashboard Overview */}
+              {activeTab === 'dashboard' && authToken && (
+                <AdminDashboardTab
+                  authToken={authToken}
+                  siteData={adminData}
+                  onNavigateSection={(sec) => {
+                    setActiveTab(SECTION_DEFAULT_TAB[sec]);
+                    setStatusMessage(null);
+                    clearErrorBanner();
+                  }}
+                />
+              )}
+
+              {/* Security & Passcode Management */}
+              {activeTab === 'security' && authToken && (
+                <AdminSecurityTab
+                  authToken={authToken}
+                  onStatusMessage={(msg) => {
+                    clearErrorBanner();
+                    setStatusMessage(msg);
+                  }}
+                  onErrorMessage={(msg) => {
+                    setStatusMessage(null);
+                    setErrorMessage(msg);
+                  }}
+                  onSignOut={() => {
+                    const tokenToRevoke = authToken;
+                    setAuthToken(null);
+                    setAdminData(null);
+                    setPasscode('');
+                    if (tokenToRevoke && tokenToRevoke !== 'cloud-session') {
+                      void fetch('/api/admin/logout', {
+                        method: 'POST',
+                        headers: { 'x-admin-token': tokenToRevoke },
+                      });
+                    }
+                  }}
+                />
+              )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
+
+      {/* Confirmation Dialog for Destructive Actions */}
+      {pendingConfirm && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-sky-500/30 bg-[#0D2038] p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-400 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-base font-bold text-white">{pendingConfirm.title}</h4>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {pendingConfirm.description}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={() => setPendingConfirm(null)}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-300 bg-[#071426] border border-sky-500/20 hover:bg-[#173453] rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={async () => {
+                  setConfirmBusy(true);
+                  try {
+                    await pendingConfirm.onConfirm();
+                  } finally {
+                    setConfirmBusy(false);
+                    setPendingConfirm(null);
+                  }
+                }}
+                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 rounded-lg cursor-pointer"
+              >
+                {confirmBusy ? 'Processing...' : pendingConfirm.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

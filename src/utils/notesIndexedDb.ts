@@ -5,7 +5,6 @@ import {
   type SelfNoteDocument,
   type SyncQueueEntry,
 } from './selfNotesLogic';
-import { getStoredStudentToken } from './studentAuth';
 
 const DB_VERSION = 1;
 const STORE_NOTES = 'notes';
@@ -306,7 +305,7 @@ export async function flushSelfNoteSyncQueue(): Promise<SyncNotesResult> {
     };
   }
 
-  const studentToken = getStoredStudentToken();
+  const studentToken: string | null = null;
   let mirror = readFallbackList<SelfNoteDocument>(remoteCacheKey);
   let syncedCount = 0;
   const remainingQueue: SyncQueueEntry[] = [];

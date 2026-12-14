@@ -53,7 +53,6 @@ import {
   validateGalleryInput,
   validateLearningResourceInput,
   validateTeacherProfile,
-  verifyAdminPasscodeHash,
 } from './coachingLogic';
 import { DEFAULT_SITE_DATA } from './seedData';
 import type { GalleryItem, LearningResource } from '../types/coaching';
@@ -442,12 +441,6 @@ test('isTransientGeminiApiError targets 503, 429, and timeout errors while skipp
   assert.equal(isTransientGeminiApiError(new Error('API_KEY_INVALID 400')), false);
   assert.equal(isTransientGeminiApiError(new Error('403 PERMISSION_DENIED')), false);
   assert.equal(isTransientGeminiApiError(new Error('404 NOT_FOUND')), false);
-});
-
-test('verifyAdminPasscodeHash rejects empty and old/invalid passcodes', async () => {
-  assert.equal(await verifyAdminPasscodeHash(''), false);
-  assert.equal(await verifyAdminPasscodeHash('wrong-passcode'), false);
-  assert.equal(await verifyAdminPasscodeHash('@surendra sir 9939'), false);
 });
 
 test('applyRealtimeCloudUpdate updates live fields and preserves unchanged sections', () => {

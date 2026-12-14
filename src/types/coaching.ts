@@ -131,14 +131,26 @@ export interface StudentProfile {
   name: string;
   classLevel: string;
   mobile: string;
+  email?: string;
   avatarId?: string;
   photoUrl?: string;
   isActive: boolean;
+  securitySetupCompleted?: boolean;
+  securityQuestions?: string[];
+  blockedReason?: string;
   passwordVersion: number;
   createdAt: string;
   updatedAt: string;
   lastLoginAt?: string;
 }
+
+export type RecoveryRequestType = 'password_reset' | 'security_recovery';
+export type RecoveryRequestStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'completed'
+  | 'resolved';
 
 export interface PasswordResetRequest {
   id: string;
@@ -146,10 +158,39 @@ export interface PasswordResetRequest {
   studentDocId?: string;
   studentName?: string;
   mobile: string;
+  email?: string;
+  identifier?: string;
+  requestType?: RecoveryRequestType;
   note?: string;
-  status: 'pending' | 'resolved';
+  adminNote?: string;
+  status: RecoveryRequestStatus;
   requestedAt: string;
+  updatedAt?: string;
   resolvedAt?: string;
+}
+
+export type AccountRecoveryRequest = PasswordResetRequest;
+
+export interface AuthAuditLogEntry {
+  id: string;
+  timestamp: string;
+  eventType: string;
+  actorRole: 'student' | 'admin' | 'anonymous';
+  actorId?: string;
+  identifierMasked?: string;
+  success: boolean;
+  detail?: string;
+}
+
+export interface AdminDashboardStats {
+  totalStudents: number;
+  activeStudents: number;
+  suspendedStudents: number;
+  securitySetupCompletedCount: number;
+  pendingRecoveryRequests: number;
+  totalRecoveryRequests: number;
+  recentRegistrationsCount: number;
+  failedAuthAlertsCount: number;
 }
 
 export interface AppSeoConfig {
