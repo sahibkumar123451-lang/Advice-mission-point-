@@ -14,7 +14,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
-  getFirestore,
+  initializeFirestore,
   onSnapshot,
   query,
   serverTimestamp,
@@ -40,13 +40,18 @@ import type {
 import {
   extractFirebaseErrorText,
   hashNormalizedEmail,
+  isTransientFirebaseNetworkError,
   retryWithExponentialBackoff,
   sortDailyUpdatesByDate,
   validateFeedbackInput,
 } from './coachingLogic';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  { experimentalAutoDetectLongPolling: true },
+  firebaseConfig.firestoreDatabaseId,
+);
 export const auth = getAuth(app);
 
 export enum OperationType {
@@ -102,14 +107,17 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await retryWithExponentialBackoff(
       () => getDocFromServer(doc(db, 'test', 'connection')),
-      { maxRetries: 2, baseDelayMs: 500 },
+      { maxRetries: 2, baseDelayMs: 600 },
     );
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (error instanceof Error && isTransientFirebaseNetworkError(error)) {
+      console.warn('Firestore connection check skipped while client is offline.');
     }
   }
 }
@@ -257,6 +265,9 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
       };
     }
   } catch (error) {
+    if (isTransientFirebaseNetworkError(error)) {
+      return result;
+    }
     handleFirestoreError(error, OperationType.GET, 'coachingConfig/main');
   }
 
@@ -292,6 +303,9 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
   } catch (error) {
+    if (isTransientFirebaseNetworkError(error)) {
+      return result;
+    }
     handleFirestoreError(error, OperationType.LIST, 'galleryItems');
   }
 
@@ -338,6 +352,9 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     }
   } catch (error) {
+    if (isTransientFirebaseNetworkError(error)) {
+      return result;
+    }
     handleFirestoreError(error, OperationType.LIST, 'learningHubItems');
   }
 
@@ -371,6 +388,9 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
       );
     }
   } catch (error) {
+    if (isTransientFirebaseNetworkError(error)) {
+      return result;
+    }
     handleFirestoreError(error, OperationType.LIST, 'dailyUpdates');
   }
 
@@ -434,6 +454,9 @@ export function subscribeToPublicSiteFromFirestore(
   };
 
   const reportError = (err: unknown, op: OperationType, path: string) => {
+    if (isTransientFirebaseNetworkError(err)) {
+      return;
+    }
     try {
       handleFirestoreError(err, op, path);
     } catch (wrapped) {

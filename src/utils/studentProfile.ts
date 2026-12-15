@@ -90,3 +90,39 @@ export function setProfileWelcomeDismissed(dismissed: boolean): void {
     // ignore
   }
 }
+
+export function validateStudentFullName(rawName: string): {
+  valid: boolean;
+  normalized: string;
+} {
+  const normalized = rawName.trim().replace(/\s+/g, ' ');
+  if (!normalized || normalized.length < 3 || normalized.length > 80) {
+    return { valid: false, normalized };
+  }
+  // Allow Unicode letters + combining marks (English, Hindi/Devanagari, etc.), spaces, dots, hyphens, and apostrophes
+  if (!/^[\p{L}\p{M}\s.'-]+$/u.test(normalized)) {
+    return { valid: false, normalized };
+  }
+  const lettersOnly = normalized.replace(/[^\p{L}]/gu, '');
+  if (lettersOnly.length < 3) {
+    return { valid: false, normalized };
+  }
+  // Reject repeated single-character junk like "aaaa" or "zzzz"
+  const uniqueChars = new Set(Array.from(lettersOnly.toLowerCase()));
+  if (uniqueChars.size < 2) {
+    return { valid: false, normalized };
+  }
+  const words = normalized.split(' ').filter(Boolean);
+  const hasMeaningfulWord = words.some(
+    (w) => w.replace(/[^\p{L}]/gu, '').length >= 2,
+  );
+  if (!hasMeaningfulWord) {
+    return { valid: false, normalized };
+  }
+  return { valid: true, normalized };
+}
+
+export function validateStudentClassLevel(rawClass: string): boolean {
+  return rawClass.trim().length > 0;
+}
+

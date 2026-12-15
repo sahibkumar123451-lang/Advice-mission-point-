@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Camera,
   Check,
@@ -17,6 +17,7 @@ import {
   saveStudentProfile,
   deleteStudentProfile,
   setProfileWelcomeDismissed,
+  validateStudentFullName,
 } from '../../utils/studentProfile';
 
 interface StudentProfileModalProps {
@@ -29,7 +30,6 @@ interface StudentProfileModalProps {
 }
 
 export function StudentProfileModal({
-  t,
   isHindi,
   isOpen,
   onClose,
@@ -41,11 +41,18 @@ export function StudentProfileModal({
   const [classLevel, setClassLevel] = useState(existing?.classLevel || 'Class 12');
   const [avatarId, setAvatarId] = useState(existing?.avatarId || 'scholar-blue');
   const [photoUrl, setPhotoUrl] = useState(existing?.photoUrl || '');
-  const [activeTab, setActiveTab] = useState<'create' | 'skip'>(
-    isWelcomePrompt && !existing ? 'create' : 'create',
-  );
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const latest = loadStudentProfile();
+    setName(latest?.name || '');
+    setClassLevel(latest?.classLevel || 'Class 12');
+    setAvatarId(latest?.avatarId || 'scholar-blue');
+    setPhotoUrl(latest?.photoUrl || '');
+    setError(null);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -72,17 +79,18 @@ export function StudentProfileModal({
 
   const handleSave = (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
+    const nameCheck = validateStudentFullName(name);
+    if (!nameCheck.valid) {
       setError(
         isHindi
-          ? 'कृपया अपना पूरा नाम दर्ज करें।'
-          : 'Please enter your full name.',
+          ? 'कृपया अपना सही पूरा नाम दर्ज करें।'
+          : 'Please enter a valid full name.',
       );
       return;
     }
 
     const updated = saveStudentProfile({
-      name: name.trim(),
+      name: nameCheck.normalized,
       classLevel,
       photoUrl: photoUrl || undefined,
       avatarId,
@@ -135,6 +143,7 @@ export function StudentProfileModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label={isHindi ? 'प्रोफाइल बंद करें' : 'Close profile dialog'}
             className="w-8 h-8 rounded-full hover:bg-[var(--acc-secondary)] flex items-center justify-center text-[var(--acc-muted)] hover:text-[var(--acc-text)] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -192,6 +201,15 @@ export function StudentProfileModal({
                   className="hidden"
                 />
               </div>
+              {photoUrl && (
+                <button
+                  type="button"
+                  onClick={() => setPhotoUrl('')}
+                  className="text-[11px] font-semibold text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
+                >
+                  {isHindi ? 'फोटो हटाएँ' : 'Remove Photo'}
+                </button>
+              )}
               <div className="flex items-center gap-2 flex-wrap justify-center">
                 {AVATAR_PRESETS.map((preset) => (
                   <button

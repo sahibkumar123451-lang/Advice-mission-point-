@@ -114,6 +114,7 @@ export function HomeScreen({
                 </h1>
                 <p className="text-xs sm:text-sm font-semibold text-[var(--acc-accent)]">
                   {getTimeOfDayGreeting(currentHour, language)}
+                  {student.classLevel ? ` · ${student.classLevel}` : ''}
                 </p>
               </div>
             </div>

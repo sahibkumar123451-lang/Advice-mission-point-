@@ -264,7 +264,7 @@ export function AppShell({
                   </span>
                   {student && (
                     <span className="text-[11px] text-[var(--acc-muted)] block truncate">
-                      {student.name} · {student.studentId}
+                      {student.name} · {student.classLevel}
                     </span>
                   )}
                 </div>

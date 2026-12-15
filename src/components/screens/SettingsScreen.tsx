@@ -1,22 +1,15 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertCircle,
   Bell,
   Building2,
   Camera,
   Check,
-  CheckCircle2,
   Copy,
   Edit3,
   ExternalLink,
-  Eye,
-  EyeOff,
   Globe,
   HardDrive,
   Info,
-  KeyRound,
-  LogIn,
-  LogOut,
   MapPin,
   Mic,
   Moon,
@@ -29,7 +22,6 @@ import {
   Smartphone,
   Sparkles,
   Sun,
-  Upload,
   User,
   Volume2,
   VolumeX,
@@ -43,8 +35,8 @@ import {
 } from '../../i18n/translations';
 import type { SiteData, StudentProfile } from '../../types/coaching';
 import type { AppSettings, AppTheme } from '../../utils/appSettings';
-import { CLASS_LEVEL_OPTIONS, formatDisplayDate } from '../../utils/coachingLogic';
-import { AVATAR_PRESETS, getAvatarPreset } from '../../utils/studentProfile';
+import { formatDisplayDate } from '../../utils/coachingLogic';
+import { getAvatarPreset } from '../../utils/studentProfile';
 import type { AdminTab } from '../AdminPanel';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { GreyMovingLineLoader } from '../ui/MotionPrimitives';
@@ -87,28 +79,6 @@ export function SettingsScreen({
   const avatar = getAvatarPreset(student?.avatarId);
   const appConfig = siteData.appConfig;
 
-  // 1. Account Settings state
-  const [accountActionMessage, setAccountActionMessage] = useState<string | null>(null);
-  const [accountActionError, setAccountActionError] = useState<string | null>(null);
-
-  const [showEditProfile, setShowEditProfile] = useState(false);
-  const [editName, setEditName] = useState(student?.name || '');
-  const [editClassLevel, setEditClassLevel] = useState(student?.classLevel || 'Class 12');
-  const [editAvatarId, setEditAvatarId] = useState(student?.avatarId || 'scholar-blue');
-  const [editPhotoUrl, setEditPhotoUrl] = useState(student?.photoUrl || '');
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
-
-  const [showChangePassword, setShowChangePassword] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showCurrPwd, setShowCurrPwd] = useState(false);
-  const [showNewPwd, setShowNewPwd] = useState(false);
-  const [showConfPwd, setShowConfPwd] = useState(false);
-  const [changingPassword, setChangingPassword] = useState(false);
-  const [requestingReset, setRequestingReset] = useState(false);
-
   // 4 & 5. Notifications & Permissions state
   const [notifPerm, setNotifPerm] = useState<PermissionStateLabel>('unsupported');
   const [cameraPerm, setCameraPerm] = useState<PermissionStateLabel>('prompt');
@@ -120,15 +90,6 @@ export function SettingsScreen({
 
   // 6. Share & Copy Link state
   const [copiedLink, setCopiedLink] = useState(false);
-
-  useEffect(() => {
-    if (student) {
-      setEditName(student.name);
-      setEditClassLevel(student.classLevel);
-      setEditAvatarId(student.avatarId || 'scholar-blue');
-      setEditPhotoUrl(student.photoUrl || '');
-    }
-  }, [student]);
 
   const checkPermissionsStatus = useCallback(async () => {
     if (typeof window === 'undefined') return;

@@ -14,10 +14,7 @@ import { SettingsScreen } from './components/screens/SettingsScreen';
 import { VideoScreen } from './components/screens/VideoScreen';
 import { StudentProfileModal } from './components/student/StudentProfileModal';
 import { StudentLoginWelcomeFlow } from './components/student/StudentLoginWelcomeFlow';
-import {
-  GreyMovingLineLoader,
-  OpeningLogoReveal,
-} from './components/ui/MotionPrimitives';
+import { GreyMovingLineLoader } from './components/ui/MotionPrimitives';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { getTranslations } from './i18n/translations';
 import type { SiteData, StudentProfile } from './types/coaching';
@@ -91,17 +88,28 @@ export default function App() {
     () => loadOfflineSiteSnapshot() || DEFAULT_SITE_DATA,
   );
   const [initialLoading, setInitialLoading] = useState(true);
-  const [revealDone, setRevealDone] = useState(false);
 
-  // Optional Student Profile System
   const [studentProfile, setStudentProfile] = useState<StudentProfile | null>(() => {
     const profile = loadStudentProfile();
     setActiveNotesStudentScope(profile?.id);
     return profile;
   });
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState(() => {
-    return !loadStudentProfile() && !isProfileWelcomeDismissed();
+
+  const [revealDone, setRevealDone] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (
+        params.get('autostart') === '1' ||
+        params.get('admin') === '1' ||
+        window.location.hash === '#admin'
+      ) {
+        return true;
+      }
+    }
+    return Boolean(loadStudentProfile() || isProfileWelcomeDismissed());
   });
+
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
   const [activeScreen, setActiveScreen] = useState<AppScreen>('home');
   const [notesInitialSubView, setNotesInitialSubView] =
@@ -480,179 +488,182 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <StudentLoginWelcomeFlow
-        t={t}
-        isHindi={settings.language === 'hi'}
-        onComplete={(profile) => {
-          if (profile) {
-            setStudentProfile(profile);
-            setActiveNotesStudentScope(profile.id);
-            void loadScopedNotes();
-          }
-          setRevealDone(true);
-        }}
-      />
-
-      <AppShell
-        activeScreen={activeScreen}
-        onNavigate={(screen) => {
-          if (screen === 'self-notes') {
-            void handleOpenSelfNote();
-          } else {
-            navigateScreen(screen);
-          }
-        }}
-        t={t}
-        language={settings.language}
-        student={studentProfile}
-        onOpenProfileModal={() => setIsProfileModalOpen(true)}
-        isOnline={isOnline}
-        isSyncing={isSyncingNotes || initialLoading}
-        pendingSyncCount={pendingSyncCount}
-      >
-        {initialLoading && !siteData.coaching.name ? (
-          <div className="max-w-3xl mx-auto px-4 py-12">
-            <GreyMovingLineLoader label={t.status.loading} />
-          </div>
-        ) : null}
-
-        {activeScreen === 'home' && (
-          <HomeScreen
-            siteData={siteData}
+      {!revealDone ? (
+        <StudentLoginWelcomeFlow
+          isHindi={settings.language === 'hi'}
+          onComplete={(profile) => {
+            if (profile) {
+              setStudentProfile(profile);
+              setActiveNotesStudentScope(profile.id);
+              void loadScopedNotes();
+            }
+            setRevealDone(true);
+          }}
+        />
+      ) : (
+        <>
+          <AppShell
+            activeScreen={activeScreen}
+            onNavigate={(screen) => {
+              if (screen === 'self-notes') {
+                void handleOpenSelfNote();
+              } else {
+                navigateScreen(screen);
+              }
+            }}
             t={t}
             language={settings.language}
             student={studentProfile}
-            onNavigate={(target) => {
-              if (target === 'self-notes') {
-                void handleOpenSelfNote();
-              } else {
-                navigateScreen(target);
-              }
-            }}
-          />
-        )}
-
-        {activeScreen === 'about' && (
-          <AboutScreen siteData={siteData} t={t} />
-        )}
-
-        {activeScreen === 'video' && (
-          <VideoScreen siteData={siteData} t={t} isOnline={isOnline} />
-        )}
-
-        {activeScreen === 'pdf' && (
-          <PdfScreen siteData={siteData} t={t} isOnline={isOnline} />
-        )}
-
-        {activeScreen === 'notes' && (
-          <NotesScreen
-            siteData={siteData}
-            selfNotes={selfNotes}
-            t={t}
-            initialSubView={notesInitialSubView}
-            onOpenSelfNote={(id) => void handleOpenSelfNote(id)}
-            onReadSelfNote={(id) => handleReadSelfNote(id)}
-            onCreateNewSelfNote={() => void handleCreateSelfNote()}
-            onToggleFavoriteNote={(id) => void handleToggleFavoriteNote(id)}
-            onRenameSelfNote={(id, title) => void handleRenameSelfNote(id, title)}
-            onDuplicateSelfNote={(id) => void handleDuplicateSelfNote(id)}
-            onTrashSelfNote={(id) => void handleTrashSelfNote(id)}
-            onRestoreSelfNote={(id) => void handleRestoreSelfNote(id)}
-            onDeleteSelfNote={(id) => void handleDeleteSelfNote(id)}
-            onNavigate={navigateScreen}
-          />
-        )}
-
-        {activeScreen === 'self-notes' && (
-          <SelfNotesEditor
-            notes={selfNotes}
-            activeNoteId={activeSelfNoteId}
-            isOnline={isOnline}
-            t={t}
-            soundEnabled={settings.soundEnabled}
-            onToggleSound={() =>
-              updateSettings({ soundEnabled: !settings.soundEnabled })
-            }
-            onSelectNote={(id) => setActiveSelfNoteId(id)}
-            onCreateNote={() => void handleCreateSelfNote()}
-            onSaveNote={handleSaveSelfNote}
-            onDeleteNote={handleDeleteSelfNote}
-            onReadNote={(id) => handleReadSelfNote(id)}
-            onBackToNotes={() => {
-              setNotesInitialSubView('mynotes');
-              setActiveScreen('notes');
-            }}
-          />
-        )}
-
-        {activeScreen === 'note-reader' && (
-          <NoteReaderView
-            note={
-              selfNotes.find((n) => n.id === activeSelfNoteId) ||
-              selfNotes[0] ||
-              null
-            }
-            untitledLabel={t.editor.untitled}
-            onBackToLibrary={() => {
-              setNotesInitialSubView('mynotes');
-              setActiveScreen('notes');
-            }}
-            onEditNote={(id) => void handleOpenSelfNote(id)}
-            onToggleFavorite={(id) => void handleToggleFavoriteNote(id)}
-          />
-        )}
-
-        {activeScreen === 'contact' && (
-          <ContactScreen
-            siteData={siteData}
-            t={t}
-            onFeedbackSound={() =>
-              playSubtleFeedbackTone('save', settings.soundEnabled)
-            }
-          />
-        )}
-
-        {activeScreen === 'settings' && (
-          <SettingsScreen
-            settings={settings}
-            onUpdateSettings={updateSettings}
-            t={t}
-            siteData={siteData}
-            studentProfile={studentProfile}
             onOpenProfileModal={() => setIsProfileModalOpen(true)}
             isOnline={isOnline}
-            isSyncing={isSyncingNotes}
+            isSyncing={isSyncingNotes || initialLoading}
             pendingSyncCount={pendingSyncCount}
-            syncError={syncError}
-            onSyncPendingNow={() => void syncPendingNotes()}
-            isAdminUnlocked={isAdminUnlocked}
-            onOpenAdmin={(tab) => openAdminTab(tab || 'dashboard')}
+          >
+            {initialLoading && !siteData.coaching.name ? (
+              <div className="max-w-3xl mx-auto px-4 py-12">
+                <GreyMovingLineLoader label={t.status.loading} />
+              </div>
+            ) : null}
+
+            {activeScreen === 'home' && (
+              <HomeScreen
+                siteData={siteData}
+                t={t}
+                language={settings.language}
+                student={studentProfile}
+                onNavigate={(target) => {
+                  if (target === 'self-notes') {
+                    void handleOpenSelfNote();
+                  } else {
+                    navigateScreen(target);
+                  }
+                }}
+              />
+            )}
+
+            {activeScreen === 'about' && (
+              <AboutScreen siteData={siteData} t={t} />
+            )}
+
+            {activeScreen === 'video' && (
+              <VideoScreen siteData={siteData} t={t} isOnline={isOnline} />
+            )}
+
+            {activeScreen === 'pdf' && (
+              <PdfScreen siteData={siteData} t={t} isOnline={isOnline} />
+            )}
+
+            {activeScreen === 'notes' && (
+              <NotesScreen
+                siteData={siteData}
+                selfNotes={selfNotes}
+                t={t}
+                initialSubView={notesInitialSubView}
+                onOpenSelfNote={(id) => void handleOpenSelfNote(id)}
+                onReadSelfNote={(id) => handleReadSelfNote(id)}
+                onCreateNewSelfNote={() => void handleCreateSelfNote()}
+                onToggleFavoriteNote={(id) => void handleToggleFavoriteNote(id)}
+                onRenameSelfNote={(id, title) => void handleRenameSelfNote(id, title)}
+                onDuplicateSelfNote={(id) => void handleDuplicateSelfNote(id)}
+                onTrashSelfNote={(id) => void handleTrashSelfNote(id)}
+                onRestoreSelfNote={(id) => void handleRestoreSelfNote(id)}
+                onDeleteSelfNote={(id) => void handleDeleteSelfNote(id)}
+                onNavigate={navigateScreen}
+              />
+            )}
+
+            {activeScreen === 'self-notes' && (
+              <SelfNotesEditor
+                notes={selfNotes}
+                activeNoteId={activeSelfNoteId}
+                isOnline={isOnline}
+                t={t}
+                soundEnabled={settings.soundEnabled}
+                onToggleSound={() =>
+                  updateSettings({ soundEnabled: !settings.soundEnabled })
+                }
+                onSelectNote={(id) => setActiveSelfNoteId(id)}
+                onCreateNote={() => void handleCreateSelfNote()}
+                onSaveNote={handleSaveSelfNote}
+                onDeleteNote={handleDeleteSelfNote}
+                onReadNote={(id) => handleReadSelfNote(id)}
+                onBackToNotes={() => {
+                  setNotesInitialSubView('mynotes');
+                  setActiveScreen('notes');
+                }}
+              />
+            )}
+
+            {activeScreen === 'note-reader' && (
+              <NoteReaderView
+                note={
+                  selfNotes.find((n) => n.id === activeSelfNoteId) ||
+                  selfNotes[0] ||
+                  null
+                }
+                untitledLabel={t.editor.untitled}
+                onBackToLibrary={() => {
+                  setNotesInitialSubView('mynotes');
+                  setActiveScreen('notes');
+                }}
+                onEditNote={(id) => void handleOpenSelfNote(id)}
+                onToggleFavorite={(id) => void handleToggleFavoriteNote(id)}
+              />
+            )}
+
+            {activeScreen === 'contact' && (
+              <ContactScreen
+                siteData={siteData}
+                t={t}
+                onFeedbackSound={() =>
+                  playSubtleFeedbackTone('save', settings.soundEnabled)
+                }
+              />
+            )}
+
+            {activeScreen === 'settings' && (
+              <SettingsScreen
+                settings={settings}
+                onUpdateSettings={updateSettings}
+                t={t}
+                siteData={siteData}
+                studentProfile={studentProfile}
+                onOpenProfileModal={() => setIsProfileModalOpen(true)}
+                isOnline={isOnline}
+                isSyncing={isSyncingNotes}
+                pendingSyncCount={pendingSyncCount}
+                syncError={syncError}
+                onSyncPendingNow={() => void syncPendingNotes()}
+                isAdminUnlocked={isAdminUnlocked}
+                onOpenAdmin={(tab) => openAdminTab(tab || 'dashboard')}
+              />
+            )}
+          </AppShell>
+
+          <StudentProfileModal
+            t={t}
+            isHindi={settings.language === 'hi'}
+            isOpen={isProfileModalOpen}
+            onClose={() => setIsProfileModalOpen(false)}
+            onProfileUpdated={(updated) => {
+              setStudentProfile(updated);
+              setActiveNotesStudentScope(updated?.id || null);
+              void loadScopedNotes();
+            }}
+            isWelcomePrompt={false}
           />
-        )}
-      </AppShell>
 
-      <StudentProfileModal
-        t={t}
-        isHindi={settings.language === 'hi'}
-        isOpen={isProfileModalOpen}
-        onClose={() => setIsProfileModalOpen(false)}
-        onProfileUpdated={(updated) => {
-          setStudentProfile(updated);
-          setActiveNotesStudentScope(updated?.id || null);
-          void loadScopedNotes();
-        }}
-        isWelcomePrompt={!loadStudentProfile()}
-      />
+          <OfflineIndicator />
 
-      <OfflineIndicator />
-
-      <AdminPanel
-        isOpen={adminOpen}
-        initialTab={adminInitialTab}
-        onClose={() => setAdminOpen(false)}
-        onSiteUpdated={loadSiteData}
-        onAdminSessionChange={setIsAdminUnlocked}
-      />
+          <AdminPanel
+            isOpen={adminOpen}
+            initialTab={adminInitialTab}
+            onClose={() => setAdminOpen(false)}
+            onSiteUpdated={loadSiteData}
+            onAdminSessionChange={setIsAdminUnlocked}
+          />
+        </>
+      )}
     </MotionConfig>
   );
 }
