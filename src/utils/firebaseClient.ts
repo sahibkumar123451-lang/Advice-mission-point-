@@ -105,12 +105,10 @@ async function testConnection() {
   try {
     await retryWithExponentialBackoff(
       () => getDocFromServer(doc(db, 'test', 'connection')),
-      { maxRetries: 2, baseDelayMs: 600 },
+      { maxRetries: 1, baseDelayMs: 400 },
     );
-  } catch (error) {
-    if (error instanceof Error && isTransientFirebaseNetworkError(error)) {
-      console.warn('Firestore connection check skipped while client is offline.');
-    }
+  } catch {
+    // Gracefully ignore offline or uninitialized connection test documents
   }
 }
 
@@ -412,7 +410,15 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
       result.appConfig = mapAppConfigDoc(appConfigSnap.data());
     }
   } catch (error) {
-    if (isTransientFirebaseNetworkError(error)) {
+    const errText = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (
+      isTransientFirebaseNetworkError(error) ||
+      errText.includes('offline') ||
+      errText.includes('unavailable') ||
+      errText.includes('network') ||
+      errText.includes('quota') ||
+      errText.includes('resource-exhausted')
+    ) {
       return result;
     }
     handleFirestoreError(error, OperationType.GET, 'coachingConfig/main');
@@ -433,7 +439,15 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
   } catch (error) {
-    if (isTransientFirebaseNetworkError(error)) {
+    const errText = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (
+      isTransientFirebaseNetworkError(error) ||
+      errText.includes('offline') ||
+      errText.includes('unavailable') ||
+      errText.includes('network') ||
+      errText.includes('quota') ||
+      errText.includes('resource-exhausted')
+    ) {
       return result;
     }
     handleFirestoreError(error, OperationType.LIST, 'galleryItems');
@@ -454,7 +468,15 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     }
   } catch (error) {
-    if (isTransientFirebaseNetworkError(error)) {
+    const errText = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (
+      isTransientFirebaseNetworkError(error) ||
+      errText.includes('offline') ||
+      errText.includes('unavailable') ||
+      errText.includes('network') ||
+      errText.includes('quota') ||
+      errText.includes('resource-exhausted')
+    ) {
       return result;
     }
     handleFirestoreError(error, OperationType.LIST, 'learningHubItems');
@@ -475,7 +497,15 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
       );
     }
   } catch (error) {
-    if (isTransientFirebaseNetworkError(error)) {
+    const errText = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (
+      isTransientFirebaseNetworkError(error) ||
+      errText.includes('offline') ||
+      errText.includes('unavailable') ||
+      errText.includes('network') ||
+      errText.includes('quota') ||
+      errText.includes('resource-exhausted')
+    ) {
       return result;
     }
     handleFirestoreError(error, OperationType.LIST, 'dailyUpdates');
@@ -485,6 +515,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
     const pubFbQuery = query(
       collection(db, 'feedbackRatings'),
       where('schemaVersion', '==', 2),
+      where('rating', '>=', 1),
     );
     const pubFbSnap = await retryWithExponentialBackoff(
       () => getDocs(pubFbQuery),
@@ -634,7 +665,11 @@ export function subscribeToPublicSiteFromFirestore(
   );
 
   const unsubPublicFeedbacks = onSnapshot(
-    query(collection(db, 'feedbackRatings'), where('schemaVersion', '==', 2)),
+    query(
+      collection(db, 'feedbackRatings'),
+      where('schemaVersion', '==', 2),
+      where('rating', '>=', 1),
+    ),
     (snap) => {
       if (!snap.empty || hasSeenCloudPublicFeedbacks) {
         hasSeenCloudPublicFeedbacks = true;
@@ -891,10 +926,15 @@ export async function saveGalleryItemToCloud(
   const ref = doc(db, 'galleryItems', item.id);
   try {
     await retryWithExponentialBackoff(async () => {
-      const existing = await getDoc(ref);
-      const createdAt = existing.exists()
-        ? existing.data().createdAt
-        : serverTimestamp();
+      let createdAt: unknown = serverTimestamp();
+      try {
+        const existing = await getDoc(ref);
+        if (existing.exists() && existing.data()?.createdAt) {
+          createdAt = existing.data().createdAt;
+        }
+      } catch {
+        // Treat as a new document if pre-read fails
+      }
       const nonceId = createAdminAuthNonceId();
 
       const payload: Record<string, unknown> = {
@@ -1054,10 +1094,15 @@ export async function saveDailyUpdateToCloud(
   const ref = doc(db, 'dailyUpdates', item.id);
   try {
     await retryWithExponentialBackoff(async () => {
-      const existing = await getDoc(ref);
-      const createdAt = existing.exists()
-        ? existing.data().createdAt
-        : serverTimestamp();
+      let createdAt: unknown = serverTimestamp();
+      try {
+        const existing = await getDoc(ref);
+        if (existing.exists() && existing.data()?.createdAt) {
+          createdAt = existing.data().createdAt;
+        }
+      } catch {
+        // Treat as a new document if pre-read fails
+      }
       const nonceId = createAdminAuthNonceId();
 
       const payload: Record<string, unknown> = {
@@ -1223,6 +1268,7 @@ export async function deleteFeedbackFromCloud(
         createdAt: serverTimestamp(),
       });
       batch.delete(doc(db, 'feedbackRatings', id));
+      batch.delete(doc(db, 'feedbackPrivateContacts', id));
       await batch.commit();
     }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
   } catch (error) {

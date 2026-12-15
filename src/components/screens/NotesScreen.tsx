@@ -1,20 +1,28 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
+  Download,
+  ExternalLink,
   FileText,
   Image as ImageIcon,
   PenLine,
   Plus,
   Search,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type { GalleryItem, SiteData } from '../../types/coaching';
 import type { TranslationBundle } from '../../i18n/translations';
 import type { SelfNoteDocument } from '../../utils/selfNotesLogic';
+import { clampZoom, zoomInStep, zoomOutStep } from '../../utils/selfNotesLogic';
+import type { UnifiedPdfItem } from '../../utils/coachingLogic';
 import { normalizeSafeMediaOrExternalUrl } from '../../utils/coachingLogic';
 import { filterAndSortPdfs } from '../../utils/studyFilters';
 import { ResilientImage } from '../ResilientImage';
 import { SavedCopiesLibrary } from '../notes/SavedCopiesLibrary';
+import { GreyMovingLineLoader } from '../ui/MotionPrimitives';
 
 interface NotesScreenProps {
   siteData: SiteData;
@@ -53,10 +61,24 @@ export function NotesScreen({
   const [subView, setSubView] = useState<NotesSubView>(initialSubView);
   const [searchQuery, setSearchQuery] = useState('');
   const [activePhoto, setActivePhoto] = useState<GalleryItem | null>(null);
+  const [activePdf, setActivePdf] = useState<UnifiedPdfItem | null>(null);
+  const [pdfZoom, setPdfZoom] = useState(1);
+  const [frameLoaded, setFrameLoaded] = useState(false);
 
   useEffect(() => {
     setSubView(initialSubView);
   }, [initialSubView]);
+
+  const openInlinePdf = (item: UnifiedPdfItem) => {
+    setPdfZoom(1);
+    setFrameLoaded(false);
+    setActivePdf(item);
+  };
+
+  const activeSafePdfUrl = activePdf
+    ? normalizeSafeMediaOrExternalUrl(activePdf.pdfUrl)
+    : '';
+  const isDataPdf = activeSafePdfUrl.startsWith('data:application/pdf');
 
   const activeCopiesCount = useMemo(
     () => selfNotes.filter((n) => !n.isTrashed).length,
@@ -199,16 +221,22 @@ export function NotesScreen({
                         <p className="text-xs text-blue-300">{[item.classLevel, item.subject, item.chapter].filter(Boolean).join(' · ')}</p>
                         <h3 className="mt-1 font-display text-base font-bold text-[var(--acc-text)]">{item.title}</h3>
                       </div>
-                      <div className="pt-3 border-t border-white/15 flex justify-end">
-                        <a
-                          href={pdfUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                          <span>Open PDF</span>
-                        </a>
+                      <div className="pt-3 border-t border-white/15 flex items-center justify-between gap-2">
+                        <span className="text-xs text-[var(--acc-muted)] truncate max-w-[180px]">
+                          {item.pdfName || 'PDF Document'}
+                        </span>
+                        {pdfUrl ? (
+                          <button
+                            type="button"
+                            onClick={() => openInlinePdf(item)}
+                            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>Open PDF</span>
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-400">Unavailable</span>
+                        )}
                       </div>
                     </article>
                   );
@@ -276,21 +304,148 @@ export function NotesScreen({
       </div>
 
       {/* Photo Preview Modal */}
-      {activePhoto && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setActivePhoto(null)}>
-          <div role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-[var(--acc-bg)] border border-blue-500/30 overflow-hidden shadow-2xl text-[var(--acc-text)]">
-            <div className="px-5 py-3 border-b border-[var(--acc-border)] flex items-center justify-between">
-              <h3 className="font-display text-base font-bold text-[var(--acc-text)]">{activePhoto.title}</h3>
-              <button type="button" onClick={() => setActivePhoto(null)} className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[var(--acc-muted)] hover:bg-slate-800 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
+      {activePhoto &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[80] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setActivePhoto(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-[var(--acc-bg)] border border-blue-500/30 overflow-hidden shadow-2xl text-[var(--acc-text)]"
+            >
+              <div className="px-5 py-3 border-b border-[var(--acc-border)] flex items-center justify-between">
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)]">
+                  {activePhoto.title}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setActivePhoto(null)}
+                  aria-label="Close photo preview"
+                  className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[var(--acc-muted)] hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-4 flex-1 flex items-center justify-center bg-slate-950">
+                <img
+                  src={normalizeSafeMediaOrExternalUrl(activePhoto.mediaUrl)}
+                  alt={activePhoto.title}
+                  className="max-h-[75vh] w-auto object-contain rounded-lg"
+                />
+              </div>
             </div>
-            <div className="p-4 flex-1 flex items-center justify-center bg-slate-950">
-              <img src={normalizeSafeMediaOrExternalUrl(activePhoto.mediaUrl)} alt={activePhoto.title} className="max-h-[75vh] w-auto object-contain rounded-lg" />
+          </div>,
+          document.body,
+        )}
+
+      {/* Inline Scroll & Zoom PDF Reader Modal */}
+      {activePdf &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[80] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5"
+            onClick={() => setActivePdf(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={activePdf.title}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-5xl h-[90dvh] flex flex-col rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-bg)] overflow-hidden shadow-2xl text-[var(--acc-text)]"
+            >
+              <div className="px-4 py-3 border-b border-[var(--acc-border)] flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-display text-sm sm:text-base font-bold text-[var(--acc-text)] truncate">
+                    {activePdf.title}
+                  </h3>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPdfZoom((z) => zoomOutStep(z))}
+                    aria-label={t.editor.zoomOut}
+                    className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-[var(--acc-border)] text-[var(--acc-text)] cursor-pointer"
+                  >
+                    <ZoomOut className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPdfZoom(1)}
+                    className="h-9 px-2.5 rounded-lg border border-[var(--acc-border)] text-xs font-mono tabular-nums text-[var(--acc-text)] cursor-pointer"
+                  >
+                    {Math.round(clampZoom(pdfZoom) * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPdfZoom((z) => zoomInStep(z))}
+                    aria-label={t.editor.zoomIn}
+                    className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-[var(--acc-border)] text-[var(--acc-text)] cursor-pointer"
+                  >
+                    <ZoomIn className="w-4 h-4" aria-hidden="true" />
+                  </button>
+
+                  {activeSafePdfUrl ? (
+                    <a
+                      href={activeSafePdfUrl}
+                      download={activePdf.pdfName || `${activePdf.title}.pdf`}
+                      aria-label={t.pdf.downloadPdf}
+                      title={t.pdf.downloadPdf}
+                      className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-[var(--acc-border)] text-[var(--acc-text)]"
+                    >
+                      <Download className="w-4 h-4" aria-hidden="true" />
+                    </a>
+                  ) : null}
+
+                  {activeSafePdfUrl && !isDataPdf ? (
+                    <a
+                      href={activeSafePdfUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={t.pdf.openExternal}
+                      title={t.pdf.openExternal}
+                      className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-[var(--acc-border)] text-[var(--acc-text)]"
+                    >
+                      <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                    </a>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    onClick={() => setActivePdf(null)}
+                    aria-label={t.pdf.closeViewer}
+                    className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[var(--acc-muted)] hover:bg-slate-800 cursor-pointer"
+                  >
+                    <X className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {!frameLoaded ? <GreyMovingLineLoader /> : null}
+
+              <div className="flex-1 overflow-auto bg-slate-950 p-2 sm:p-4">
+                <div
+                  style={{
+                    width: `${Math.round(clampZoom(pdfZoom) * 100)}%`,
+                    minWidth: '100%',
+                    height: `${Math.round(clampZoom(pdfZoom) * 100)}%`,
+                    minHeight: '100%',
+                  }}
+                >
+                  <iframe
+                    src={`${activeSafePdfUrl}#toolbar=0&navpanes=0`}
+                    title={activePdf.title}
+                    onLoad={() => setFrameLoaded(true)}
+                    className="w-full h-full min-h-[68vh] rounded-xl border border-[var(--acc-border)] bg-white"
+                  />
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
 
       {/* Footer: Developed by Hariom Kumar */}
       <footer className="mt-12 border-t border-[var(--acc-border)] bg-[var(--acc-footer)] py-6 text-center space-y-1.5">

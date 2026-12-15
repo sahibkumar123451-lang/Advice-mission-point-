@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Camera,
   Check,
@@ -42,6 +43,7 @@ export function StudentProfileModal({
   const [avatarId, setAvatarId] = useState(existing?.avatarId || 'scholar-blue');
   const [photoUrl, setPhotoUrl] = useState(existing?.photoUrl || '');
   const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -52,6 +54,7 @@ export function StudentProfileModal({
     setAvatarId(latest?.avatarId || 'scholar-blue');
     setPhotoUrl(latest?.photoUrl || '');
     setError(null);
+    setConfirmDelete(false);
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -106,22 +109,20 @@ export function StudentProfileModal({
     onClose();
   };
 
-  const handleDelete = () => {
-    if (
-      window.confirm(
-        isHindi
-          ? 'क्या आप वास्तव में अपना प्रोफाइल हटाना चाहते हैं?'
-          : 'Are you sure you want to delete your profile?',
-      )
-    ) {
-      deleteStudentProfile();
-      onProfileUpdated(null);
-      onClose();
-    }
+  const handleDeleteConfirmed = () => {
+    deleteStudentProfile();
+    setConfirmDelete(false);
+    onProfileUpdated(null);
+    onClose();
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
+  const modalContent = (
+    <div
+      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn"
+      role="dialog"
+      aria-modal="true"
+      aria-label={isHindi ? 'स्टूडेंट प्रोफाइल' : 'Student Profile'}
+    >
       <div className="w-full max-w-md rounded-3xl bg-[var(--acc-card)] border border-[var(--acc-border)] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-[var(--acc-border)] flex items-center justify-between bg-[var(--acc-secondary)]/50">
@@ -294,10 +295,10 @@ export function StudentProfileModal({
                 >
                   {isHindi ? 'अभी छोड़ें (Skip)' : 'Skip for Now'}
                 </button>
-                {existing && (
+                {existing && !confirmDelete && (
                   <button
                     type="button"
-                    onClick={handleDelete}
+                    onClick={() => setConfirmDelete(true)}
                     className="h-10 px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 font-semibold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -305,10 +306,40 @@ export function StudentProfileModal({
                   </button>
                 )}
               </div>
+
+              {existing && confirmDelete && (
+                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-rose-300">
+                    {isHindi
+                      ? 'क्या आप वाकई प्रोफाइल हटाना चाहते हैं?'
+                      : 'Delete your saved profile?'}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="px-3 py-1.5 rounded-lg bg-[var(--acc-secondary)] text-[var(--acc-text)] text-xs font-semibold cursor-pointer"
+                    >
+                      {isHindi ? 'रद्द करें' : 'Cancel'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteConfirmed}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                    >
+                      {isHindi ? 'हाँ, हटाएँ' : 'Confirm Delete'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </form>
         </div>
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(modalContent, document.body)
+    : modalContent;
 }

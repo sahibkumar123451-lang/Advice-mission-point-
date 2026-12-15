@@ -419,7 +419,7 @@ service cloud.firestore {
     }
 
     match /galleryItems/{itemId} {
-      allow get: if isValidId(itemId) && (existing().published is bool || isAdmin());
+      allow get: if isValidId(itemId) && (resource == null || existing().published is bool || isAdmin());
       allow list: if resource.data.published == true || resource.data.published == false || isBootstrappedAdmin();
       allow create: if isValidId(itemId) &&
         isValidGalleryItem(incoming(), itemId) &&
@@ -440,7 +440,7 @@ service cloud.firestore {
     }
 
     match /learningHubItems/{itemId} {
-      allow get: if isValidId(itemId) && (existing().published is bool || isAdmin());
+      allow get: if isValidId(itemId) && (resource == null || existing().published is bool || isAdmin());
       allow list: if resource.data.published == true || resource.data.published == false || isBootstrappedAdmin();
       allow create: if isValidId(itemId) &&
         isValidLearningResource(incoming(), itemId) &&
@@ -459,7 +459,7 @@ service cloud.firestore {
     }
 
     match /dailyUpdates/{updateId} {
-      allow get: if isValidId(updateId) && (existing().published is bool || isAdmin());
+      allow get: if isValidId(updateId) && (resource == null || existing().published is bool || isAdmin());
       allow list: if resource.data.published == true || resource.data.published == false || isBootstrappedAdmin();
       allow create: if isValidId(updateId) &&
         isValidDailyUpdate(incoming(), updateId) &&
@@ -497,7 +497,8 @@ service cloud.firestore {
     }
 
     match /feedbackPrivateContacts/{feedbackId} {
-      allow get, list, update, delete: if isAdmin();
+      allow get, list, update: if isAdmin();
+      allow delete: if isAdmin() || (isValidId(feedbackId) && hasDeleteTicket('feedbackRatings', feedbackId));
       allow create: if isValidId(feedbackId) &&
         isValidFeedbackPrivateContact(incoming(), feedbackId) &&
         incoming().createdAt == request.time;

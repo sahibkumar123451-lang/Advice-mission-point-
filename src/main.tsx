@@ -1,8 +1,12 @@
 import {createRoot} from 'react-dom/client';
 import {registerSW} from 'virtual:pwa-register';
+import {initPWAInstallListener} from './hooks/usePWAInstall.ts';
 import App from './App.tsx';
 import {ErrorBoundary} from './components/ErrorBoundary.tsx';
 import './index.css';
+
+// Capture browser beforeinstallprompt immediately before splash animation mounts
+initPWAInstallListener();
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   const updateSW = registerSW({
