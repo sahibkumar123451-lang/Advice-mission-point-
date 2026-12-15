@@ -25,10 +25,7 @@ import {
   playSubtleFeedbackTone,
   type AppSettings,
 } from './utils/appSettings';
-import {
-  applyRealtimeCloudUpdate,
-  mergeSiteDataPreserveExisting,
-} from './utils/coachingLogic';
+import { applyRealtimeCloudUpdate } from './utils/coachingLogic';
 import {
   loadPublicSiteFromFirestore,
   subscribeToPublicSiteFromFirestore,
@@ -52,10 +49,7 @@ import {
   makeNoteId,
   type SelfNoteDocument,
 } from './utils/selfNotesLogic';
-import {
-  isProfileWelcomeDismissed,
-  loadStudentProfile,
-} from './utils/studentProfile';
+import { loadStudentProfile } from './utils/studentProfile';
 
 function upsertMetaTag(attr: 'name' | 'property', key: string, content: string): void {
   if (typeof document === 'undefined' || !content) return;
@@ -106,7 +100,7 @@ export default function App() {
         return true;
       }
     }
-    return Boolean(loadStudentProfile() || isProfileWelcomeDismissed());
+    return false;
   });
 
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -229,22 +223,11 @@ export default function App() {
     [settings.soundEnabled],
   );
 
-  // Preserve full existing /api/site + Firebase Firestore live sync + offline cache snapshot
+  // Direct Cloud Firestore live sync + local offline cache snapshot (zero backend API dependency)
   const loadSiteData = useCallback(async () => {
-    let baseData: SiteData = loadOfflineSiteSnapshot() || DEFAULT_SITE_DATA;
+    const baseData: SiteData = loadOfflineSiteSnapshot() || DEFAULT_SITE_DATA;
     if (baseData.coaching.name) {
       setInitialLoading(false);
-    }
-    try {
-      const response = await fetch('/api/site');
-      if (response.ok) {
-        const apiData = (await response.json()) as SiteData;
-        baseData = mergeSiteDataPreserveExisting(baseData, apiData);
-        setSiteData(baseData);
-        setInitialLoading(false);
-      }
-    } catch {
-      // Keep offline cached or seed data when offline
     }
 
     try {
@@ -288,7 +271,7 @@ export default function App() {
         return;
       }
     } catch {
-      // Fall back cleanly to local/API/offline cached data if cloud read fails
+      // Fall back cleanly to offline cached or seed data if cloud read fails
     }
 
     saveOfflineSiteSnapshot(baseData);

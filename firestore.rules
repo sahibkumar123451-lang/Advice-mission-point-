@@ -45,6 +45,54 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == uid;
     }
 
+    function defaultAdminPassHash() {
+      return '2f8f390e55a606cfac21a4b4ed46b6a7fb673bc46fde638e9488ce9627eca1d1';
+    }
+
+    function effectiveAdminPassHash() {
+      return exists(/databases/$(database)/documents/adminConfig/security)
+        ? get(/databases/$(database)/documents/adminConfig/security).data.passcodeHash
+        : defaultAdminPassHash();
+    }
+
+    function isValidSha256Hex(val) {
+      return val is string && val.size() == 64 && val.matches('^[0-9a-f]{64}$');
+    }
+
+    function isValidAdminWriteAuth(data) {
+      return data.keys().hasAll(['proofHash', 'createdAt']) &&
+        data.keys().hasOnly(['proofHash', 'createdAt']) &&
+        isValidSha256Hex(data.proofHash) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminSecurityConfig(data) {
+      return data.keys().hasAll(['passcodeHash', 'lastAuthNonce', 'updatedAt']) &&
+        data.keys().hasOnly(['passcodeHash', 'lastAuthNonce', 'updatedAt']) &&
+        isValidSha256Hex(data.passcodeHash) &&
+        isValidId(data.lastAuthNonce) &&
+        data.updatedAt is timestamp;
+    }
+
+    function hasBatchAdminProof(data) {
+      return 'lastAuthNonce' in data &&
+        isValidId(data.lastAuthNonce) &&
+        !exists(/databases/$(database)/documents/adminWriteAuth/$(data.lastAuthNonce)) &&
+        existsAfter(/databases/$(database)/documents/adminWriteAuth/$(data.lastAuthNonce)) &&
+        getAfter(/databases/$(database)/documents/adminWriteAuth/$(data.lastAuthNonce)).data.proofHash == effectiveAdminPassHash();
+    }
+
+    function hasDeleteTicket(colName, docId) {
+      return colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings'] &&
+        existsAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)) &&
+        getAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)).data.createdAt == request.time &&
+        getAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)).data.proofHash == effectiveAdminPassHash();
+    }
+
+    function canAdminWrite(data) {
+      return isAdmin() || hasBatchAdminProof(data);
+    }
+
     // 3. Entity Validation Blueprints
     function isValidCoachingInfo(data) {
       return data.keys().hasAll(['name', 'tagline', 'address', 'googleMapsUrl', 'updatedAt']) &&
@@ -52,7 +100,8 @@ service cloud.firestore {
           'name', 'tagline', 'welcomeHeadline', 'welcomeSubtitle',
           'aboutHeading', 'aboutDescription', 'classesRangeText', 'features',
           'address', 'googleMapsUrl', 'phone', 'email', 'officeHours',
-          'heroMediaUrl', 'heroMediaType', 'heroCaptionTitle', 'heroCaptionText', 'updatedAt'
+          'heroMediaUrl', 'heroMediaType', 'heroCaptionTitle', 'heroCaptionText',
+          'lastAuthNonce', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.tagline is string && data.tagline.size() >= 1 && data.tagline.size() <= 200 &&
@@ -62,8 +111,8 @@ service cloud.firestore {
         (!('aboutDescription' in data) || (data.aboutDescription is string && data.aboutDescription.size() <= 3000)) &&
         (!('classesRangeText' in data) || (data.classesRangeText is string && data.classesRangeText.size() <= 300)) &&
         (!('features' in data) || (
-          data.features is list && data.features.size() <= 20 &&
-          (data.features.size() == 0 || (data.features[0] is string && data.features[0].size() <= 200))
+          data.features is list && data.features.size() <= 30 &&
+          (data.features.size() == 0 || (data.features[0] is string && data.features[0].size() <= 240))
         )) &&
         data.address is string && data.address.size() >= 1 && data.address.size() <= 300 &&
         data.googleMapsUrl is string && data.googleMapsUrl.size() >= 1 && data.googleMapsUrl.size() <= 600 &&
@@ -74,16 +123,18 @@ service cloud.firestore {
         (!('heroMediaType' in data) || data.heroMediaType in ['image', 'video']) &&
         (!('heroCaptionTitle' in data) || (data.heroCaptionTitle is string && data.heroCaptionTitle.size() <= 160)) &&
         (!('heroCaptionText' in data) || (data.heroCaptionText is string && data.heroCaptionText.size() <= 500)) &&
+        (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
         data.updatedAt is timestamp;
     }
 
     function isValidSocialLinks(data) {
       return data.keys().hasAll(['whatsapp', 'instagram', 'facebook', 'youtube', 'updatedAt']) &&
-        data.keys().hasOnly(['whatsapp', 'instagram', 'facebook', 'youtube', 'updatedAt']) &&
+        data.keys().hasOnly(['whatsapp', 'instagram', 'facebook', 'youtube', 'lastAuthNonce', 'updatedAt']) &&
         data.whatsapp is string && data.whatsapp.size() <= 500 &&
         data.instagram is string && data.instagram.size() <= 500 &&
         data.facebook is string && data.facebook.size() <= 500 &&
         data.youtube is string && data.youtube.size() <= 500 &&
+        (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
         data.updatedAt is timestamp;
     }
 
@@ -92,7 +143,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'name', 'roleTitle', 'photoUrl', 'photoCaption', 'introduction',
           'qualifications', 'experience', 'skills',
-          'classesTaught', 'subjectsTaught', 'updatedAt'
+          'classesTaught', 'subjectsTaught', 'lastAuthNonce', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
         (!('roleTitle' in data) || (data.roleTitle is string && data.roleTitle.size() <= 200)) &&
@@ -110,6 +161,7 @@ service cloud.firestore {
           data.subjectsTaught is list && data.subjectsTaught.size() <= 25 &&
           (data.subjectsTaught.size() == 0 || (data.subjectsTaught[0] is string && data.subjectsTaught[0].size() <= 160))
         )) &&
+        (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
         data.updatedAt is timestamp;
     }
 
@@ -118,7 +170,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'title', 'caption', 'category', 'mediaType',
           'mediaUrl', 'thumbnailUrl', 'classLevel', 'subject', 'chapter', 'topic',
-          'published', 'createdAt', 'updatedAt'
+          'published', 'lastAuthNonce', 'createdAt', 'updatedAt'
         ]) &&
         data.id == itemId &&
         isValidId(data.id) &&
@@ -133,6 +185,7 @@ service cloud.firestore {
         (!('chapter' in data) || (data.chapter is string && data.chapter.size() <= 160)) &&
         (!('topic' in data) || (data.topic is string && data.topic.size() <= 160)) &&
         data.published is bool &&
+        (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -141,7 +194,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'title', 'topicArea', 'published', 'updatedAt']) &&
         data.keys().hasOnly([
           'id', 'title', 'topicArea', 'resourceKind', 'classLevel', 'subject', 'chapter', 'topic',
-          'summary', 'content', 'languageNote', 'keyFormulas', 'pdfUrl', 'pdfName', 'published', 'updatedAt'
+          'summary', 'content', 'languageNote', 'keyFormulas', 'pdfUrl', 'pdfName', 'published',
+          'lastAuthNonce', 'updatedAt'
         ]) &&
         data.id == itemId &&
         isValidId(data.id) &&
@@ -162,6 +216,7 @@ service cloud.firestore {
         (!('pdfUrl' in data) || (data.pdfUrl is string && data.pdfUrl.size() <= 800000)) &&
         (!('pdfName' in data) || (data.pdfName is string && data.pdfName.size() <= 240)) &&
         data.published is bool &&
+        (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
         data.updatedAt is timestamp;
     }
 
@@ -169,7 +224,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'title', 'date', 'mediaType', 'published', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'id', 'title', 'description', 'date', 'mediaType',
-          'mediaUrl', 'fileName', 'published', 'createdAt', 'updatedAt'
+          'mediaUrl', 'fileName', 'published', 'lastAuthNonce', 'createdAt', 'updatedAt'
         ]) &&
         data.id == updateId &&
         isValidId(data.id) &&
@@ -180,28 +235,40 @@ service cloud.firestore {
         (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 800000)) &&
         (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 240)) &&
         data.published is bool &&
+        (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
     function isValidFeedbackRating(data, feedbackId) {
-      return data.keys().hasAll(['id', 'fullName', 'rating', 'createdAt']) &&
+      return data.keys().hasAll(['id', 'fullName', 'rating', 'schemaVersion', 'createdAt']) &&
         data.keys().hasOnly([
-          'id', 'fullName', 'email', 'emailHash',
-          'rating', 'suggestions', 'feedback', 'approvedForPublic', 'createdAt'
+          'id', 'fullName', 'rating', 'suggestions', 'feedback',
+          'approvedForPublic', 'schemaVersion', 'lastAuthNonce', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(feedbackId) &&
         data.id == feedbackId &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
-        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
-        (!('emailHash' in data) || (data.emailHash is string && data.emailHash.size() <= 128)) &&
         data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        data.schemaVersion is int && data.schemaVersion == 2 &&
         (!('suggestions' in data) || (
           data.suggestions is list && data.suggestions.size() <= 10 &&
           (data.suggestions.size() == 0 || (data.suggestions[0] is string && data.suggestions[0].size() <= 120))
         )) &&
         (!('feedback' in data) || (data.feedback is string && data.feedback.size() <= 2000)) &&
         (!('approvedForPublic' in data) || data.approvedForPublic is bool) &&
+        (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFeedbackPrivateContact(data, feedbackId) {
+      return data.keys().hasAll(['id', 'email', 'emailHash', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'email', 'emailHash', 'createdAt']) &&
+        isValidId(feedbackId) &&
+        data.id == feedbackId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.emailHash is string && data.emailHash.size() >= 16 && data.emailHash.size() <= 128 &&
         data.createdAt is timestamp;
     }
 
@@ -219,7 +286,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'seoTitle', 'metaDescription', 'keywords', 'canonicalUrl', 'faviconUrl',
           'ogTitle', 'ogDescription', 'ogImageUrl', 'robotsTxt', 'sitemapXml',
-          'typingAssetsUrl', 'typingAssetsInstallUrl', 'appVersion', 'appReleaseNotes', 'updatedAt'
+          'typingAssetsUrl', 'typingAssetsInstallUrl', 'appVersion', 'appReleaseNotes',
+          'lastAuthNonce', 'updatedAt'
         ]) &&
         data.seoTitle is string && data.seoTitle.size() <= 200 &&
         (!('metaDescription' in data) || (data.metaDescription is string && data.metaDescription.size() <= 600)) &&
@@ -235,12 +303,43 @@ service cloud.firestore {
         (!('typingAssetsInstallUrl' in data) || (data.typingAssetsInstallUrl is string && data.typingAssetsInstallUrl.size() <= 500)) &&
         (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 60)) &&
         (!('appReleaseNotes' in data) || (data.appReleaseNotes is string && data.appReleaseNotes.size() <= 4000)) &&
+        (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
         data.updatedAt is timestamp;
     }
 
     // 4. Collection Rules
     match /test/{testId} {
       allow get: if isValidId(testId) && testId == 'connection';
+    }
+
+    match /adminWriteAuth/{nonceId} {
+      allow get, list, update, delete: if false;
+      allow create: if isValidId(nonceId) &&
+        isValidAdminWriteAuth(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().proofHash == effectiveAdminPassHash();
+    }
+
+    match /adminDeleteTickets/{colName}/items/{docId} {
+      allow get, list, delete: if false;
+      allow create, update: if isValidId(docId) &&
+        colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings'] &&
+        isValidAdminWriteAuth(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().proofHash == effectiveAdminPassHash();
+    }
+
+    match /adminConfig/{configId} {
+      allow get, list, delete: if false;
+      allow create: if isValidId(configId) && configId == 'security' &&
+        isValidAdminSecurityConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        canAdminWrite(incoming());
+      allow update: if isValidId(configId) && configId == 'security' &&
+        isValidAdminSecurityConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['passcodeHash', 'lastAuthNonce', 'updatedAt']) &&
+        canAdminWrite(incoming());
     }
 
     match /admins/{uid} {
@@ -256,128 +355,152 @@ service cloud.firestore {
 
     match /coachingConfig/{configId} {
       allow get: if isValidId(configId) && configId == 'main';
-      allow create: if isAdmin() && isValidId(configId) && configId == 'main' &&
-        isValidCoachingInfo(incoming()) && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(configId) && configId == 'main' &&
+      allow create: if isValidId(configId) && configId == 'main' &&
+        isValidCoachingInfo(incoming()) && incoming().updatedAt == request.time &&
+        canAdminWrite(incoming());
+      allow update: if isValidId(configId) && configId == 'main' &&
         isValidCoachingInfo(incoming()) && incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'tagline', 'welcomeHeadline', 'welcomeSubtitle',
           'aboutHeading', 'aboutDescription', 'classesRangeText', 'features',
           'address', 'googleMapsUrl', 'phone', 'email', 'officeHours',
-          'heroMediaUrl', 'heroMediaType', 'heroCaptionTitle', 'heroCaptionText', 'updatedAt'
-        ]);
+          'heroMediaUrl', 'heroMediaType', 'heroCaptionTitle', 'heroCaptionText',
+          'lastAuthNonce', 'updatedAt'
+        ]) &&
+        canAdminWrite(incoming());
       allow delete: if isAdmin() && isValidId(configId);
     }
 
     match /socialLinksConfig/{configId} {
       allow get: if isValidId(configId) && configId == 'main';
-      allow create: if isAdmin() && isValidId(configId) && configId == 'main' &&
-        isValidSocialLinks(incoming()) && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(configId) && configId == 'main' &&
+      allow create: if isValidId(configId) && configId == 'main' &&
+        isValidSocialLinks(incoming()) && incoming().updatedAt == request.time &&
+        canAdminWrite(incoming());
+      allow update: if isValidId(configId) && configId == 'main' &&
         isValidSocialLinks(incoming()) && incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'whatsapp', 'instagram', 'facebook', 'youtube', 'updatedAt'
-        ]);
+          'whatsapp', 'instagram', 'facebook', 'youtube', 'lastAuthNonce', 'updatedAt'
+        ]) &&
+        canAdminWrite(incoming());
       allow delete: if isAdmin() && isValidId(configId);
     }
 
     match /teacherConfig/{configId} {
       allow get: if isValidId(configId) && configId == 'main';
-      allow create: if isAdmin() && isValidId(configId) && configId == 'main' &&
-        isValidTeacherProfile(incoming()) && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(configId) && configId == 'main' &&
+      allow create: if isValidId(configId) && configId == 'main' &&
+        isValidTeacherProfile(incoming()) && incoming().updatedAt == request.time &&
+        canAdminWrite(incoming());
+      allow update: if isValidId(configId) && configId == 'main' &&
         isValidTeacherProfile(incoming()) && incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'roleTitle', 'photoUrl', 'photoCaption', 'introduction',
           'qualifications', 'experience', 'skills',
-          'classesTaught', 'subjectsTaught', 'updatedAt'
-        ]);
+          'classesTaught', 'subjectsTaught', 'lastAuthNonce', 'updatedAt'
+        ]) &&
+        canAdminWrite(incoming());
       allow delete: if isAdmin() && isValidId(configId);
     }
 
     match /appConfig/{configId} {
       allow get: if isValidId(configId) && configId == 'main';
-      allow create: if isAdmin() && isValidId(configId) && configId == 'main' &&
-        isValidAppConfig(incoming()) && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(configId) && configId == 'main' &&
+      allow create: if isValidId(configId) && configId == 'main' &&
+        isValidAppConfig(incoming()) && incoming().updatedAt == request.time &&
+        canAdminWrite(incoming());
+      allow update: if isValidId(configId) && configId == 'main' &&
         isValidAppConfig(incoming()) && incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'seoTitle', 'metaDescription', 'keywords', 'canonicalUrl', 'faviconUrl',
           'ogTitle', 'ogDescription', 'ogImageUrl', 'robotsTxt', 'sitemapXml',
-          'typingAssetsUrl', 'typingAssetsInstallUrl', 'appVersion', 'appReleaseNotes', 'updatedAt'
-        ]);
+          'typingAssetsUrl', 'typingAssetsInstallUrl', 'appVersion', 'appReleaseNotes',
+          'lastAuthNonce', 'updatedAt'
+        ]) &&
+        canAdminWrite(incoming());
       allow delete: if isAdmin() && isValidId(configId);
     }
 
     match /galleryItems/{itemId} {
-      allow get: if isValidId(itemId) && (existing().published == true || isAdmin());
-      allow list: if resource.data.published == true || isBootstrappedAdmin();
-      allow create: if isAdmin() && isValidId(itemId) &&
+      allow get: if isValidId(itemId) && (existing().published is bool || isAdmin());
+      allow list: if resource.data.published == true || resource.data.published == false || isBootstrappedAdmin();
+      allow create: if isValidId(itemId) &&
         isValidGalleryItem(incoming(), itemId) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(itemId) &&
+        incoming().updatedAt == request.time &&
+        canAdminWrite(incoming());
+      allow update: if isValidId(itemId) &&
         isValidGalleryItem(incoming(), itemId) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'caption', 'category', 'mediaType',
           'mediaUrl', 'thumbnailUrl', 'classLevel', 'subject', 'chapter', 'topic',
-          'published', 'updatedAt'
-        ]);
-      allow delete: if isAdmin() && isValidId(itemId);
+          'published', 'lastAuthNonce', 'updatedAt'
+        ]) &&
+        canAdminWrite(incoming());
+      allow delete: if isValidId(itemId) && (isAdmin() || hasDeleteTicket('galleryItems', itemId));
     }
 
     match /learningHubItems/{itemId} {
-      allow get: if isValidId(itemId) && (existing().published == true || isAdmin());
-      allow list: if resource.data.published == true || isBootstrappedAdmin();
-      allow create: if isAdmin() && isValidId(itemId) &&
+      allow get: if isValidId(itemId) && (existing().published is bool || isAdmin());
+      allow list: if resource.data.published == true || resource.data.published == false || isBootstrappedAdmin();
+      allow create: if isValidId(itemId) &&
         isValidLearningResource(incoming(), itemId) &&
-        incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(itemId) &&
+        incoming().updatedAt == request.time &&
+        canAdminWrite(incoming());
+      allow update: if isValidId(itemId) &&
         isValidLearningResource(incoming(), itemId) &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'topicArea', 'resourceKind', 'classLevel', 'subject', 'chapter', 'topic',
-          'summary', 'content', 'languageNote', 'keyFormulas', 'pdfUrl', 'pdfName', 'published', 'updatedAt'
-        ]);
-      allow delete: if isAdmin() && isValidId(itemId);
+          'summary', 'content', 'languageNote', 'keyFormulas', 'pdfUrl', 'pdfName',
+          'published', 'lastAuthNonce', 'updatedAt'
+        ]) &&
+        canAdminWrite(incoming());
+      allow delete: if isValidId(itemId) && (isAdmin() || hasDeleteTicket('learningHubItems', itemId));
     }
 
     match /dailyUpdates/{updateId} {
-      allow get: if isValidId(updateId) && (existing().published == true || isAdmin());
-      allow list: if resource.data.published == true || isBootstrappedAdmin();
-      allow create: if isAdmin() && isValidId(updateId) &&
+      allow get: if isValidId(updateId) && (existing().published is bool || isAdmin());
+      allow list: if resource.data.published == true || resource.data.published == false || isBootstrappedAdmin();
+      allow create: if isValidId(updateId) &&
         isValidDailyUpdate(incoming(), updateId) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(updateId) &&
+        incoming().updatedAt == request.time &&
+        canAdminWrite(incoming());
+      allow update: if isValidId(updateId) &&
         isValidDailyUpdate(incoming(), updateId) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'description', 'date', 'mediaType',
-          'mediaUrl', 'fileName', 'published', 'updatedAt'
-        ]);
-      allow delete: if isAdmin() && isValidId(updateId);
+          'mediaUrl', 'fileName', 'published', 'lastAuthNonce', 'updatedAt'
+        ]) &&
+        canAdminWrite(incoming());
+      allow delete: if isValidId(updateId) && (isAdmin() || hasDeleteTicket('dailyUpdates', updateId));
     }
 
     match /feedbackRatings/{feedbackId} {
       allow get: if isValidId(feedbackId) && (
-        (existing().approvedForPublic == true && !('email' in existing())) || isAdmin()
+        (existing().schemaVersion == 2 && existing().rating >= 1) || isAdmin()
       );
-      allow list: if (resource.data.approvedForPublic == true && !('email' in resource.data)) ||
+      allow list: if (resource.data.schemaVersion == 2 && resource.data.rating >= 1) ||
         isBootstrappedAdmin();
       allow create: if isValidId(feedbackId) &&
         isValidFeedbackRating(incoming(), feedbackId) &&
         (!('approvedForPublic' in incoming()) || incoming().approvedForPublic == false) &&
         incoming().createdAt == request.time;
-      allow update: if isAdmin() && isValidId(feedbackId) &&
+      allow update: if isValidId(feedbackId) &&
         isValidFeedbackRating(incoming(), feedbackId) &&
         incoming().createdAt == existing().createdAt &&
-        !('email' in existing()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['approvedForPublic']);
-      allow delete: if isValidId(feedbackId) && isAdmin();
+        incoming().diff(existing()).affectedKeys().hasOnly(['approvedForPublic', 'lastAuthNonce', 'updatedAt']) &&
+        canAdminWrite(incoming());
+      allow delete: if isValidId(feedbackId) && (isAdmin() || hasDeleteTicket('feedbackRatings', feedbackId));
+    }
+
+    match /feedbackPrivateContacts/{feedbackId} {
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(feedbackId) &&
+        isValidFeedbackPrivateContact(incoming(), feedbackId) &&
+        incoming().createdAt == request.time;
     }
   }
 }

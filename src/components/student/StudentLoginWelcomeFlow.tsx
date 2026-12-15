@@ -6,6 +6,7 @@ import { CLASS_LEVEL_OPTIONS } from '../../utils/coachingLogic';
 import {
   isProfileWelcomeDismissed,
   loadStudentProfile,
+  resolvePostLoadingTarget,
   saveStudentProfile,
   setProfileWelcomeDismissed,
   validateStudentClassLevel,
@@ -24,12 +25,6 @@ export function StudentLoginWelcomeFlow({
   isHindi,
   onComplete,
 }: StudentLoginWelcomeFlowProps) {
-  const [shouldShowFlow] = useState(() => {
-    const existing = loadStudentProfile();
-    const alreadyDismissed = isProfileWelcomeDismissed();
-    return !existing && !alreadyDismissed;
-  });
-
   const [phase, setPhase] = useState<'loading' | 'login'>('loading');
   const [loadingProgress, setLoadingProgress] = useState(0);
 
@@ -42,16 +37,19 @@ export function StudentLoginWelcomeFlow({
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
-  // Bypass immediately if already has profile or skipped previously
+  // 1. Play ~2 second Navy Blue opening animation on EVERY app open, then enter Home or Student Login
   useEffect(() => {
-    if (!shouldShowFlow) {
-      onCompleteRef.current(loadStudentProfile());
-    }
-  }, [shouldShowFlow]);
+    if (phase !== 'loading') return;
 
-  // 1. ~2 second smooth loading animation transitioning cleanly to Student Login
-  useEffect(() => {
-    if (!shouldShowFlow || phase !== 'loading') return;
+    const finishLoading = () => {
+      const existing = loadStudentProfile();
+      const target = resolvePostLoadingTarget(existing, isProfileWelcomeDismissed());
+      if (target === 'home') {
+        onCompleteRef.current(existing);
+      } else {
+        setPhase('login');
+      }
+    };
 
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -59,7 +57,7 @@ export function StudentLoginWelcomeFlow({
 
     if (prefersReducedMotion) {
       setLoadingProgress(100);
-      const fastTimer = window.setTimeout(() => setPhase('login'), 250);
+      const fastTimer = window.setTimeout(finishLoading, 350);
       return () => window.clearTimeout(fastTimer);
     }
 
@@ -81,9 +79,7 @@ export function StudentLoginWelcomeFlow({
         frameId = window.requestAnimationFrame(tick);
       } else {
         setLoadingProgress(100);
-        transitionTimer = window.setTimeout(() => {
-          setPhase('login');
-        }, 120);
+        transitionTimer = window.setTimeout(finishLoading, 120);
       }
     };
 
@@ -93,7 +89,7 @@ export function StudentLoginWelcomeFlow({
       window.cancelAnimationFrame(frameId);
       if (transitionTimer) window.clearTimeout(transitionTimer);
     };
-  }, [shouldShowFlow, phase]);
+  }, [phase]);
 
   // 2. Smart Name Validation (~1 second after student stops typing)
   useEffect(() => {
@@ -113,10 +109,6 @@ export function StudentLoginWelcomeFlow({
 
     return () => window.clearTimeout(timer);
   }, [name]);
-
-  if (!shouldShowFlow) {
-    return null;
-  }
 
   const isClassValid = validateStudentClassLevel(classLevel);
   const canContinue = isNameValid && !isValidatingName && isClassValid;

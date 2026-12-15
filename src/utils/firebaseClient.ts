@@ -1,15 +1,7 @@
 import { initializeApp } from 'firebase/app';
-import {
-  GoogleAuthProvider,
-  getAuth,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
+import { getAuth } from 'firebase/auth';
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
@@ -18,10 +10,9 @@ import {
   onSnapshot,
   query,
   serverTimestamp,
-  setDoc,
   Timestamp,
-  updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
@@ -38,6 +29,7 @@ import type {
   TeacherProfile,
 } from '../types/coaching';
 import {
+  computeAdminProofHash,
   extractFirebaseErrorText,
   hashNormalizedEmail,
   isTransientFirebaseNetworkError,
@@ -124,33 +116,12 @@ async function testConnection() {
 
 void testConnection();
 
-export function subscribeToAuthChanges(callback: (user: User | null) => void) {
-  return onAuthStateChanged(auth, callback);
-}
-
-export async function refreshAdminAuthSession(forceRefresh = true): Promise<User | null> {
-  if (!auth.currentUser) {
-    return null;
-  }
-  await retryWithExponentialBackoff(
-    () => auth.currentUser!.getIdToken(forceRefresh),
-    { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
-  );
-  return auth.currentUser;
-}
-
-export async function signInAdminWithGoogle(): Promise<User> {
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await retryWithExponentialBackoff(
-    () => signInWithPopup(auth, provider),
-    { maxRetries: 2, baseDelayMs: 600, maxDelayMs: 2500 },
-  );
-  return cred.user;
-}
-
-export async function signOutFirebaseAdmin(): Promise<void> {
-  await signOut(auth);
+function createAdminAuthNonceId(): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      : Math.random().toString(36).slice(2, 12);
+  return `nonce-${Date.now().toString(36)}-${rand}`;
 }
 
 function toIsoString(value: unknown, fallback = new Date().toISOString()): string {
@@ -173,6 +144,237 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return out;
 }
 
+function mapCoachingDoc(data: Record<string, unknown>): CoachingInfo {
+  return {
+    name: String(data.name || ''),
+    tagline: String(data.tagline || ''),
+    welcomeHeadline: String(data.welcomeHeadline || ''),
+    welcomeSubtitle: String(data.welcomeSubtitle || ''),
+    aboutHeading: String(data.aboutHeading || ''),
+    aboutDescription: String(data.aboutDescription || ''),
+    classesRangeText: String(data.classesRangeText || ''),
+    features: Array.isArray(data.features) ? data.features.map(String) : [],
+    address: String(data.address || ''),
+    googleMapsUrl: String(data.googleMapsUrl || ''),
+    phone: String(data.phone || ''),
+    email: String(data.email || ''),
+    officeHours: String(data.officeHours || ''),
+    heroMediaUrl: typeof data.heroMediaUrl === 'string' ? data.heroMediaUrl : '',
+    heroMediaType: data.heroMediaType === 'video' ? 'video' : 'image',
+    ...(typeof data.heroCaptionTitle === 'string'
+      ? { heroCaptionTitle: data.heroCaptionTitle }
+      : {}),
+    ...(typeof data.heroCaptionText === 'string'
+      ? { heroCaptionText: data.heroCaptionText }
+      : {}),
+  };
+}
+
+function mapTeacherDoc(data: Record<string, unknown>): TeacherProfile {
+  return {
+    name: String(data.name || ''),
+    roleTitle: String(data.roleTitle || ''),
+    photoUrl: String(data.photoUrl || ''),
+    ...(typeof data.photoCaption === 'string'
+      ? { photoCaption: data.photoCaption }
+      : {}),
+    introduction: String(data.introduction || ''),
+    qualifications: String(data.qualifications || ''),
+    experience: String(data.experience || ''),
+    skills: Array.isArray(data.skills) ? data.skills.map(String) : [],
+    classesTaught: String(data.classesTaught || ''),
+    subjectsTaught: Array.isArray(data.subjectsTaught)
+      ? data.subjectsTaught.map(String)
+      : [],
+  };
+}
+
+function mapAppConfigDoc(data: Record<string, unknown>): AppSeoConfig {
+  return {
+    seoTitle: String(data.seoTitle || ''),
+    metaDescription: String(data.metaDescription || ''),
+    keywords: String(data.keywords || ''),
+    canonicalUrl: String(data.canonicalUrl || ''),
+    faviconUrl: String(data.faviconUrl || ''),
+    ogTitle: String(data.ogTitle || ''),
+    ogDescription: String(data.ogDescription || ''),
+    ogImageUrl: String(data.ogImageUrl || ''),
+    robotsTxt: String(data.robotsTxt || ''),
+    sitemapXml: String(data.sitemapXml || ''),
+    typingAssetsUrl: String(data.typingAssetsUrl || ''),
+    typingAssetsInstallUrl: String(data.typingAssetsInstallUrl || ''),
+    appVersion: String(data.appVersion || 'v2.4.0'),
+    appReleaseNotes: String(data.appReleaseNotes || ''),
+  };
+}
+
+function mapGalleryDoc(docId: string, data: Record<string, unknown>): GalleryItem {
+  return {
+    id: String(data.id || docId),
+    title: String(data.title || ''),
+    caption: String(data.caption || ''),
+    category: data.category as GalleryItem['category'],
+    mediaType: data.mediaType as GalleryItem['mediaType'],
+    mediaUrl: String(data.mediaUrl || ''),
+    thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
+    classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
+    subject: typeof data.subject === 'string' ? data.subject : undefined,
+    chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
+    topic: typeof data.topic === 'string' ? data.topic : undefined,
+    published: Boolean(data.published),
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function mapLearningDoc(docId: string, data: Record<string, unknown>): LearningResource {
+  return {
+    id: String(data.id || docId),
+    title: String(data.title || ''),
+    topicArea: String(data.topicArea || ''),
+    resourceKind: (
+      data.resourceKind === 'pdf'
+        ? 'pdf'
+        : data.resourceKind === 'note'
+          ? 'note'
+          : undefined
+    ) as LearningResourceKind | undefined,
+    classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
+    subject: typeof data.subject === 'string' ? data.subject : undefined,
+    chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
+    topic: typeof data.topic === 'string' ? data.topic : undefined,
+    summary: String(data.summary || ''),
+    content: String(data.content || ''),
+    languageNote: String(data.languageNote || 'Hindi + English Bilingual'),
+    keyFormulas: Array.isArray(data.keyFormulas)
+      ? data.keyFormulas.map(String)
+      : [],
+    pdfUrl: typeof data.pdfUrl === 'string' ? data.pdfUrl : undefined,
+    pdfName: typeof data.pdfName === 'string' ? data.pdfName : undefined,
+    published: Boolean(data.published),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapDailyUpdateDoc(docId: string, data: Record<string, unknown>): DailyUpdateItem {
+  const mediaType = (data.mediaType || 'none') as DailyUpdateItem['mediaType'];
+  return {
+    id: String(data.id || docId),
+    title: String(data.title || ''),
+    description: String(data.description || ''),
+    date: String(data.date || ''),
+    mediaType,
+    mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
+    fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
+    published: Boolean(data.published),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapFeedbackDoc(docId: string, data: Record<string, unknown>): FeedbackRatingItem {
+  return {
+    id: String(data.id || docId),
+    fullName: String(data.fullName || ''),
+    rating: Number(data.rating || 5),
+    suggestions: Array.isArray(data.suggestions) ? data.suggestions.map(String) : undefined,
+    feedback: String(data.feedback || ''),
+    approvedForPublic: Boolean(data.approvedForPublic),
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+/**
+ * Verifies the Admin Passcode directly against Cloud Firestore rules via a single-use proof write.
+ * No Google popup sign-in or backend API is required.
+ */
+export async function verifyAdminPasscodeInCloud(
+  passcode: string,
+): Promise<{ ok: boolean; proofHash?: string; error?: string }> {
+  const clean = (passcode || '').trim();
+  if (!clean) {
+    return { ok: false, error: 'Please enter the admin passcode.' };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      ok: false,
+      error: 'Please connect to the internet to verify your admin passcode.',
+    };
+  }
+
+  try {
+    const proofHash = await computeAdminProofHash(clean);
+    const nonceId = createAdminAuthNonceId();
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'adminWriteAuth', nonceId), {
+      proofHash,
+      createdAt: serverTimestamp(),
+    });
+    await retryWithExponentialBackoff(() => batch.commit(), {
+      maxRetries: 2,
+      baseDelayMs: 450,
+      maxDelayMs: 1800,
+    });
+    return { ok: true, proofHash };
+  } catch (error) {
+    const text = extractFirebaseErrorText(error).toLowerCase();
+    if (text.includes('permission-denied') || text.includes('missing or insufficient permissions')) {
+      return { ok: false, error: 'Incorrect admin passcode. Please try again.' };
+    }
+    if (isTransientFirebaseNetworkError(error)) {
+      return {
+        ok: false,
+        error: 'Unable to reach Cloud Firestore. Please check your internet connection.',
+      };
+    }
+    return { ok: false, error: 'Unable to verify passcode right now. Please try again.' };
+  }
+}
+
+/**
+ * Updates the Admin Passcode digest in Cloud Firestore atomically.
+ */
+export async function changeAdminPasscodeInCloud(
+  currentPasscode: string,
+  newPasscode: string,
+): Promise<{ ok: boolean; newProofHash?: string; error?: string }> {
+  const cleanCurrent = (currentPasscode || '').trim();
+  const cleanNew = (newPasscode || '').trim();
+  if (!cleanCurrent) {
+    return { ok: false, error: 'Current passcode is required.' };
+  }
+  if (cleanNew.length < 6) {
+    return { ok: false, error: 'New passcode must be at least 6 characters.' };
+  }
+
+  try {
+    const currentProofHash = await computeAdminProofHash(cleanCurrent);
+    const newProofHash = await computeAdminProofHash(cleanNew);
+    const nonceId = createAdminAuthNonceId();
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'adminWriteAuth', nonceId), {
+      proofHash: currentProofHash,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'adminConfig', 'security'), {
+      passcodeHash: newProofHash,
+      lastAuthNonce: nonceId,
+      updatedAt: serverTimestamp(),
+    });
+    await retryWithExponentialBackoff(() => batch.commit(), {
+      maxRetries: 2,
+      baseDelayMs: 450,
+      maxDelayMs: 1800,
+    });
+    return { ok: true, newProofHash };
+  } catch (error) {
+    const text = extractFirebaseErrorText(error).toLowerCase();
+    if (text.includes('permission-denied') || text.includes('missing or insufficient permissions')) {
+      return { ok: false, error: 'Current passcode is incorrect.' };
+    }
+    return { ok: false, error: 'Could not update admin passcode right now. Please try again.' };
+  }
+}
+
 export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> {
   const result: Partial<SiteData> = {};
 
@@ -189,30 +391,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
     );
 
     if (coachingSnap.exists()) {
-      const data = coachingSnap.data();
-      result.coaching = {
-        name: String(data.name || ''),
-        tagline: String(data.tagline || ''),
-        welcomeHeadline: String(data.welcomeHeadline || ''),
-        welcomeSubtitle: String(data.welcomeSubtitle || ''),
-        aboutHeading: String(data.aboutHeading || ''),
-        aboutDescription: String(data.aboutDescription || ''),
-        classesRangeText: String(data.classesRangeText || ''),
-        features: Array.isArray(data.features) ? data.features.map(String) : [],
-        address: String(data.address || ''),
-        googleMapsUrl: String(data.googleMapsUrl || ''),
-        phone: String(data.phone || ''),
-        email: String(data.email || ''),
-        officeHours: String(data.officeHours || ''),
-        heroMediaUrl: typeof data.heroMediaUrl === 'string' ? data.heroMediaUrl : '',
-        heroMediaType: data.heroMediaType === 'video' ? 'video' : 'image',
-        ...(typeof data.heroCaptionTitle === 'string'
-          ? { heroCaptionTitle: data.heroCaptionTitle }
-          : {}),
-        ...(typeof data.heroCaptionText === 'string'
-          ? { heroCaptionText: data.heroCaptionText }
-          : {}),
-      };
+      result.coaching = mapCoachingDoc(coachingSnap.data());
     }
 
     if (socialSnap.exists()) {
@@ -226,43 +405,11 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
     }
 
     if (teacherSnap.exists()) {
-      const data = teacherSnap.data();
-      result.teacher = {
-        name: String(data.name || ''),
-        roleTitle: String(data.roleTitle || ''),
-        photoUrl: String(data.photoUrl || ''),
-        ...(typeof data.photoCaption === 'string'
-          ? { photoCaption: data.photoCaption }
-          : {}),
-        introduction: String(data.introduction || ''),
-        qualifications: String(data.qualifications || ''),
-        experience: String(data.experience || ''),
-        skills: Array.isArray(data.skills) ? data.skills.map(String) : [],
-        classesTaught: String(data.classesTaught || ''),
-        subjectsTaught: Array.isArray(data.subjectsTaught)
-          ? data.subjectsTaught.map(String)
-          : [],
-      };
+      result.teacher = mapTeacherDoc(teacherSnap.data());
     }
 
     if (appConfigSnap.exists()) {
-      const data = appConfigSnap.data();
-      result.appConfig = {
-        seoTitle: String(data.seoTitle || ''),
-        metaDescription: String(data.metaDescription || ''),
-        keywords: String(data.keywords || ''),
-        canonicalUrl: String(data.canonicalUrl || ''),
-        faviconUrl: String(data.faviconUrl || ''),
-        ogTitle: String(data.ogTitle || ''),
-        ogDescription: String(data.ogDescription || ''),
-        ogImageUrl: String(data.ogImageUrl || ''),
-        robotsTxt: String(data.robotsTxt || ''),
-        sitemapXml: String(data.sitemapXml || ''),
-        typingAssetsUrl: String(data.typingAssetsUrl || ''),
-        typingAssetsInstallUrl: String(data.typingAssetsInstallUrl || ''),
-        appVersion: String(data.appVersion || 'v2.4.0'),
-        appReleaseNotes: String(data.appReleaseNotes || ''),
-      };
+      result.appConfig = mapAppConfigDoc(appConfigSnap.data());
     }
   } catch (error) {
     if (isTransientFirebaseNetworkError(error)) {
@@ -282,24 +429,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
     );
     if (!galSnap.empty) {
       result.gallery = galSnap.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            id: String(data.id || d.id),
-            title: String(data.title || ''),
-            caption: String(data.caption || ''),
-            category: data.category as GalleryItem['category'],
-            mediaType: data.mediaType as GalleryItem['mediaType'],
-            mediaUrl: String(data.mediaUrl || ''),
-            thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
-            classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
-            subject: typeof data.subject === 'string' ? data.subject : undefined,
-            chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
-            topic: typeof data.topic === 'string' ? data.topic : undefined,
-            published: Boolean(data.published),
-            createdAt: toIsoString(data.createdAt),
-          };
-        })
+        .map((d) => mapGalleryDoc(d.id, d.data()))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
   } catch (error) {
@@ -320,35 +450,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
     );
     if (!hubSnap.empty) {
       result.learningHub = hubSnap.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            id: String(data.id || d.id),
-            title: String(data.title || ''),
-            topicArea: String(data.topicArea || ''),
-            resourceKind: (
-              data.resourceKind === 'pdf'
-                ? 'pdf'
-                : data.resourceKind === 'note'
-                  ? 'note'
-                  : undefined
-            ) as LearningResourceKind | undefined,
-            classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
-            subject: typeof data.subject === 'string' ? data.subject : undefined,
-            chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
-            topic: typeof data.topic === 'string' ? data.topic : undefined,
-            summary: String(data.summary || ''),
-            content: String(data.content || ''),
-            languageNote: String(data.languageNote || 'Hindi + English Bilingual'),
-            keyFormulas: Array.isArray(data.keyFormulas)
-              ? data.keyFormulas.map(String)
-              : [],
-            pdfUrl: typeof data.pdfUrl === 'string' ? data.pdfUrl : undefined,
-            pdfName: typeof data.pdfName === 'string' ? data.pdfName : undefined,
-            published: Boolean(data.published),
-            updatedAt: toIsoString(data.updatedAt),
-          };
-        })
+        .map((d) => mapLearningDoc(d.id, d.data()))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     }
   } catch (error) {
@@ -369,22 +471,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
     );
     if (!updSnap.empty) {
       result.dailyUpdates = sortDailyUpdatesByDate(
-        updSnap.docs.map((d) => {
-          const data = d.data();
-          const mediaType = (data.mediaType || 'none') as DailyUpdateItem['mediaType'];
-          return {
-            id: String(data.id || d.id),
-            title: String(data.title || ''),
-            description: String(data.description || ''),
-            date: String(data.date || ''),
-            mediaType,
-            mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
-            fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
-            published: Boolean(data.published),
-            createdAt: toIsoString(data.createdAt),
-            updatedAt: toIsoString(data.updatedAt),
-          };
-        }),
+        updSnap.docs.map((d) => mapDailyUpdateDoc(d.id, d.data())),
       );
     }
   } catch (error) {
@@ -397,7 +484,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
   try {
     const pubFbQuery = query(
       collection(db, 'feedbackRatings'),
-      where('approvedForPublic', '==', true),
+      where('schemaVersion', '==', 2),
     );
     const pubFbSnap = await retryWithExponentialBackoff(
       () => getDocs(pubFbQuery),
@@ -405,20 +492,19 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
     );
     if (!pubFbSnap.empty) {
       result.publicFeedbacks = pubFbSnap.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            id: String(data.id || d.id),
-            fullName: String(data.fullName || ''),
-            rating: Number(data.rating || 5),
-            suggestions: Array.isArray(data.suggestions)
-              ? data.suggestions.map(String)
-              : undefined,
-            feedback: String(data.feedback || ''),
+        .map((d) => mapFeedbackDoc(d.id, d.data()))
+        .filter((f) => f.approvedForPublic === true)
+        .map(
+          (f): PublicFeedbackItem => ({
+            id: f.id,
+            fullName: f.fullName,
+            rating: f.rating,
+            suggestions: f.suggestions,
+            feedback: f.feedback,
             approvedForPublic: true,
-            createdAt: toIsoString(data.createdAt),
-          } satisfies PublicFeedbackItem;
-        })
+            createdAt: f.createdAt,
+          }),
+        )
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
   } catch {
@@ -470,30 +556,7 @@ export function subscribeToPublicSiteFromFirestore(
     doc(db, 'coachingConfig', 'main'),
     (snap) => {
       if (snap.exists()) {
-        const data = snap.data();
-        currentCloud.coaching = {
-          name: String(data.name || ''),
-          tagline: String(data.tagline || ''),
-          welcomeHeadline: String(data.welcomeHeadline || ''),
-          welcomeSubtitle: String(data.welcomeSubtitle || ''),
-          aboutHeading: String(data.aboutHeading || ''),
-          aboutDescription: String(data.aboutDescription || ''),
-          classesRangeText: String(data.classesRangeText || ''),
-          features: Array.isArray(data.features) ? data.features.map(String) : [],
-          address: String(data.address || ''),
-          googleMapsUrl: String(data.googleMapsUrl || ''),
-          phone: String(data.phone || ''),
-          email: String(data.email || ''),
-          officeHours: String(data.officeHours || ''),
-          heroMediaUrl: typeof data.heroMediaUrl === 'string' ? data.heroMediaUrl : '',
-          heroMediaType: data.heroMediaType === 'video' ? 'video' : 'image',
-          ...(typeof data.heroCaptionTitle === 'string'
-            ? { heroCaptionTitle: data.heroCaptionTitle }
-            : {}),
-          ...(typeof data.heroCaptionText === 'string'
-            ? { heroCaptionText: data.heroCaptionText }
-            : {}),
-        };
+        currentCloud.coaching = mapCoachingDoc(snap.data());
         emitIfPopulated();
       }
     },
@@ -521,23 +584,7 @@ export function subscribeToPublicSiteFromFirestore(
     doc(db, 'teacherConfig', 'main'),
     (snap) => {
       if (snap.exists()) {
-        const data = snap.data();
-        currentCloud.teacher = {
-          name: String(data.name || ''),
-          roleTitle: String(data.roleTitle || ''),
-          photoUrl: String(data.photoUrl || ''),
-          ...(typeof data.photoCaption === 'string'
-            ? { photoCaption: data.photoCaption }
-            : {}),
-          introduction: String(data.introduction || ''),
-          qualifications: String(data.qualifications || ''),
-          experience: String(data.experience || ''),
-          skills: Array.isArray(data.skills) ? data.skills.map(String) : [],
-          classesTaught: String(data.classesTaught || ''),
-          subjectsTaught: Array.isArray(data.subjectsTaught)
-            ? data.subjectsTaught.map(String)
-            : [],
-        };
+        currentCloud.teacher = mapTeacherDoc(snap.data());
         emitIfPopulated();
       }
     },
@@ -550,25 +597,7 @@ export function subscribeToPublicSiteFromFirestore(
       if (!snap.empty || hasSeenCloudGallery) {
         hasSeenCloudGallery = true;
         currentCloud.gallery = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: String(data.id || d.id),
-              title: String(data.title || ''),
-              caption: String(data.caption || ''),
-              category: data.category as GalleryItem['category'],
-              mediaType: data.mediaType as GalleryItem['mediaType'],
-              mediaUrl: String(data.mediaUrl || ''),
-              thumbnailUrl:
-                typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
-              classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
-              subject: typeof data.subject === 'string' ? data.subject : undefined,
-              chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
-              topic: typeof data.topic === 'string' ? data.topic : undefined,
-              published: Boolean(data.published),
-              createdAt: toIsoString(data.createdAt),
-            };
-          })
+          .map((d) => mapGalleryDoc(d.id, d.data()))
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         emitIfPopulated();
       }
@@ -582,35 +611,7 @@ export function subscribeToPublicSiteFromFirestore(
       if (!snap.empty || hasSeenCloudHub) {
         hasSeenCloudHub = true;
         currentCloud.learningHub = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: String(data.id || d.id),
-              title: String(data.title || ''),
-              topicArea: String(data.topicArea || ''),
-              resourceKind: (
-                data.resourceKind === 'pdf'
-                  ? 'pdf'
-                  : data.resourceKind === 'note'
-                    ? 'note'
-                    : undefined
-              ) as LearningResourceKind | undefined,
-              classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
-              subject: typeof data.subject === 'string' ? data.subject : undefined,
-              chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
-              topic: typeof data.topic === 'string' ? data.topic : undefined,
-              summary: String(data.summary || ''),
-              content: String(data.content || ''),
-              languageNote: String(data.languageNote || 'Hindi + English Bilingual'),
-              keyFormulas: Array.isArray(data.keyFormulas)
-                ? data.keyFormulas.map(String)
-                : [],
-              pdfUrl: typeof data.pdfUrl === 'string' ? data.pdfUrl : undefined,
-              pdfName: typeof data.pdfName === 'string' ? data.pdfName : undefined,
-              published: Boolean(data.published),
-              updatedAt: toIsoString(data.updatedAt),
-            };
-          })
+          .map((d) => mapLearningDoc(d.id, d.data()))
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
         emitIfPopulated();
       }
@@ -624,22 +625,7 @@ export function subscribeToPublicSiteFromFirestore(
       if (!snap.empty || hasSeenCloudUpdates) {
         hasSeenCloudUpdates = true;
         currentCloud.dailyUpdates = sortDailyUpdatesByDate(
-          snap.docs.map((d) => {
-            const data = d.data();
-            const mediaType = (data.mediaType || 'none') as DailyUpdateItem['mediaType'];
-            return {
-              id: String(data.id || d.id),
-              title: String(data.title || ''),
-              description: String(data.description || ''),
-              date: String(data.date || ''),
-              mediaType,
-              mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
-              fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
-              published: Boolean(data.published),
-              createdAt: toIsoString(data.createdAt),
-              updatedAt: toIsoString(data.updatedAt),
-            };
-          }),
+          snap.docs.map((d) => mapDailyUpdateDoc(d.id, d.data())),
         );
         emitIfPopulated();
       }
@@ -648,31 +634,30 @@ export function subscribeToPublicSiteFromFirestore(
   );
 
   const unsubPublicFeedbacks = onSnapshot(
-    query(collection(db, 'feedbackRatings'), where('approvedForPublic', '==', true)),
+    query(collection(db, 'feedbackRatings'), where('schemaVersion', '==', 2)),
     (snap) => {
       if (!snap.empty || hasSeenCloudPublicFeedbacks) {
         hasSeenCloudPublicFeedbacks = true;
         currentCloud.publicFeedbacks = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: String(data.id || d.id),
-              fullName: String(data.fullName || ''),
-              rating: Number(data.rating || 5),
-              suggestions: Array.isArray(data.suggestions)
-                ? data.suggestions.map(String)
-                : undefined,
-              feedback: String(data.feedback || ''),
+          .map((d) => mapFeedbackDoc(d.id, d.data()))
+          .filter((f) => f.approvedForPublic === true)
+          .map(
+            (f): PublicFeedbackItem => ({
+              id: f.id,
+              fullName: f.fullName,
+              rating: f.rating,
+              suggestions: f.suggestions,
+              feedback: f.feedback,
               approvedForPublic: true,
-              createdAt: toIsoString(data.createdAt),
-            } satisfies PublicFeedbackItem;
-          })
+              createdAt: f.createdAt,
+            }),
+          )
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         emitIfPopulated();
       }
     },
     () => {
-      // Ignore quietly if rule rejects legacy docs or unpopulated feedback collection
+      // Ignore quietly if unpopulated
     },
   );
 
@@ -680,23 +665,7 @@ export function subscribeToPublicSiteFromFirestore(
     doc(db, 'appConfig', 'main'),
     (snap) => {
       if (snap.exists()) {
-        const data = snap.data();
-        currentCloud.appConfig = {
-          seoTitle: String(data.seoTitle || ''),
-          metaDescription: String(data.metaDescription || ''),
-          keywords: String(data.keywords || ''),
-          canonicalUrl: String(data.canonicalUrl || ''),
-          faviconUrl: String(data.faviconUrl || ''),
-          ogTitle: String(data.ogTitle || ''),
-          ogDescription: String(data.ogDescription || ''),
-          ogImageUrl: String(data.ogImageUrl || ''),
-          robotsTxt: String(data.robotsTxt || ''),
-          sitemapXml: String(data.sitemapXml || ''),
-          typingAssetsUrl: String(data.typingAssetsUrl || ''),
-          typingAssetsInstallUrl: String(data.typingAssetsInstallUrl || ''),
-          appVersion: String(data.appVersion || 'v2.4.0'),
-          appReleaseNotes: String(data.appReleaseNotes || ''),
-        };
+        currentCloud.appConfig = mapAppConfigDoc(snap.data());
         emitIfPopulated();
       }
     },
@@ -719,137 +688,80 @@ export function subscribeToPublicSiteFromFirestore(
 
 export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteData>> {
   const result = await loadPublicSiteFromFirestore();
-  if (!auth.currentUser) {
-    return result;
-  }
-  try {
-    await refreshAdminAuthSession(false);
-    const galSnap = await retryWithExponentialBackoff(
-      () => getDocs(collection(db, 'galleryItems')),
+
+  const listAllByPublishedFlag = async (collectionName: string) => {
+    const [pubSnap, draftSnap] = await retryWithExponentialBackoff(
+      () =>
+        Promise.all([
+          getDocs(query(collection(db, collectionName), where('published', '==', true))),
+          getDocs(query(collection(db, collectionName), where('published', '==', false))),
+        ]),
       { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
     );
-    if (!galSnap.empty) {
-      result.gallery = galSnap.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            id: String(data.id || d.id),
-            title: String(data.title || ''),
-            caption: String(data.caption || ''),
-            category: data.category as GalleryItem['category'],
-            mediaType: data.mediaType as GalleryItem['mediaType'],
-            mediaUrl: String(data.mediaUrl || ''),
-            thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : undefined,
-            classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
-            subject: typeof data.subject === 'string' ? data.subject : undefined,
-            chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
-            topic: typeof data.topic === 'string' ? data.topic : undefined,
-            published: Boolean(data.published),
-            createdAt: toIsoString(data.createdAt),
-          };
-        })
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const d of pubSnap.docs) byId.set(d.id, d.data());
+    for (const d of draftSnap.docs) byId.set(d.id, d.data());
+    return Array.from(byId.entries());
+  };
+
+  try {
+    const galEntries = await listAllByPublishedFlag('galleryItems');
+    if (galEntries.length > 0) {
+      result.gallery = galEntries
+        .map(([id, data]) => mapGalleryDoc(id, data))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'galleryItems');
+    if (!isTransientFirebaseNetworkError(error)) {
+      handleFirestoreError(error, OperationType.LIST, 'galleryItems');
+    }
   }
 
   try {
-    const hubSnap = await retryWithExponentialBackoff(
-      () => getDocs(collection(db, 'learningHubItems')),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
-    );
-    if (!hubSnap.empty) {
-      result.learningHub = hubSnap.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            id: String(data.id || d.id),
-            title: String(data.title || ''),
-            topicArea: String(data.topicArea || ''),
-            resourceKind: (
-              data.resourceKind === 'pdf'
-                ? 'pdf'
-                : data.resourceKind === 'note'
-                  ? 'note'
-                  : undefined
-            ) as LearningResourceKind | undefined,
-            classLevel: typeof data.classLevel === 'string' ? data.classLevel : undefined,
-            subject: typeof data.subject === 'string' ? data.subject : undefined,
-            chapter: typeof data.chapter === 'string' ? data.chapter : undefined,
-            topic: typeof data.topic === 'string' ? data.topic : undefined,
-            summary: String(data.summary || ''),
-            content: String(data.content || ''),
-            languageNote: String(data.languageNote || 'Hindi + English Bilingual'),
-            keyFormulas: Array.isArray(data.keyFormulas)
-              ? data.keyFormulas.map(String)
-              : [],
-            pdfUrl: typeof data.pdfUrl === 'string' ? data.pdfUrl : undefined,
-            pdfName: typeof data.pdfName === 'string' ? data.pdfName : undefined,
-            published: Boolean(data.published),
-            updatedAt: toIsoString(data.updatedAt),
-          };
-        })
+    const hubEntries = await listAllByPublishedFlag('learningHubItems');
+    if (hubEntries.length > 0) {
+      result.learningHub = hubEntries
+        .map(([id, data]) => mapLearningDoc(id, data))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'learningHubItems');
+    if (!isTransientFirebaseNetworkError(error)) {
+      handleFirestoreError(error, OperationType.LIST, 'learningHubItems');
+    }
   }
 
   try {
-    const updSnap = await retryWithExponentialBackoff(
-      () => getDocs(collection(db, 'dailyUpdates')),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
-    );
-    if (!updSnap.empty) {
+    const updEntries = await listAllByPublishedFlag('dailyUpdates');
+    if (updEntries.length > 0) {
       result.dailyUpdates = sortDailyUpdatesByDate(
-        updSnap.docs.map((d) => {
-          const data = d.data();
-          const mediaType = (data.mediaType || 'none') as DailyUpdateItem['mediaType'];
-          return {
-            id: String(data.id || d.id),
-            title: String(data.title || ''),
-            description: String(data.description || ''),
-            date: String(data.date || ''),
-            mediaType,
-            mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
-            fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
-            published: Boolean(data.published),
-            createdAt: toIsoString(data.createdAt),
-            updatedAt: toIsoString(data.updatedAt),
-          };
-        }),
+        updEntries.map(([id, data]) => mapDailyUpdateDoc(id, data)),
       );
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'dailyUpdates');
+    if (!isTransientFirebaseNetworkError(error)) {
+      handleFirestoreError(error, OperationType.LIST, 'dailyUpdates');
+    }
   }
 
   try {
     const fbSnap = await retryWithExponentialBackoff(
-      () => getDocs(collection(db, 'feedbackRatings')),
+      () =>
+        getDocs(
+          query(
+            collection(db, 'feedbackRatings'),
+            where('schemaVersion', '==', 2),
+            where('rating', '>=', 1),
+          ),
+        ),
       { maxRetries: 2, baseDelayMs: 400, maxDelayMs: 1800 },
     );
     if (!fbSnap.empty) {
       result.feedbacks = fbSnap.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            id: String(data.id || d.id),
-            fullName: String(data.fullName || ''),
-            email: typeof data.email === 'string' && data.email ? data.email : undefined,
-            emailHash: typeof data.emailHash === 'string' && data.emailHash ? data.emailHash : undefined,
-            rating: Number(data.rating || 5),
-            suggestions: Array.isArray(data.suggestions) ? data.suggestions.map(String) : undefined,
-            feedback: String(data.feedback || ''),
-            approvedForPublic: Boolean(data.approvedForPublic),
-            createdAt: toIsoString(data.createdAt),
-          };
-        })
+        .map((d) => mapFeedbackDoc(d.id, d.data()))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
   } catch {
-    // feedbackRatings list requires bootstrapped admin authentication; ignore gracefully if non-bootstrapped
+    // Ignore if unpopulated
   }
 
   return result;
@@ -858,102 +770,124 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
 export async function saveCoachingAndSocialsToCloud(
   coaching: CoachingInfo,
   socialLinks: SocialLinks,
+  adminProofHash: string,
 ): Promise<void> {
-  if (!auth.currentUser) return;
-  await refreshAdminAuthSession(false);
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
 
+  const nonceId = createAdminAuthNonceId();
   try {
-    await retryWithExponentialBackoff(
-      () =>
-        setDoc(
-          doc(db, 'coachingConfig', 'main'),
-          stripUndefined({
-            name: coaching.name.slice(0, 120),
-            tagline: coaching.tagline.slice(0, 200),
-            welcomeHeadline: (coaching.welcomeHeadline || '').slice(0, 240),
-            welcomeSubtitle: (coaching.welcomeSubtitle || '').slice(0, 600),
-            aboutHeading: (coaching.aboutHeading || '').slice(0, 200),
-            aboutDescription: (coaching.aboutDescription || '').slice(0, 3000),
-            classesRangeText: (coaching.classesRangeText || '').slice(0, 300),
-            features: Array.isArray(coaching.features)
-              ? coaching.features.slice(0, 30).map((f) => String(f).slice(0, 240))
-              : [],
-            address: coaching.address.slice(0, 300),
-            googleMapsUrl: coaching.googleMapsUrl.slice(0, 600),
-            phone: (coaching.phone || '').slice(0, 80),
-            email: (coaching.email || '').slice(0, 160),
-            officeHours: (coaching.officeHours || '').slice(0, 160),
-            heroMediaUrl: (coaching.heroMediaUrl || '').slice(0, 800000),
-            heroMediaType: coaching.heroMediaType === 'video' ? 'video' : 'image',
-            heroCaptionTitle:
-              coaching.heroCaptionTitle !== undefined
-                ? coaching.heroCaptionTitle.trim().slice(0, 160)
-                : undefined,
-            heroCaptionText:
-              coaching.heroCaptionText !== undefined
-                ? coaching.heroCaptionText.trim().slice(0, 500)
-                : undefined,
-            updatedAt: serverTimestamp(),
-          }),
-        ),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'adminWriteAuth', nonceId), {
+      proofHash: adminProofHash,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(
+      doc(db, 'coachingConfig', 'main'),
+      stripUndefined({
+        name: coaching.name.slice(0, 120),
+        tagline: coaching.tagline.slice(0, 200),
+        welcomeHeadline: (coaching.welcomeHeadline || '').slice(0, 240),
+        welcomeSubtitle: (coaching.welcomeSubtitle || '').slice(0, 600),
+        aboutHeading: (coaching.aboutHeading || '').slice(0, 200),
+        aboutDescription: (coaching.aboutDescription || '').slice(0, 3000),
+        classesRangeText: (coaching.classesRangeText || '').slice(0, 300),
+        features: Array.isArray(coaching.features)
+          ? coaching.features.slice(0, 30).map((f) => String(f).slice(0, 240))
+          : [],
+        address: coaching.address.slice(0, 300),
+        googleMapsUrl: coaching.googleMapsUrl.slice(0, 600),
+        phone: (coaching.phone || '').slice(0, 80),
+        email: (coaching.email || '').slice(0, 160),
+        officeHours: (coaching.officeHours || '').slice(0, 160),
+        heroMediaUrl: (coaching.heroMediaUrl || '').slice(0, 800000),
+        heroMediaType: coaching.heroMediaType === 'video' ? 'video' : 'image',
+        heroCaptionTitle:
+          coaching.heroCaptionTitle !== undefined
+            ? coaching.heroCaptionTitle.trim().slice(0, 160)
+            : undefined,
+        heroCaptionText:
+          coaching.heroCaptionText !== undefined
+            ? coaching.heroCaptionText.trim().slice(0, 500)
+            : undefined,
+        lastAuthNonce: nonceId,
+        updatedAt: serverTimestamp(),
+      }),
     );
+    batch.set(doc(db, 'socialLinksConfig', 'main'), {
+      whatsapp: socialLinks.whatsapp.slice(0, 500),
+      instagram: socialLinks.instagram.slice(0, 500),
+      facebook: socialLinks.facebook.slice(0, 500),
+      youtube: socialLinks.youtube.slice(0, 500),
+      lastAuthNonce: nonceId,
+      updatedAt: serverTimestamp(),
+    });
+
+    await retryWithExponentialBackoff(() => batch.commit(), {
+      maxRetries: 3,
+      baseDelayMs: 500,
+      maxDelayMs: 2500,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'coachingConfig/main');
   }
-
-  try {
-    await retryWithExponentialBackoff(
-      () =>
-        setDoc(doc(db, 'socialLinksConfig', 'main'), {
-          whatsapp: socialLinks.whatsapp.slice(0, 500),
-          instagram: socialLinks.instagram.slice(0, 500),
-          facebook: socialLinks.facebook.slice(0, 500),
-          youtube: socialLinks.youtube.slice(0, 500),
-          updatedAt: serverTimestamp(),
-        }),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'socialLinksConfig/main');
-  }
 }
 
-export async function saveTeacherToCloud(teacher: TeacherProfile): Promise<void> {
-  if (!auth.currentUser) return;
-  await refreshAdminAuthSession(false);
+export async function saveTeacherToCloud(
+  teacher: TeacherProfile,
+  adminProofHash: string,
+): Promise<void> {
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
+
+  const nonceId = createAdminAuthNonceId();
   try {
-    await retryWithExponentialBackoff(
-      () =>
-        setDoc(
-          doc(db, 'teacherConfig', 'main'),
-          stripUndefined({
-            name: teacher.name.slice(0, 160),
-            roleTitle: (teacher.roleTitle || '').slice(0, 200),
-            photoUrl: (teacher.photoUrl || '').slice(0, 800000),
-            photoCaption:
-              teacher.photoCaption !== undefined
-                ? teacher.photoCaption.trim().slice(0, 500)
-                : '',
-            introduction: teacher.introduction.slice(0, 3000),
-            qualifications: teacher.qualifications.slice(0, 400),
-            experience: teacher.experience.slice(0, 400),
-            skills: teacher.skills.slice(0, 25).map((s) => s.slice(0, 160)),
-            classesTaught: teacher.classesTaught.slice(0, 200),
-            subjectsTaught: teacher.subjectsTaught.slice(0, 25).map((s) => s.slice(0, 160)),
-            updatedAt: serverTimestamp(),
-          }),
-        ),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'adminWriteAuth', nonceId), {
+      proofHash: adminProofHash,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(
+      doc(db, 'teacherConfig', 'main'),
+      stripUndefined({
+        name: teacher.name.slice(0, 160),
+        roleTitle: (teacher.roleTitle || '').slice(0, 200),
+        photoUrl: (teacher.photoUrl || '').slice(0, 800000),
+        photoCaption:
+          teacher.photoCaption !== undefined
+            ? teacher.photoCaption.trim().slice(0, 500)
+            : '',
+        introduction: teacher.introduction.slice(0, 3000),
+        qualifications: teacher.qualifications.slice(0, 400),
+        experience: teacher.experience.slice(0, 400),
+        skills: teacher.skills.slice(0, 25).map((s) => s.slice(0, 160)),
+        classesTaught: teacher.classesTaught.slice(0, 200),
+        subjectsTaught: teacher.subjectsTaught.slice(0, 25).map((s) => s.slice(0, 160)),
+        lastAuthNonce: nonceId,
+        updatedAt: serverTimestamp(),
+      }),
     );
+
+    await retryWithExponentialBackoff(() => batch.commit(), {
+      maxRetries: 3,
+      baseDelayMs: 500,
+      maxDelayMs: 2500,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'teacherConfig/main');
   }
 }
 
-export async function saveGalleryItemToCloud(item: GalleryItem): Promise<void> {
-  if (!auth.currentUser) return;
-  await refreshAdminAuthSession(false);
+export async function saveGalleryItemToCloud(
+  item: GalleryItem,
+  adminProofHash: string,
+): Promise<void> {
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
+
   const ref = doc(db, 'galleryItems', item.id);
   try {
     await retryWithExponentialBackoff(async () => {
@@ -961,6 +895,7 @@ export async function saveGalleryItemToCloud(item: GalleryItem): Promise<void> {
       const createdAt = existing.exists()
         ? existing.data().createdAt
         : serverTimestamp();
+      const nonceId = createAdminAuthNonceId();
 
       const payload: Record<string, unknown> = {
         id: item.id,
@@ -970,6 +905,7 @@ export async function saveGalleryItemToCloud(item: GalleryItem): Promise<void> {
         mediaType: item.mediaType,
         mediaUrl: item.mediaUrl.slice(0, 800000),
         published: Boolean(item.published),
+        lastAuthNonce: nonceId,
         createdAt,
         updatedAt: serverTimestamp(),
       };
@@ -980,7 +916,7 @@ export async function saveGalleryItemToCloud(item: GalleryItem): Promise<void> {
         payload.classLevel = item.classLevel.trim().slice(0, 60);
       }
       if (item.subject?.trim()) {
-        payload.subject = item.subject.trim().slice(0, 120);
+        payload.subject = item.subject.trim().slice(0, 80);
       }
       if (item.chapter?.trim()) {
         payload.chapter = item.chapter.trim().slice(0, 160);
@@ -989,89 +925,132 @@ export async function saveGalleryItemToCloud(item: GalleryItem): Promise<void> {
         payload.topic = item.topic.trim().slice(0, 160);
       }
 
-      await setDoc(ref, payload);
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'adminWriteAuth', nonceId), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+      batch.set(ref, payload);
+      await batch.commit();
     }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `galleryItems/${item.id}`);
   }
 }
 
-export async function deleteGalleryItemFromCloud(id: string): Promise<void> {
-  if (!auth.currentUser) return;
-  await refreshAdminAuthSession(false);
+export async function deleteGalleryItemFromCloud(
+  id: string,
+  adminProofHash: string,
+): Promise<void> {
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
+
   try {
-    await retryWithExponentialBackoff(
-      () => deleteDoc(doc(db, 'galleryItems', id)),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
-    );
+    await retryWithExponentialBackoff(async () => {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'adminDeleteTickets', 'galleryItems', 'items', id), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+      batch.delete(doc(db, 'galleryItems', id));
+      await batch.commit();
+    }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `galleryItems/${id}`);
   }
 }
 
-export async function saveLearningResourceToCloud(resource: LearningResource): Promise<void> {
-  if (!auth.currentUser) return;
-  await refreshAdminAuthSession(false);
+export async function saveLearningResourceToCloud(
+  resource: LearningResource,
+  adminProofHash: string,
+): Promise<void> {
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
+
   const ref = doc(db, 'learningHubItems', resource.id);
   try {
-    const payload: Record<string, unknown> = {
-      id: resource.id,
-      title: resource.title.slice(0, 200),
-      topicArea: resource.topicArea.slice(0, 120),
-      summary: (resource.summary || '').slice(0, 1000),
-      content: (resource.content || '').slice(0, 12000),
-      languageNote: (resource.languageNote || 'Hindi + English Bilingual').slice(0, 120),
-      keyFormulas: resource.keyFormulas.slice(0, 25).map((f) => f.slice(0, 240)),
-      published: Boolean(resource.published),
-      updatedAt: serverTimestamp(),
-    };
-    if (resource.resourceKind === 'pdf' || resource.resourceKind === 'note') {
-      payload.resourceKind = resource.resourceKind;
-    }
-    if (resource.classLevel?.trim()) {
-      payload.classLevel = resource.classLevel.trim().slice(0, 60);
-    }
-    if (resource.subject?.trim()) {
-      payload.subject = resource.subject.trim().slice(0, 120);
-    }
-    if (resource.chapter?.trim()) {
-      payload.chapter = resource.chapter.trim().slice(0, 160);
-    }
-    if (resource.topic?.trim()) {
-      payload.topic = resource.topic.trim().slice(0, 160);
-    }
-    if (resource.pdfUrl?.trim()) {
-      payload.pdfUrl = resource.pdfUrl.trim().slice(0, 800000);
-    }
-    if (resource.pdfName?.trim()) {
-      payload.pdfName = resource.pdfName.trim().slice(0, 240);
-    }
+    await retryWithExponentialBackoff(async () => {
+      const nonceId = createAdminAuthNonceId();
+      const payload: Record<string, unknown> = {
+        id: resource.id,
+        title: resource.title.slice(0, 200),
+        topicArea: resource.topicArea.slice(0, 120),
+        summary: (resource.summary || '').slice(0, 1000),
+        content: (resource.content || '').slice(0, 12000),
+        languageNote: (resource.languageNote || 'Hindi + English Bilingual').slice(0, 120),
+        keyFormulas: resource.keyFormulas.slice(0, 25).map((f) => f.slice(0, 240)),
+        published: Boolean(resource.published),
+        lastAuthNonce: nonceId,
+        updatedAt: serverTimestamp(),
+      };
+      if (resource.resourceKind === 'pdf' || resource.resourceKind === 'note') {
+        payload.resourceKind = resource.resourceKind;
+      }
+      if (resource.classLevel?.trim()) {
+        payload.classLevel = resource.classLevel.trim().slice(0, 60);
+      }
+      if (resource.subject?.trim()) {
+        payload.subject = resource.subject.trim().slice(0, 80);
+      }
+      if (resource.chapter?.trim()) {
+        payload.chapter = resource.chapter.trim().slice(0, 160);
+      }
+      if (resource.topic?.trim()) {
+        payload.topic = resource.topic.trim().slice(0, 160);
+      }
+      if (resource.pdfUrl?.trim()) {
+        payload.pdfUrl = resource.pdfUrl.trim().slice(0, 800000);
+      }
+      if (resource.pdfName?.trim()) {
+        payload.pdfName = resource.pdfName.trim().slice(0, 240);
+      }
 
-    await retryWithExponentialBackoff(
-      () => setDoc(ref, payload),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
-    );
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'adminWriteAuth', nonceId), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+      batch.set(ref, payload);
+      await batch.commit();
+    }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `learningHubItems/${resource.id}`);
   }
 }
 
-export async function deleteLearningResourceFromCloud(id: string): Promise<void> {
-  if (!auth.currentUser) return;
-  await refreshAdminAuthSession(false);
+export async function deleteLearningResourceFromCloud(
+  id: string,
+  adminProofHash: string,
+): Promise<void> {
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
+
   try {
-    await retryWithExponentialBackoff(
-      () => deleteDoc(doc(db, 'learningHubItems', id)),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
-    );
+    await retryWithExponentialBackoff(async () => {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'adminDeleteTickets', 'learningHubItems', 'items', id), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+      batch.delete(doc(db, 'learningHubItems', id));
+      await batch.commit();
+    }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `learningHubItems/${id}`);
   }
 }
 
-export async function saveDailyUpdateToCloud(item: DailyUpdateItem): Promise<void> {
-  if (!auth.currentUser) return;
-  await refreshAdminAuthSession(false);
+export async function saveDailyUpdateToCloud(
+  item: DailyUpdateItem,
+  adminProofHash: string,
+): Promise<void> {
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
+
   const ref = doc(db, 'dailyUpdates', item.id);
   try {
     await retryWithExponentialBackoff(async () => {
@@ -1079,6 +1058,7 @@ export async function saveDailyUpdateToCloud(item: DailyUpdateItem): Promise<voi
       const createdAt = existing.exists()
         ? existing.data().createdAt
         : serverTimestamp();
+      const nonceId = createAdminAuthNonceId();
 
       const payload: Record<string, unknown> = {
         id: item.id,
@@ -1087,6 +1067,7 @@ export async function saveDailyUpdateToCloud(item: DailyUpdateItem): Promise<voi
         date: item.date.slice(0, 10),
         mediaType: item.mediaType,
         published: Boolean(item.published),
+        lastAuthNonce: nonceId,
         createdAt,
         updatedAt: serverTimestamp(),
       };
@@ -1097,21 +1078,37 @@ export async function saveDailyUpdateToCloud(item: DailyUpdateItem): Promise<voi
         payload.fileName = item.fileName.trim().slice(0, 240);
       }
 
-      await setDoc(ref, payload);
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'adminWriteAuth', nonceId), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+      batch.set(ref, payload);
+      await batch.commit();
     }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `dailyUpdates/${item.id}`);
   }
 }
 
-export async function deleteDailyUpdateFromCloud(id: string): Promise<void> {
-  if (!auth.currentUser) return;
-  await refreshAdminAuthSession(false);
+export async function deleteDailyUpdateFromCloud(
+  id: string,
+  adminProofHash: string,
+): Promise<void> {
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
+
   try {
-    await retryWithExponentialBackoff(
-      () => deleteDoc(doc(db, 'dailyUpdates', id)),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
-    );
+    await retryWithExponentialBackoff(async () => {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'adminDeleteTickets', 'dailyUpdates', 'items', id), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+      batch.delete(doc(db, 'dailyUpdates', id));
+      await batch.commit();
+    }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `dailyUpdates/${id}`);
   }
@@ -1144,19 +1141,24 @@ export async function submitFeedbackToCloud(input: {
     suggestions: (validation.suggestions || []).slice(0, 10).map((s) => s.slice(0, 120)),
     feedback: (input.feedback || '').trim().slice(0, 2000),
     approvedForPublic: false,
+    schemaVersion: 2,
     createdAt: serverTimestamp(),
   };
 
-  if (validation.normalizedEmail && emailHash) {
-    payload.email = validation.normalizedEmail.slice(0, 160);
-    payload.emailHash = emailHash;
-  }
-
   try {
-    await retryWithExponentialBackoff(
-      () => setDoc(doc(db, 'feedbackRatings', docId), payload),
-      { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 },
-    );
+    await retryWithExponentialBackoff(async () => {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'feedbackRatings', docId), payload);
+      if (validation.normalizedEmail && emailHash) {
+        batch.set(doc(db, 'feedbackPrivateContacts', docId), {
+          id: docId,
+          email: validation.normalizedEmail.slice(0, 160),
+          emailHash,
+          createdAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }, { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 });
     return { ok: true, id: docId };
   } catch (error) {
     const errText = extractFirebaseErrorText(error).toLowerCase();
@@ -1164,8 +1166,7 @@ export async function submitFeedbackToCloud(input: {
       return {
         ok: false,
         duplicate: true,
-        error:
-          'Feedback and rating could not be recorded due to a duplicate submission.',
+        error: 'Feedback from this email address was already recorded.',
       };
     }
     return {
@@ -1178,60 +1179,95 @@ export async function submitFeedbackToCloud(input: {
 export async function updateFeedbackApprovalInCloud(
   id: string,
   approvedForPublic: boolean,
+  adminProofHash: string,
 ): Promise<void> {
-  if (!auth.currentUser) return;
-  await refreshAdminAuthSession(false);
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
+
+  const nonceId = createAdminAuthNonceId();
   try {
-    await retryWithExponentialBackoff(
-      () =>
-        updateDoc(doc(db, 'feedbackRatings', id), {
-          approvedForPublic: Boolean(approvedForPublic),
-        }),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
-    );
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'adminWriteAuth', nonceId), {
+      proofHash: adminProofHash,
+      createdAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'feedbackRatings', id), {
+      approvedForPublic: Boolean(approvedForPublic),
+      lastAuthNonce: nonceId,
+      updatedAt: serverTimestamp(),
+    });
+    await retryWithExponentialBackoff(() => batch.commit(), {
+      maxRetries: 3,
+      baseDelayMs: 500,
+      maxDelayMs: 2500,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `feedbackRatings/${id}`);
   }
 }
 
-export async function deleteFeedbackFromCloud(id: string): Promise<void> {
-  if (!auth.currentUser) return;
-  await refreshAdminAuthSession(false);
+export async function deleteFeedbackFromCloud(
+  id: string,
+  adminProofHash: string,
+): Promise<void> {
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
+
   try {
-    await retryWithExponentialBackoff(
-      () => deleteDoc(doc(db, 'feedbackRatings', id)),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
-    );
+    await retryWithExponentialBackoff(async () => {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'adminDeleteTickets', 'feedbackRatings', 'items', id), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+      batch.delete(doc(db, 'feedbackRatings', id));
+      await batch.commit();
+    }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `feedbackRatings/${id}`);
   }
 }
 
-export async function saveAppConfigToCloud(appConfig: AppSeoConfig): Promise<void> {
-  if (!auth.currentUser) return;
-  await refreshAdminAuthSession(false);
+export async function saveAppConfigToCloud(
+  appConfig: AppSeoConfig,
+  adminProofHash: string,
+): Promise<void> {
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
+
+  const nonceId = createAdminAuthNonceId();
   try {
-    await retryWithExponentialBackoff(
-      () =>
-        setDoc(doc(db, 'appConfig', 'main'), {
-          seoTitle: (appConfig.seoTitle || '').slice(0, 200),
-          metaDescription: (appConfig.metaDescription || '').slice(0, 600),
-          keywords: (appConfig.keywords || '').slice(0, 600),
-          canonicalUrl: (appConfig.canonicalUrl || '').slice(0, 500),
-          faviconUrl: (appConfig.faviconUrl || '').slice(0, 800000),
-          ogTitle: (appConfig.ogTitle || '').slice(0, 200),
-          ogDescription: (appConfig.ogDescription || '').slice(0, 600),
-          ogImageUrl: (appConfig.ogImageUrl || '').slice(0, 800000),
-          robotsTxt: (appConfig.robotsTxt || '').slice(0, 4000),
-          sitemapXml: (appConfig.sitemapXml || '').slice(0, 12000),
-          typingAssetsUrl: (appConfig.typingAssetsUrl || '').slice(0, 500),
-          typingAssetsInstallUrl: (appConfig.typingAssetsInstallUrl || '').slice(0, 500),
-          appVersion: (appConfig.appVersion || '').slice(0, 60),
-          appReleaseNotes: (appConfig.appReleaseNotes || '').slice(0, 4000),
-          updatedAt: serverTimestamp(),
-        }),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
-    );
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'adminWriteAuth', nonceId), {
+      proofHash: adminProofHash,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'appConfig', 'main'), {
+      seoTitle: (appConfig.seoTitle || '').slice(0, 200),
+      metaDescription: (appConfig.metaDescription || '').slice(0, 600),
+      keywords: (appConfig.keywords || '').slice(0, 600),
+      canonicalUrl: (appConfig.canonicalUrl || '').slice(0, 500),
+      faviconUrl: (appConfig.faviconUrl || '').slice(0, 800000),
+      ogTitle: (appConfig.ogTitle || '').slice(0, 200),
+      ogDescription: (appConfig.ogDescription || '').slice(0, 600),
+      ogImageUrl: (appConfig.ogImageUrl || '').slice(0, 800000),
+      robotsTxt: (appConfig.robotsTxt || '').slice(0, 4000),
+      sitemapXml: (appConfig.sitemapXml || '').slice(0, 12000),
+      typingAssetsUrl: (appConfig.typingAssetsUrl || '').slice(0, 500),
+      typingAssetsInstallUrl: (appConfig.typingAssetsInstallUrl || '').slice(0, 500),
+      appVersion: (appConfig.appVersion || '').slice(0, 60),
+      appReleaseNotes: (appConfig.appReleaseNotes || '').slice(0, 4000),
+      lastAuthNonce: nonceId,
+      updatedAt: serverTimestamp(),
+    });
+    await retryWithExponentialBackoff(() => batch.commit(), {
+      maxRetries: 3,
+      baseDelayMs: 500,
+      maxDelayMs: 2500,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'appConfig/main');
   }
@@ -1240,24 +1276,27 @@ export async function saveAppConfigToCloud(appConfig: AppSeoConfig): Promise<voi
 /**
  * Syncs local data into Cloud Firestore without erasing existing cloud items.
  */
-export async function syncSiteDataToCloudNonDestructive(data: SiteData): Promise<void> {
-  if (!auth.currentUser) {
-    throw new Error('Please connect your Google admin account to sync to the cloud.');
+export async function syncSiteDataToCloudNonDestructive(
+  data: SiteData,
+  adminProofHash: string,
+): Promise<void> {
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
   }
 
-  await saveCoachingAndSocialsToCloud(data.coaching, data.socialLinks);
-  await saveTeacherToCloud(data.teacher);
+  await saveCoachingAndSocialsToCloud(data.coaching, data.socialLinks, adminProofHash);
+  await saveTeacherToCloud(data.teacher, adminProofHash);
   if (data.appConfig) {
-    await saveAppConfigToCloud(data.appConfig);
+    await saveAppConfigToCloud(data.appConfig, adminProofHash);
   }
 
   for (const item of data.gallery) {
-    await saveGalleryItemToCloud(item);
+    await saveGalleryItemToCloud(item, adminProofHash);
   }
   for (const resource of data.learningHub) {
-    await saveLearningResourceToCloud(resource);
+    await saveLearningResourceToCloud(resource, adminProofHash);
   }
   for (const update of data.dailyUpdates || []) {
-    await saveDailyUpdateToCloud(update);
+    await saveDailyUpdateToCloud(update, adminProofHash);
   }
 }

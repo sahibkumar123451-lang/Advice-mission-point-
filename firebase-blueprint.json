@@ -22,6 +22,7 @@
         "heroMediaType": { "type": "string", "enum": ["image", "video"] },
         "heroCaptionTitle": { "type": "string", "maxLength": 160 },
         "heroCaptionText": { "type": "string", "maxLength": 500 },
+        "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "tagline", "address", "googleMapsUrl", "updatedAt"]
@@ -35,6 +36,7 @@
         "instagram": { "type": "string", "maxLength": 500 },
         "facebook": { "type": "string", "maxLength": 500 },
         "youtube": { "type": "string", "maxLength": 500 },
+        "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["whatsapp", "instagram", "facebook", "youtube", "updatedAt"]
@@ -54,6 +56,7 @@
         "skills": { "type": "array" },
         "classesTaught": { "type": "string", "maxLength": 200 },
         "subjectsTaught": { "type": "array" },
+        "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "qualifications", "experience", "updatedAt"]
@@ -75,6 +78,7 @@
         "chapter": { "type": "string", "maxLength": 160 },
         "topic": { "type": "string", "maxLength": 160 },
         "published": { "type": "boolean" },
+        "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -100,6 +104,7 @@
         "pdfUrl": { "type": "string", "maxLength": 800000 },
         "pdfName": { "type": "string", "maxLength": 240 },
         "published": { "type": "boolean" },
+        "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "topicArea", "published", "updatedAt"]
@@ -117,6 +122,7 @@
         "mediaUrl": { "type": "string", "maxLength": 800000 },
         "fileName": { "type": "string", "maxLength": 240 },
         "published": { "type": "boolean" },
+        "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -124,20 +130,33 @@
     },
     "FeedbackRating": {
       "title": "FeedbackRating",
-      "description": "Visitor 1-5 star rating, name, optional predefined suggestions, and optional written feedback; hidden from public view unless explicitly approved by verified Admin.",
+      "description": "Visitor 1-5 star rating, name, optional suggestions, and optional review text (no PII email fields); hidden from public view unless approvedForPublic is true.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "email": { "type": "string", "maxLength": 160 },
-        "emailHash": { "type": "string", "maxLength": 128 },
         "rating": { "type": "integer" },
         "suggestions": { "type": "array" },
         "feedback": { "type": "string", "maxLength": 2000 },
         "approvedForPublic": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "schemaVersion": { "type": "integer" },
+        "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "fullName", "rating", "createdAt"]
+    },
+    "FeedbackPrivateContact": {
+      "title": "FeedbackPrivateContact",
+      "description": "Isolated optional visitor email PII submitted with feedback (write-only for visitors, never publicly readable).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "emailHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "emailHash", "createdAt"]
     },
     "AdminUser": {
       "title": "AdminUser",
@@ -149,6 +168,27 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "createdAt"]
+    },
+    "AdminSecurityConfig": {
+      "title": "AdminSecurityConfig",
+      "description": "Server-side unreadable passcode digest store for Admin Panel updates.",
+      "type": "object",
+      "properties": {
+        "passcodeHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$" },
+        "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["passcodeHash", "lastAuthNonce", "updatedAt"]
+    },
+    "AdminWriteAuth": {
+      "title": "AdminWriteAuth",
+      "description": "Single-use replay-proof passcode proof document created atomically in admin write batches.",
+      "type": "object",
+      "properties": {
+        "proofHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["proofHash", "createdAt"]
     },
     "AppConfig": {
       "title": "AppConfig",
@@ -169,6 +209,7 @@
         "typingAssetsInstallUrl": { "type": "string", "maxLength": 500 },
         "appVersion": { "type": "string", "maxLength": 60 },
         "appReleaseNotes": { "type": "string", "maxLength": 4000 },
+        "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["seoTitle", "updatedAt"]
@@ -201,11 +242,27 @@
     },
     "/feedbackRatings/{feedbackId}": {
       "schema": { "$ref": "#/entities/FeedbackRating" },
-      "description": "Visitor feedback and 1-5 star ratings readable only by verified Admins unless approvedForPublic is true and PII fields are absent."
+      "description": "Visitor feedback and 1-5 star ratings (no PII email fields stored here)."
+    },
+    "/feedbackPrivateContacts/{feedbackId}": {
+      "schema": { "$ref": "#/entities/FeedbackPrivateContact" },
+      "description": "Isolated optional visitor email contact linked to feedback submission."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Authorized admin accounts for Cloud Firestore writes."
+    },
+    "/adminConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AdminSecurityConfig" },
+      "description": "Server-side passcode hash document ('security'), unreadable from clients."
+    },
+    "/adminWriteAuth/{nonceId}": {
+      "schema": { "$ref": "#/entities/AdminWriteAuth" },
+      "description": "Single-use passcode proof nonce documents for replay-proof admin writes."
+    },
+    "/adminDeleteTickets/{colName}/items/{docId}": {
+      "schema": { "$ref": "#/entities/AdminWriteAuth" },
+      "description": "Single-timestamp passcode proof documents for atomic admin deletions."
     },
     "/appConfig/{configId}": {
       "schema": { "$ref": "#/entities/AppConfig" },

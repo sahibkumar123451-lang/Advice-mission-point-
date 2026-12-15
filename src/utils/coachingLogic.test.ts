@@ -2,13 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyRealtimeCloudUpdate,
-  buildMissionAiCacheKey,
   buildSiteDataWithDraftEdits,
   clearAdminDraftFromStorage,
-  clearCachedMissionAiResponses,
+  computeAdminProofHash,
   computeFeedbackStats,
   detectUploadCategoryAndType,
-  executeMultiModelWithFallback,
   filterAdminFeedbacks,
   filterAdminGalleryItems,
   filterAdminLearningResources,
@@ -16,9 +14,7 @@ import {
   filterGalleryItems,
   filterLearningResources,
   formatFirebaseAdminError,
-  formatFriendlyAiError,
   formatTitleFromFilename,
-  getCachedMissionAiResponse,
   getPublicNoteItems,
   getPublicPdfItems,
   getPublicPhotoItems,
@@ -30,11 +26,9 @@ import {
   isClass12EnglishResource,
   isPdfFileOrUrl,
   isTransientFirebaseNetworkError,
-  isTransientGeminiApiError,
   isVideoFileOrUrl,
   loadAdminDraftFromStorage,
   mergeSiteDataPreserveExisting,
-  normalizeAiConversationHistory,
   normalizeExternalUrl,
   normalizeSafeMediaOrExternalUrl,
   normalizeSiteBrandData,
@@ -44,7 +38,7 @@ import {
   resolveHeroCaptionDisplay,
   retryWithExponentialBackoff,
   saveAdminDraftToStorage,
-  setCachedMissionAiResponse,
+  sha256HexSync,
   sortDailyUpdatesByDate,
   validateCoachingInfo,
   validateDailyUpdateInput,
@@ -54,6 +48,7 @@ import {
   validateLearningResourceInput,
   validateTeacherProfile,
 } from './coachingLogic';
+import { resolvePostLoadingTarget } from './studentProfile';
 import { DEFAULT_SITE_DATA } from './seedData';
 import type { GalleryItem, LearningResource } from '../types/coaching';
 
@@ -353,20 +348,35 @@ test('filterAdminGalleryItems and filterAdminLearningResources support search an
   assert.equal(filterAdminLearningResources(hubWithPdf, 'algebra').length, 1);
 });
 
-test('normalizeAiConversationHistory cleans leading assistant turns and merges consecutive user turns', () => {
-  const turns = normalizeAiConversationHistory([
-    { role: 'assistant', text: 'Welcome!' },
-    { role: 'user', text: 'First question' },
-    { role: 'user', text: 'Follow-up after error' },
-    { role: 'assistant', text: 'Answer' },
-    { role: 'user', text: '   ' },
-  ]);
+test('sha256HexSync and computeAdminProofHash compute exact lowercase SHA-256 digests and resolvePostLoadingTarget routes cleanly', async () => {
+  // Known NIST test vector for "abc"
+  assert.equal(
+    sha256HexSync('abc'),
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  );
+  const sampleDigest = await computeAdminProofHash('sample-pass');
+  assert.equal(sampleDigest, sha256HexSync('acc-admin-v1:sample-pass'));
+  assert.match(sampleDigest, /^[0-9a-f]{64}$/);
 
-  assert.equal(turns.length, 2);
-  assert.equal(turns[0].role, 'user');
-  assert.equal(turns[0].parts[0].text, 'First question\n\nFollow-up after error');
-  assert.equal(turns[1].role, 'model');
-  assert.equal(turns[1].parts[0].text, 'Answer');
+  assert.equal(resolvePostLoadingTarget(null, false), 'login');
+  assert.equal(resolvePostLoadingTarget(null, true), 'home');
+  assert.equal(
+    resolvePostLoadingTarget(
+      {
+        id: 'stu-1',
+        studentId: 'ACC-2026-1001',
+        name: 'Aarav Kumar',
+        classLevel: 'Class 12',
+        mobile: '',
+        isActive: true,
+        passwordVersion: 1,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      false,
+    ),
+    'home',
+  );
 });
 
 test('normalizeSafeMediaOrExternalUrl allows safe image/pdf data URLs and blocks unsafe schemes', () => {
@@ -421,26 +431,12 @@ test('mergeSiteDataPreserveExisting preserves previous items while applying inco
   assert.ok(merged.gallery.some((g) => g.id === 'gal-1'));
 });
 
-test('formatFriendlyAiError hides raw JSON and replaces generic busy wording with Ask Again guidance', () => {
-  const msg503 = formatFriendlyAiError('{"error":{"code":503,"status":"UNAVAILABLE"}}');
-  assert.equal(msg503.includes('{'), false);
-  assert.equal(msg503.toLowerCase().includes('temporarily busy'), false);
-  assert.ok(msg503.toLowerCase().includes('ask again'));
-
-  const msg429 = formatFriendlyAiError('429 RESOURCE_EXHAUSTED Too Many Requests');
-  assert.ok(msg429.toLowerCase().includes('ask again'));
-
-  const msgTimeout = formatFriendlyAiError('Request timeout (504)');
-  assert.ok(msgTimeout.toLowerCase().includes('ask again'));
-});
-
-test('isTransientGeminiApiError targets 503, 429, and timeout errors while skipping auth/bad-request errors', () => {
-  assert.equal(isTransientGeminiApiError(new Error('503 Service Unavailable')), true);
-  assert.equal(isTransientGeminiApiError(new Error('429 RESOURCE_EXHAUSTED Too Many Requests')), true);
-  assert.equal(isTransientGeminiApiError(new Error('Request timeout (504)')), true);
-  assert.equal(isTransientGeminiApiError(new Error('API_KEY_INVALID 400')), false);
-  assert.equal(isTransientGeminiApiError(new Error('403 PERMISSION_DENIED')), false);
-  assert.equal(isTransientGeminiApiError(new Error('404 NOT_FOUND')), false);
+test('formatFirebaseAdminError reports passcode verification failures clearly without mentioning Google sign-in', () => {
+  const permErr = formatFirebaseAdminError(new Error('PERMISSION_DENIED: Missing or insufficient permissions.'));
+  assert.equal(permErr.isNetworkError, false);
+  assert.equal(permErr.isRetryable, true);
+  assert.equal(permErr.message.toLowerCase().includes('google'), false);
+  assert.ok(permErr.message.toLowerCase().includes('passcode'));
 });
 
 test('applyRealtimeCloudUpdate updates live fields and preserves unchanged sections', () => {
@@ -552,88 +548,6 @@ test('buildSiteDataWithDraftEdits and draft storage preserve unsaved local edits
   assert.equal(typeof saved, 'boolean');
   assert.equal(loadAdminDraftFromStorage(), null);
   clearAdminDraftFromStorage();
-});
-
-test('executeMultiModelWithFallback performs instant failover to secondary model on 503/429/timeout and applies backoff on spikes', async () => {
-  const routes = [
-    {
-      model: 'gemini-2.5-flash-lite',
-      label: 'Primary Flash Lite',
-      supportsThinkingLevel: false,
-      useCompactLiteParams: true,
-      timeoutMs: 8000,
-    },
-    {
-      model: 'gemini-2.5-flash',
-      label: 'Secondary Flash',
-      supportsThinkingLevel: false,
-      useCompactLiteParams: false,
-      timeoutMs: 8000,
-    },
-  ];
-
-  // Case 1: Primary throws 503 -> instant failover (0ms delay) to secondary succeeds
-  const calledModels1: string[] = [];
-  const statuses1: Array<{ reason: string; delayMs: number; nextModel: string }> = [];
-  const res1 = await executeMultiModelWithFallback(
-    async (route) => {
-      calledModels1.push(route.model);
-      if (route.model === 'gemini-2.5-flash-lite') {
-        throw new Error('503 Service Unavailable');
-      }
-      return 'Answer from Gemini 2.5 Flash';
-    },
-    {
-      routes,
-      maxAttempts: 4,
-      baseDelayMs: 5,
-      onStatus: (info) =>
-        statuses1.push({ reason: info.reason, delayMs: info.delayMs, nextModel: info.route.model }),
-    },
-  );
-  assert.equal(res1.result, 'Answer from Gemini 2.5 Flash');
-  assert.equal(res1.route.model, 'gemini-2.5-flash');
-  assert.deepEqual(calledModels1, ['gemini-2.5-flash-lite', 'gemini-2.5-flash']);
-  assert.equal(statuses1[0].reason, 'failover');
-  assert.equal(statuses1[0].delayMs, 0);
-
-  // Case 2: Both hit initial spike (429 + timeout), attempt 3 succeeds with exponential backoff
-  const calledModels2: string[] = [];
-  const statuses2: Array<{ reason: string; delayMs: number }> = [];
-  const res2 = await executeMultiModelWithFallback(
-    async (route, attemptIdx) => {
-      calledModels2.push(route.model);
-      if (attemptIdx === 0) throw new Error('429 Too Many Requests');
-      if (attemptIdx === 1) throw new Error('Request timeout (504)');
-      return 'Recovered on spike retry';
-    },
-    {
-      routes,
-      maxAttempts: 4,
-      baseDelayMs: 5,
-      maxDelayMs: 50,
-      onStatus: (info) => statuses2.push({ reason: info.reason, delayMs: info.delayMs }),
-    },
-  );
-  assert.equal(res2.result, 'Recovered on spike retry');
-  assert.equal(calledModels2.length, 3);
-  assert.equal(statuses2[0].reason, 'failover');
-  assert.equal(statuses2[0].delayMs, 0);
-  assert.equal(statuses2[1].reason, 'backoff');
-  assert.ok(statuses2[1].delayMs >= 5);
-
-  // Case 3: API_KEY_INVALID aborts immediately without pointless retries
-  let authAttempts = 0;
-  await assert.rejects(
-    executeMultiModelWithFallback(
-      async () => {
-        authAttempts += 1;
-        throw new Error('403 API_KEY_INVALID');
-      },
-      { routes, maxAttempts: 4, baseDelayMs: 1 },
-    ),
-  );
-  assert.equal(authAttempts, 1);
 });
 
 test('feedback rating validation requires name + 1-5 rating, supports optional email/suggestions, and computes stats', async () => {
@@ -796,94 +710,6 @@ test('daily updates validation, chronological sorting, filtering, and upload siz
   assert.equal(getUploadLimitForMediaType('photo.jpg', 'image/jpeg').label, '10 MB');
   assert.equal(getUploadLimitForMediaType('notes.pdf', 'application/pdf').label, '25 MB');
   assert.equal(getUploadLimitForMediaType('lecture.mp4', 'video/mp4').label, '100 MB');
-});
-
-test('executeMultiModelWithFallback defaults to max 4 retries (5 attempts) across gemini-2.5-flash-lite and gemini-2.5-flash with jittered backoff', async () => {
-  const routes = [
-    {
-      model: 'gemini-2.5-flash-lite',
-      label: 'Primary Flash Lite',
-      supportsThinkingLevel: false,
-      useCompactLiteParams: true,
-      timeoutMs: 8000,
-    },
-    {
-      model: 'gemini-2.5-flash',
-      label: 'Secondary Flash',
-      supportsThinkingLevel: false,
-      useCompactLiteParams: false,
-      timeoutMs: 8000,
-    },
-  ];
-
-  // Exhaust all 4 retries (5 total attempts) on 429 RESOURCE_EXHAUSTED
-  const calledModels: string[] = [];
-  const delays: number[] = [];
-  await assert.rejects(
-    executeMultiModelWithFallback(
-      async (route) => {
-        calledModels.push(route.model);
-        throw new Error('429 RESOURCE_EXHAUSTED');
-      },
-      {
-        routes,
-        baseDelayMs: 4,
-        maxDelayMs: 20,
-        onStatus: (info) => delays.push(info.delayMs),
-      },
-    ),
-  );
-
-  assert.deepEqual(calledModels, [
-    'gemini-2.5-flash-lite',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-  ]);
-  assert.equal(delays.length, 4);
-  assert.equal(delays[0], 0); // instant switch to backup model
-  assert.ok(delays[1] >= 4);
-  assert.ok(delays[2] >= 8);
-  assert.ok(delays[3] >= 16);
-});
-
-test('Mission AI response cache normalizes identical prompts, serves in-memory hits, respects TTL, and clears cleanly', () => {
-  clearCachedMissionAiResponses();
-
-  const keyA = buildMissionAiCacheKey(
-    [{ role: 'user', text: '  Explain   Newton Second Law  ' }],
-    'bilingual',
-  );
-  const keyB = buildMissionAiCacheKey(
-    [{ role: 'user', text: 'explain newton second law' }],
-    'bilingual',
-  );
-  const keyHindi = buildMissionAiCacheKey(
-    [{ role: 'user', text: 'explain newton second law' }],
-    'hindi',
-  );
-
-  assert.equal(keyA, keyB);
-  assert.notEqual(keyA, keyHindi);
-
-  setCachedMissionAiResponse(keyA, 'F = m * a (Force equals mass times acceleration).', 'gemini-2.5-flash-lite', {
-    now: 1000,
-  });
-
-  const hit = getCachedMissionAiResponse(keyB, { now: 2000, ttlMs: 10_000 });
-  assert.ok(hit);
-  assert.equal(hit?.answer, 'F = m * a (Force equals mass times acceleration).');
-  assert.equal(hit?.model, 'gemini-2.5-flash-lite');
-
-  // Expired TTL returns null and evicts entry
-  const expired = getCachedMissionAiResponse(keyB, { now: 20_000, ttlMs: 10_000 });
-  assert.equal(expired, null);
-
-  setCachedMissionAiResponse(keyHindi, 'बल = द्रव्यमान × त्वरण', 'gemini-2.5-flash', { now: 5000 });
-  assert.ok(getCachedMissionAiResponse(keyHindi, { now: 6000 }));
-  clearCachedMissionAiResponses();
-  assert.equal(getCachedMissionAiResponse(keyHindi, { now: 6000 }), null);
 });
 
 test('replaceLegacyCoachingBrand and normalizeSiteBrandData convert Advice Mission Point variants to Advice Coaching Classes everywhere', () => {

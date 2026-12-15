@@ -4,10 +4,8 @@ import type { AppSeoConfig } from '../../types/coaching';
 import { DEFAULT_APP_SEO_CONFIG } from '../../utils/seedData';
 
 interface AdminSeoAppTabProps {
-  authToken: string;
   initialConfig?: AppSeoConfig;
   onConfigSaved: (next: AppSeoConfig) => Promise<void>;
-  onStatusMessage: (msg: string) => void;
   onErrorMessage: (msg: string) => void;
 }
 
@@ -16,10 +14,8 @@ const INPUT_CLASS =
 const LABEL_CLASS = 'block text-xs font-semibold text-slate-300 mb-1';
 
 export function AdminSeoAppTab({
-  authToken,
   initialConfig,
   onConfigSaved,
-  onStatusMessage,
   onErrorMessage,
 }: AdminSeoAppTabProps) {
   const [form, setForm] = useState<AppSeoConfig>(initialConfig || DEFAULT_APP_SEO_CONFIG);
@@ -35,31 +31,9 @@ export function AdminSeoAppTab({
     e.preventDefault();
     setSaving(true);
     try {
-      let savedConfig = form;
-      if (authToken !== 'cloud-session') {
-        const res = await fetch('/api/admin/app-config', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-admin-token': authToken,
-          },
-          body: JSON.stringify(form),
-        });
-        const body = (await res.json().catch(() => ({}))) as {
-          appConfig?: AppSeoConfig;
-          error?: string;
-        };
-        if (!res.ok || !body.appConfig) {
-          onErrorMessage(body.error || 'Could not save SEO and App configuration.');
-          return;
-        }
-        savedConfig = body.appConfig;
-      }
-
-      await onConfigSaved(savedConfig);
-      onStatusMessage('Saved SEO Settings, Typing Assets links, and App Version info.');
+      await onConfigSaved(form);
     } catch {
-      onErrorMessage('Failed to save SEO & App settings.');
+      onErrorMessage('Failed to save SEO & App settings to Cloud Firestore.');
     } finally {
       setSaving(false);
     }

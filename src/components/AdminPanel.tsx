@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
   BookOpen,
   Check,
-  Cloud,
+  CheckCircle2,
   Download,
   Edit3,
   Eye,
@@ -16,6 +15,7 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  MessageSquare,
   Plus,
   RefreshCw,
   Search,
@@ -23,7 +23,6 @@ import {
   Shield,
   Trash2,
   Upload,
-  Users,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -75,18 +74,15 @@ import {
   deleteGalleryItemFromCloud,
   deleteLearningResourceFromCloud,
   loadAllAdminSiteDataFromFirestore,
-  refreshAdminAuthSession,
   saveAppConfigToCloud,
   saveCoachingAndSocialsToCloud,
   saveDailyUpdateToCloud,
   saveGalleryItemToCloud,
   saveLearningResourceToCloud,
   saveTeacherToCloud,
-  signInAdminWithGoogle,
-  signOutFirebaseAdmin,
-  subscribeToAuthChanges,
   syncSiteDataToCloudNonDestructive,
   updateFeedbackApprovalInCloud,
+  verifyAdminPasscodeInCloud,
 } from '../utils/firebaseClient';
 import { compressImageToDataUrl, readSmallPdfAsDataUrl } from '../utils/mediaHelpers';
 import { DEFAULT_SITE_DATA } from '../utils/seedData';
@@ -97,38 +93,38 @@ import { AdminFeedbackTab } from './admin/AdminFeedbackTab';
 import { AdminPhotoDescriptionsTab } from './admin/AdminPhotoDescriptionsTab';
 import { AdminSecurityTab } from './admin/AdminSecurityTab';
 import { AdminSeoAppTab } from './admin/AdminSeoAppTab';
-import { AdminStudentsTab } from './admin/AdminStudentsTab';
 
 export type AdminTab =
   | 'dashboard'
-  | 'coaching'
-  | 'students'
-  | 'teacher'
-  | 'photos'
   | 'updates'
-  | 'gallery'
   | 'hub'
+  | 'gallery'
+  | 'photos'
+  | 'coaching'
+  | 'teacher'
   | 'feedback'
   | 'seo'
   | 'security';
 
 function resolveMainSection(tab: AdminTab): AdminMainSection {
   if (tab === 'dashboard') return 'dashboard';
-  if (tab === 'students') return 'students';
-  if (tab === 'coaching' || tab === 'teacher' || tab === 'updates') return 'content';
+  if (tab === 'updates') return 'updates';
   if (tab === 'hub') return 'notes';
   if (tab === 'gallery' || tab === 'photos') return 'media';
-  if (tab === 'seo' || tab === 'feedback') return 'settings';
+  if (tab === 'coaching' || tab === 'teacher') return 'coaching';
+  if (tab === 'feedback') return 'feedback';
+  if (tab === 'seo') return 'seo';
   return 'security';
 }
 
 const SECTION_DEFAULT_TAB: Record<AdminMainSection, AdminTab> = {
   dashboard: 'dashboard',
-  students: 'students',
-  content: 'coaching',
+  updates: 'updates',
   notes: 'hub',
   media: 'gallery',
-  settings: 'seo',
+  coaching: 'coaching',
+  feedback: 'feedback',
+  seo: 'seo',
   security: 'security',
 };
 
@@ -153,10 +149,9 @@ export function AdminPanel({
 }: AdminPanelProps) {
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
-  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [adminProofHash, setAdminProofHash] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
-  const [cloudFallbackAvailable, setCloudFallbackAvailable] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string;
     description: string;
@@ -173,8 +168,8 @@ export function AdminPanel({
   const [hasRetryAction, setHasRetryAction] = useState(false);
   const retryCallbackRef = useRef<(() => Promise<void>) | null>(null);
   const [saving, setSaving] = useState(false);
+  const [refreshingData, setRefreshingData] = useState(false);
   const [refreshingFeedbacks, setRefreshingFeedbacks] = useState(false);
-  const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false,
@@ -262,15 +257,8 @@ export function AdminPanel({
   const [inlineHubPublished, setInlineHubPublished] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = subscribeToAuthChanges((user) => {
-      setCloudUser(user);
-    });
-    return () => unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    onAdminSessionChange?.(Boolean(authToken));
-  }, [authToken, onAdminSessionChange]);
+    onAdminSessionChange?.(Boolean(adminProofHash));
+  }, [adminProofHash, onAdminSessionChange]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -294,19 +282,19 @@ export function AdminPanel({
   }, [isOpen, initialTab]);
 
   useEffect(() => {
-    if (!isOpen || !authToken || activeTab !== 'feedback') return;
-    void refreshFeedbacksOnly(authToken);
-  }, [isOpen, authToken, activeTab]);
+    if (!isOpen || !adminProofHash || activeTab !== 'feedback') return;
+    void refreshFeedbacksOnly();
+  }, [isOpen, adminProofHash, activeTab]);
 
   useEffect(() => {
-    if (!authToken || !adminData || savedDraftNotice) return;
+    if (!adminProofHash || !adminData || savedDraftNotice) return;
     if (!isOffline && !hasLocalPendingDraft) return;
     const timer = window.setTimeout(() => {
       persistCurrentDraft('network-error');
     }, 350);
     return () => window.clearTimeout(timer);
   }, [
-    authToken,
+    adminProofHash,
     adminData,
     isOffline,
     hasLocalPendingDraft,
@@ -330,6 +318,15 @@ export function AdminPanel({
     setErrorHint(null);
     retryCallbackRef.current = null;
     setHasRetryAction(false);
+  }
+
+  function handleLockAdmin() {
+    setAdminProofHash(null);
+    setAdminData(null);
+    setPasscode('');
+    setAuthError(null);
+    setStatusMessage(null);
+    clearErrorBanner();
   }
 
   function buildLiveExportSiteData(extra?: {
@@ -499,37 +496,16 @@ export function AdminPanel({
     setHasLocalPendingDraft(false);
   }
 
-  async function fetchAdminData(token: string) {
+  async function fetchAdminData() {
+    setRefreshingData(true);
     let data: SiteData = structuredClone(DEFAULT_SITE_DATA);
-    const isCloudSession = token === 'cloud-session';
-
-    if (!isCloudSession) {
-      try {
-        const res = await fetch('/api/admin/data', {
-          headers: { 'x-admin-token': token },
-        });
-        if (res.ok) {
-          const parsed = (await res.json()) as Partial<SiteData>;
-          data = {
-            ...DEFAULT_SITE_DATA,
-            ...parsed,
-            dailyUpdates: Array.isArray(parsed.dailyUpdates)
-              ? parsed.dailyUpdates
-              : DEFAULT_SITE_DATA.dailyUpdates,
-            feedbacks: Array.isArray(parsed.feedbacks) ? parsed.feedbacks : [],
-          };
-        }
-      } catch {
-        // Fall back to default + Firestore data if backend is unavailable
-      }
-    }
-
     try {
       const cloudData = await loadAllAdminSiteDataFromFirestore();
       const hasCloud = Boolean(
         cloudData.coaching ||
           cloudData.socialLinks ||
           cloudData.teacher ||
+          cloudData.appConfig ||
           (cloudData.gallery && cloudData.gallery.length > 0) ||
           (cloudData.learningHub && cloudData.learningHub.length > 0) ||
           (cloudData.dailyUpdates && cloudData.dailyUpdates.length > 0) ||
@@ -537,23 +513,23 @@ export function AdminPanel({
       );
       if (hasCloud) {
         data = mergeSiteDataPreserveExisting(data, cloudData);
-        if (isCloudSession) {
-          if (cloudData.gallery && cloudData.gallery.length > 0) {
-            data.gallery = cloudData.gallery;
-          }
-          if (cloudData.learningHub && cloudData.learningHub.length > 0) {
-            data.learningHub = cloudData.learningHub;
-          }
-          if (cloudData.dailyUpdates && cloudData.dailyUpdates.length > 0) {
-            data.dailyUpdates = cloudData.dailyUpdates;
-          }
-          if (cloudData.feedbacks && cloudData.feedbacks.length > 0) {
-            data.feedbacks = cloudData.feedbacks;
-          }
+        if (cloudData.gallery && cloudData.gallery.length > 0) {
+          data.gallery = cloudData.gallery;
+        }
+        if (cloudData.learningHub && cloudData.learningHub.length > 0) {
+          data.learningHub = cloudData.learningHub;
+        }
+        if (cloudData.dailyUpdates !== undefined) {
+          data.dailyUpdates = cloudData.dailyUpdates;
+        }
+        if (cloudData.feedbacks !== undefined) {
+          data.feedbacks = cloudData.feedbacks;
         }
       }
     } catch {
-      // Keep local/default data if Firestore isn't populated yet or offline
+      // Keep default/offline structure if Firestore isn't populated yet
+    } finally {
+      setRefreshingData(false);
     }
 
     data = normalizeSiteBrandData(data);
@@ -572,69 +548,16 @@ export function AdminPanel({
     }
   }
 
-  async function ensureCloudWriterReady(
-    retryFn?: () => Promise<void>,
-    forceSessionRefresh = false,
-  ): Promise<boolean> {
-    if (cloudUser) {
-      try {
-        await refreshAdminAuthSession(forceSessionRefresh);
-        return true;
-      } catch (err) {
-        surfaceFirebaseOrNetworkError(err, retryFn || handleConnectCloudSync);
-        return false;
-      }
-    }
-    try {
-      const user = await signInAdminWithGoogle();
-      setCloudUser(user);
-      return true;
-    } catch (err) {
-      surfaceFirebaseOrNetworkError(err, retryFn || handleConnectCloudSync);
-      return false;
-    }
-  }
-
-  async function handleConnectCloudSync() {
-    setCloudBusy(true);
-    clearErrorBanner();
-    setStatusMessage(null);
-    try {
-      const user = cloudUser
-        ? (await refreshAdminAuthSession(true)) || (await signInAdminWithGoogle())
-        : await signInAdminWithGoogle();
-      setCloudUser(user);
-      const latestData = buildLiveExportSiteData();
-      if (latestData) {
-        await syncSiteDataToCloudNonDestructive(latestData);
-      }
-      if (authToken) {
-        await fetchAdminData(authToken);
-      }
-      await onSiteUpdated();
-      clearAdminDraftFromStorage();
-      setHasLocalPendingDraft(false);
-      setSavedDraftNotice(null);
-      setStatusMessage(
-        `Cloud Sync connected as ${user.email}. All edits & updates will stay saved across publishes.`,
-      );
-    } catch (err) {
-      surfaceFirebaseOrNetworkError(err, handleConnectCloudSync);
-    } finally {
-      setCloudBusy(false);
-    }
-  }
-
   async function handleManualCloudSync() {
-    if (!adminData) return;
+    if (!adminProofHash || !adminData) return;
     setCloudBusy(true);
     clearErrorBanner();
     setStatusMessage(null);
     try {
-      await refreshAdminAuthSession(true);
       const latestData = buildLiveExportSiteData();
-      await syncSiteDataToCloudNonDestructive(latestData);
+      await syncSiteDataToCloudNonDestructive(latestData, adminProofHash);
       setAdminData(latestData);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
@@ -682,11 +605,11 @@ export function AdminPanel({
   }
 
   async function handleRestoreBackupFile(file: File | undefined, confirmed = false) {
-    if (!file || !authToken) return;
+    if (!file || !adminProofHash) return;
     if (!confirmed) {
       setPendingConfirm({
         title: 'Restore & Merge Backup JSON?',
-        description: `This will merge data from "${file.name}" into your live coaching library and cloud sync store.`,
+        description: `This will merge data from "${file.name}" into your live coaching library in Cloud Firestore.`,
         confirmLabel: 'Restore & Merge Backup',
         onConfirm: () => handleRestoreBackupFile(file, true),
       });
@@ -695,61 +618,26 @@ export function AdminPanel({
     setCloudBusy(true);
     clearErrorBanner();
     setStatusMessage(null);
-    let restoredData: SiteData | null = null;
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as { data?: Partial<SiteData> } & Partial<SiteData>;
       const backupData = parsed.data || parsed;
+      const baseData = adminData || structuredClone(DEFAULT_SITE_DATA);
+      const restoredData = mergeSiteDataPreserveExisting(baseData, backupData);
 
-      if (authToken !== 'cloud-session') {
-        try {
-          const res = await fetch('/api/admin/restore', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({ data: backupData, mode: 'merge' }),
-          });
-          if (res.ok) {
-            const body = (await res.json()) as { data?: SiteData; error?: string };
-            if (body.data) restoredData = body.data;
-          }
-        } catch {
-          // Fall back to direct cloud merge below
-        }
-      }
-
-      if (!restoredData && adminData) {
-        restoredData = mergeSiteDataPreserveExisting(adminData, backupData);
-      }
-
-      if (restoredData && (cloudUser || authToken === 'cloud-session')) {
-        const ready = await ensureCloudWriterReady(() => handleRestoreBackupFile(file));
-        if (!ready) {
-          setAdminData(restoredData);
-          setCoachingForm(restoredData.coaching);
-          setSocialForm(restoredData.socialLinks);
-          setTeacherForm(restoredData.teacher);
-          setSkillsText(restoredData.teacher.skills.join('\n'));
-          setSubjectsText(restoredData.teacher.subjectsTaught.join(', '));
-          return;
-        }
-        await syncSiteDataToCloudNonDestructive(restoredData);
-      }
-
-      await fetchAdminData(authToken);
+      await syncSiteDataToCloudNonDestructive(restoredData, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
       setSavedDraftNotice(null);
-      setStatusMessage('Backup merged cleanly — all previous and restored items are preserved.');
+      setStatusMessage('Backup merged & published live cleanly.');
     } catch (err) {
       if (err instanceof SyntaxError) {
         setErrorMessage('Invalid backup JSON file. Please select a valid Advice Coaching Classes backup.');
         setErrorHint(null);
       } else {
-        surfaceFirebaseOrNetworkError(err, () => handleRestoreBackupFile(file));
+        surfaceFirebaseOrNetworkError(err, () => handleRestoreBackupFile(file, true));
       }
     } finally {
       setCloudBusy(false);
@@ -761,64 +649,23 @@ export function AdminPanel({
     setAuthError(null);
     setLoggingIn(true);
     try {
-      const res = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passcode }),
-      });
-
-      const contentType = res.headers.get('content-type') || '';
-      if (res.ok && contentType.includes('application/json')) {
-        const body = (await res.json()) as { ok?: boolean; token?: string; error?: string };
-        if (body.token) {
-          await fetchAdminData(body.token);
-          setAuthToken(body.token);
-          setPasscode('');
-          setCloudFallbackAvailable(false);
-          return;
-        }
-      }
-
-      if (res.status === 401 || res.status === 429) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        setAuthError(body.error || 'Incorrect admin passcode.');
+      const res = await verifyAdminPasscodeInCloud(passcode);
+      if (res.ok && res.proofHash) {
+        setAdminProofHash(res.proofHash);
+        setPasscode('');
+        await fetchAdminData();
         return;
       }
-
-      setCloudFallbackAvailable(true);
-      setAuthError(
-        'Server API unavailable. Use your Authorized Google Admin Account below for Cloud Console access.',
-      );
+      setAuthError(res.error || 'Incorrect admin passcode.');
     } catch {
-      setCloudFallbackAvailable(true);
-      setAuthError(
-        'Server API unavailable. Use your Authorized Google Admin Account below for Cloud Console access.',
-      );
-    } finally {
-      setLoggingIn(false);
-    }
-  }
-
-  async function handleGoogleAdminSignIn() {
-    setAuthError(null);
-    setLoggingIn(true);
-    try {
-      const user = await signInAdminWithGoogle();
-      setCloudUser(user);
-      await fetchAdminData('cloud-session');
-      setAuthToken('cloud-session');
-      setPasscode('');
-      setCloudFallbackAvailable(false);
-    } catch (err) {
-      const formatted = formatFirebaseAdminError(err);
-      setAuthError(formatted.hint ? `${formatted.message} (${formatted.hint})` : formatted.message);
+      setAuthError('Unable to verify admin passcode right now. Check your connection.');
     } finally {
       setLoggingIn(false);
     }
   }
 
   async function uploadSelectedFile(file: File): Promise<string | null> {
-    if (!authToken) return null;
+    if (!adminProofHash) return null;
     setUploadingFile(true);
     setErrorMessage(null);
     try {
@@ -827,37 +674,22 @@ export function AdminPanel({
         if (compressed) {
           return compressed;
         }
+        setErrorMessage(
+          'Image could not be compressed below Cloud Firestore limits. Please try a smaller photo or paste an image URL.',
+        );
+        return null;
       }
       const compactPdf = await readSmallPdfAsDataUrl(file);
       if (compactPdf) {
         return compactPdf;
       }
 
-      if (authToken === 'cloud-session') {
-        setErrorMessage(
-          'Videos or large PDFs over 550 KB on static hosting should be added via YouTube / Google Drive link.',
-        );
-        return null;
-      }
-
-      const res = await fetch('/api/admin/upload-file', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'x-admin-token': authToken,
-          'x-filename': encodeURIComponent(file.name),
-          'x-mime-type': file.type || 'application/octet-stream',
-        },
-        body: file,
-      });
-      const body = (await res.json()) as { url?: string; error?: string };
-      if (!res.ok || !body.url) {
-        setErrorMessage(body.error || 'Upload failed.');
-        return null;
-      }
-      return body.url;
+      setErrorMessage(
+        'Videos or large PDFs over 380 KB should be added via YouTube or Google Drive link in the URL field.',
+      );
+      return null;
     } catch {
-      setErrorMessage('Could not upload the selected file.');
+      setErrorMessage('Could not process the selected file.');
       return null;
     } finally {
       setUploadingFile(false);
@@ -874,14 +706,10 @@ export function AdminPanel({
     fileName?: string;
     published: boolean;
   }): Promise<boolean> {
-    if (!authToken) return false;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => handleCreateDailyUpdate(draft).then(() => undefined)))) {
-      return false;
-    }
+    if (!adminProofHash) return false;
 
     const now = new Date().toISOString();
-    let itemToSync: DailyUpdateItem = {
+    const itemToSync: DailyUpdateItem = {
       id: `upd-${crypto.randomUUID().slice(0, 8)}`,
       title: draft.title,
       description: draft.description,
@@ -898,35 +726,12 @@ export function AdminPanel({
     setStatusMessage(null);
     clearErrorBanner();
     try {
-      if (!isCloudOnly) {
-        const res = await fetch('/api/admin/daily-updates', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-admin-token': authToken,
-          },
-          body: JSON.stringify(draft),
-        });
-        const body = (await res.json()) as { update?: DailyUpdateItem; error?: string };
-        if (!res.ok) {
-          setErrorMessage(body.error || 'Unable to publish daily update.');
-          return false;
-        }
-        if (body.update) itemToSync = body.update;
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveDailyUpdateToCloud(itemToSync);
-      }
-      await fetchAdminData(authToken);
+      await saveDailyUpdateToCloud(itemToSync, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
-      setStatusMessage(
-        cloudUser || isCloudOnly
-          ? `Daily Update "${itemToSync.title}" published LIVE everywhere!`
-          : `Daily Update "${itemToSync.title}" saved to database.`,
-      );
+      setStatusMessage(`Daily Update "${itemToSync.title}" published LIVE to PWA!`);
       return true;
     } catch (err) {
       surfaceFirebaseOrNetworkError(
@@ -954,14 +759,10 @@ export function AdminPanel({
       published: boolean;
     },
   ): Promise<boolean> {
-    if (!authToken) return false;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => handleSaveEditDailyUpdate(id, next).then(() => undefined)))) {
-      return false;
-    }
+    if (!adminProofHash) return false;
 
     const existingItem = (adminData?.dailyUpdates || []).find((u) => u.id === id);
-    let itemToSync: DailyUpdateItem = {
+    const itemToSync: DailyUpdateItem = {
       id,
       title: next.title,
       description: next.description,
@@ -978,35 +779,12 @@ export function AdminPanel({
     setStatusMessage(null);
     clearErrorBanner();
     try {
-      if (!isCloudOnly) {
-        const res = await fetch(`/api/admin/daily-updates/${id}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-admin-token': authToken,
-          },
-          body: JSON.stringify({
-            ...next,
-            mediaUrl: next.mediaUrl ?? '',
-            fileName: next.fileName ?? '',
-          }),
-        });
-        const body = (await res.json()) as { update?: DailyUpdateItem; error?: string };
-        if (!res.ok) {
-          setErrorMessage(body.error || 'Unable to update daily update.');
-          return false;
-        }
-        if (body.update) itemToSync = body.update;
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveDailyUpdateToCloud(itemToSync);
-      }
-      await fetchAdminData(authToken);
+      await saveDailyUpdateToCloud(itemToSync, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
-      setStatusMessage(`Updated Daily Update "${itemToSync.title}".`);
+      setStatusMessage(`Updated Daily Update "${itemToSync.title}" live!`);
       return true;
     } catch (err) {
       surfaceFirebaseOrNetworkError(
@@ -1023,38 +801,17 @@ export function AdminPanel({
   }
 
   async function handleTogglePublishDailyUpdate(item: DailyUpdateItem): Promise<void> {
-    if (!authToken) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => handleTogglePublishDailyUpdate(item)))) {
-      return;
-    }
+    if (!adminProofHash) return;
 
-    let itemToSync: DailyUpdateItem = {
+    const itemToSync: DailyUpdateItem = {
       ...item,
       published: !item.published,
       updatedAt: new Date().toISOString(),
     };
     clearErrorBanner();
     try {
-      if (!isCloudOnly) {
-        const res = await fetch(`/api/admin/daily-updates/${item.id}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-admin-token': authToken,
-          },
-          body: JSON.stringify({ published: !item.published }),
-        });
-        if (res.ok) {
-          const body = (await res.json()) as { update?: DailyUpdateItem };
-          if (body.update) itemToSync = body.update;
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveDailyUpdateToCloud(itemToSync);
-      }
-      await fetchAdminData(authToken);
+      await saveDailyUpdateToCloud(itemToSync, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, () => handleTogglePublishDailyUpdate(item), {
@@ -1064,126 +821,65 @@ export function AdminPanel({
   }
 
   async function handleDeleteDailyUpdate(id: string, confirmed = false): Promise<void> {
-    if (!authToken) return;
+    if (!adminProofHash) return;
     if (!confirmed) {
       setPendingConfirm({
         title: 'Delete Daily Update?',
-        description: 'This announcement will be permanently deleted from the website and cloud sync.',
+        description: 'This announcement will be permanently deleted from the website and Cloud Firestore.',
         confirmLabel: 'Delete Update',
         onConfirm: () => handleDeleteDailyUpdate(id, true),
       });
       return;
     }
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => handleDeleteDailyUpdate(id, true)))) return;
 
     clearErrorBanner();
     try {
-      if (!isCloudOnly) {
-        await fetch(`/api/admin/daily-updates/${id}`, {
-          method: 'DELETE',
-          headers: { 'x-admin-token': authToken },
-        });
-      }
-      if (cloudUser || isCloudOnly) {
-        await deleteDailyUpdateFromCloud(id);
-      }
-      await fetchAdminData(authToken);
+      await deleteDailyUpdateFromCloud(id, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
       setStatusMessage('Daily update deleted.');
     } catch (err) {
-      surfaceFirebaseOrNetworkError(err, () => handleDeleteDailyUpdate(id));
+      surfaceFirebaseOrNetworkError(err, () => handleDeleteDailyUpdate(id, true));
     }
   }
 
   // User Feedback & Ratings Handlers
-  async function refreshFeedbacksOnly(token: string) {
+  async function refreshFeedbacksOnly() {
     setRefreshingFeedbacks(true);
     try {
-      let apiFeedbacks: FeedbackRatingItem[] = [];
-      if (token !== 'cloud-session') {
-        try {
-          const res = await fetch('/api/admin/data', {
-            headers: { 'x-admin-token': token },
-          });
-          if (res.ok) {
-            const parsed = (await res.json()) as Partial<SiteData>;
-            if (Array.isArray(parsed.feedbacks)) {
-              apiFeedbacks = parsed.feedbacks;
-            }
-          }
-        } catch {
-          // Ignore backend fetch error and fall back to cloud
-        }
+      const cloudData = await loadAllAdminSiteDataFromFirestore();
+      if (Array.isArray(cloudData.feedbacks)) {
+        const sorted = [...cloudData.feedbacks].sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt),
+        );
+        setAdminData((prev) =>
+          prev
+            ? {
+                ...prev,
+                feedbacks: sorted,
+                publicFeedbacks: sorted.filter((f) => f.approvedForPublic === true),
+              }
+            : prev,
+        );
       }
-
-      let cloudFeedbacks: FeedbackRatingItem[] = [];
-      try {
-        const cloudData = await loadAllAdminSiteDataFromFirestore();
-        if (Array.isArray(cloudData.feedbacks)) {
-          cloudFeedbacks = cloudData.feedbacks;
-        }
-      } catch {
-        // Keep API feedbacks if cloud read fails
-      }
-
-      const byId = new Map<string, FeedbackRatingItem>();
-      for (const fb of apiFeedbacks) byId.set(fb.id, fb);
-      for (const fb of cloudFeedbacks) byId.set(fb.id, fb);
-      const merged = Array.from(byId.values()).sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt),
-      );
-
-      setAdminData((prev) =>
-        prev
-          ? {
-              ...prev,
-              feedbacks: merged,
-              publicFeedbacks: merged.filter((f) => f.approvedForPublic === true),
-            }
-          : prev,
-      );
     } finally {
       setRefreshingFeedbacks(false);
     }
   }
 
   async function handleRefreshFeedbacks() {
-    if (!authToken) return;
+    if (!adminProofHash) return;
     clearErrorBanner();
-    await refreshFeedbacksOnly(authToken);
+    await refreshFeedbacksOnly();
   }
 
   async function handleToggleFeedbackApproval(id: string, approvedForPublic: boolean) {
-    if (!authToken) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (
-      isCloudOnly &&
-      !(await ensureCloudWriterReady(() => handleToggleFeedbackApproval(id, approvedForPublic)))
-    ) {
-      return;
-    }
+    if (!adminProofHash) return;
 
     clearErrorBanner();
     try {
-      if (!isCloudOnly) {
-        try {
-          await fetch(`/api/admin/feedback/${id}`, {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({ approvedForPublic }),
-          });
-        } catch {
-          // Proceed to cloud update
-        }
-      }
-      if (cloudUser || isCloudOnly) {
-        await updateFeedbackApprovalInCloud(id, approvedForPublic);
-      }
-      await fetchAdminData(authToken);
+      await updateFeedbackApprovalInCloud(id, approvedForPublic, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
       setStatusMessage(
         approvedForPublic
@@ -1196,26 +892,12 @@ export function AdminPanel({
   }
 
   async function handleDeleteFeedback(id: string) {
-    if (!authToken) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => handleDeleteFeedback(id)))) return;
+    if (!adminProofHash) return;
 
     clearErrorBanner();
     try {
-      if (!isCloudOnly) {
-        try {
-          await fetch(`/api/admin/feedback/${id}`, {
-            method: 'DELETE',
-            headers: { 'x-admin-token': authToken },
-          });
-        } catch {
-          // Proceed to cloud deletion
-        }
-      }
-      if (cloudUser || isCloudOnly) {
-        await deleteFeedbackFromCloud(id);
-      }
-      await fetchAdminData(authToken);
+      await deleteFeedbackFromCloud(id, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
       setStatusMessage('Feedback entry removed.');
     } catch (err) {
@@ -1225,14 +907,7 @@ export function AdminPanel({
 
   // Unified Photo Descriptions Tab Handlers
   async function handleSaveHeroPhotoDescription(title: string, text: string): Promise<boolean> {
-    if (!authToken || !coachingForm || !socialForm) return false;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (
-      isCloudOnly &&
-      !(await ensureCloudWriterReady(() => handleSaveHeroPhotoDescription(title, text).then(() => undefined)))
-    ) {
-      return false;
-    }
+    if (!adminProofHash || !coachingForm || !socialForm) return false;
 
     const nextCoaching: CoachingInfo = {
       ...coachingForm,
@@ -1244,46 +919,15 @@ export function AdminPanel({
     setStatusMessage(null);
     clearErrorBanner();
     try {
-      let savedCoaching = nextCoaching;
-      let savedSocial = socialForm;
-
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch('/api/admin/coaching', {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({ coaching: nextCoaching, socialLinks: socialForm }),
-          });
-          const body = (await res.json()) as {
-            coaching?: CoachingInfo;
-            socialLinks?: SocialLinks;
-            error?: string;
-          };
-          if (!res.ok) {
-            setErrorMessage(body.error || 'Unable to save hero photo description.');
-            return false;
-          }
-          if (body.coaching) savedCoaching = body.coaching;
-          if (body.socialLinks) savedSocial = body.socialLinks;
-        } catch {
-          // Proceed to cloud save
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveCoachingAndSocialsToCloud(savedCoaching, savedSocial);
-      }
-      await fetchAdminData(authToken);
+      await saveCoachingAndSocialsToCloud(nextCoaching, socialForm, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
       setStatusMessage(
         nextCoaching.heroCaptionTitle || nextCoaching.heroCaptionText
-          ? 'Hero photo description updated!'
-          : 'Hero photo description removed!',
+          ? 'Hero photo description updated live!'
+          : 'Hero photo description removed live!',
       );
       return true;
     } catch (err) {
@@ -1297,14 +941,7 @@ export function AdminPanel({
   }
 
   async function handleSaveTeacherPhotoCaption(caption: string): Promise<boolean> {
-    if (!authToken || !teacherForm) return false;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (
-      isCloudOnly &&
-      !(await ensureCloudWriterReady(() => handleSaveTeacherPhotoCaption(caption).then(() => undefined)))
-    ) {
-      return false;
-    }
+    if (!adminProofHash || !teacherForm) return false;
 
     const nextTeacher: TeacherProfile = {
       ...teacherForm,
@@ -1315,39 +952,15 @@ export function AdminPanel({
     setStatusMessage(null);
     clearErrorBanner();
     try {
-      let savedTeacher = nextTeacher;
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch('/api/admin/teacher', {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify(nextTeacher),
-          });
-          const body = (await res.json()) as { teacher?: TeacherProfile; error?: string };
-          if (!res.ok) {
-            setErrorMessage(body.error || 'Unable to save teacher photo description.');
-            return false;
-          }
-          if (body.teacher) savedTeacher = body.teacher;
-        } catch {
-          // Proceed to cloud save
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveTeacherToCloud(savedTeacher);
-      }
-      await fetchAdminData(authToken);
+      await saveTeacherToCloud(nextTeacher, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
       setStatusMessage(
         nextTeacher.photoCaption
-          ? 'Teacher photo description updated!'
-          : 'Teacher photo description removed!',
+          ? 'Teacher photo description updated live!'
+          : 'Teacher photo description removed live!',
       );
       return true;
     } catch (err) {
@@ -1364,16 +977,9 @@ export function AdminPanel({
     item: GalleryItem,
     caption: string,
   ): Promise<boolean> {
-    if (!authToken) return false;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (
-      isCloudOnly &&
-      !(await ensureCloudWriterReady(() => handleSaveGalleryPhotoCaption(item, caption).then(() => undefined)))
-    ) {
-      return false;
-    }
+    if (!adminProofHash) return false;
 
-    let nextItem: GalleryItem = {
+    const nextItem: GalleryItem = {
       ...item,
       caption: caption.trim(),
     };
@@ -1382,31 +988,8 @@ export function AdminPanel({
     setStatusMessage(null);
     clearErrorBanner();
     try {
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch(`/api/admin/gallery/${item.id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({ caption: caption.trim() }),
-          });
-          const body = (await res.json()) as { item?: GalleryItem; error?: string };
-          if (!res.ok) {
-            setErrorMessage(body.error || 'Unable to update photo description.');
-            return false;
-          }
-          if (body.item) nextItem = body.item;
-        } catch {
-          // Proceed to cloud save
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveGalleryItemToCloud(nextItem);
-      }
-      await fetchAdminData(authToken);
+      await saveGalleryItemToCloud(nextItem, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
@@ -1446,9 +1029,7 @@ export function AdminPanel({
   }
 
   async function handleBulkGalleryUpload(files: FileList | null) {
-    if (!authToken || !files || files.length === 0) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => handleBulkGalleryUpload(files)))) return;
+    if (!adminProofHash || !files || files.length === 0) return;
 
     const fileArray = Array.from(files);
     setSaving(true);
@@ -1469,69 +1050,33 @@ export function AdminPanel({
           bulkGalleryCategory,
         );
         const title = formatTitleFromFilename(file.name);
-        let itemToSync: GalleryItem | null = null;
+        const itemToSync: GalleryItem = {
+          id: `gal-${crypto.randomUUID().slice(0, 8)}`,
+          title,
+          caption: '',
+          category: detected.category,
+          mediaType: detected.mediaType,
+          mediaUrl: uploadedUrl,
+          published: true,
+          createdAt: new Date().toISOString(),
+        };
 
-        if (!isCloudOnly) {
-          try {
-            const res = await fetch('/api/admin/gallery', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'x-admin-token': authToken,
-              },
-              body: JSON.stringify({
-                title,
-                caption: '',
-                category: detected.category,
-                mediaType: detected.mediaType,
-                mediaUrl: uploadedUrl,
-                published: true,
-              }),
-            });
-            if (res.ok) {
-              const created = (await res.json()) as { item?: GalleryItem };
-              itemToSync = created.item || null;
-            }
-          } catch {
-            // Fall back to direct cloud creation below
-          }
-        }
-
-        if (!itemToSync && (isCloudOnly || cloudUser)) {
-          itemToSync = {
-            id: `gal-${crypto.randomUUID().slice(0, 8)}`,
-            title,
-            caption: '',
-            category: detected.category,
-            mediaType: detected.mediaType,
-            mediaUrl: uploadedUrl,
-            published: true,
-            createdAt: new Date().toISOString(),
-          };
-        }
-
-        if (itemToSync) {
-          if (cloudUser || isCloudOnly) {
-            try {
-              await saveGalleryItemToCloud(itemToSync);
-            } catch (err) {
-              surfaceFirebaseOrNetworkError(err, () => handleBulkGalleryUpload(files), {
-                pendingItem: itemToSync,
-              });
-              return;
-            }
-          }
+        try {
+          await saveGalleryItemToCloud(itemToSync, adminProofHash);
           successCount += 1;
+        } catch (err) {
+          surfaceFirebaseOrNetworkError(err, () => handleBulkGalleryUpload(files), {
+            pendingItem: itemToSync,
+          });
+          return;
         }
       }
-      await fetchAdminData(authToken);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
       setStatusMessage(
-        cloudUser
-          ? `${successCount} file${successCount === 1 ? '' : 's'} uploaded and synced LIVE everywhere.`
-          : `${successCount} file${successCount === 1 ? '' : 's'} saved locally. Connect Cloud Sync above to publish live everywhere.`,
+        `${successCount} file${successCount === 1 ? '' : 's'} uploaded and synced LIVE everywhere.`,
       );
     } finally {
       setBulkUploadProgress(null);
@@ -1540,11 +1085,7 @@ export function AdminPanel({
   }
 
   async function replaceGalleryItemMedia(item: GalleryItem, file: File) {
-    if (!authToken) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => replaceGalleryItemMedia(item, file)))) {
-      return;
-    }
+    if (!adminProofHash) return;
 
     setSaving(true);
     setStatusMessage(null);
@@ -1562,72 +1103,34 @@ export function AdminPanel({
               ? 'coaching'
               : item.category;
 
-      let updatedItem: GalleryItem | null = null;
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch(`/api/admin/gallery/${item.id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({
-              mediaUrl: uploadedUrl,
-              mediaType: detected.mediaType,
-              category: resolvedCategory,
-            }),
-          });
-          if (res.ok) {
-            const updatedBody = (await res.json()) as { item?: GalleryItem };
-            updatedItem = updatedBody.item || null;
-          }
-        } catch {
-          // Fall back to direct cloud update
-        }
-      }
+      const updatedItem: GalleryItem = {
+        ...item,
+        mediaUrl: uploadedUrl,
+        mediaType: detected.mediaType,
+        category: resolvedCategory,
+      };
 
-      if (!updatedItem && (isCloudOnly || cloudUser)) {
-        updatedItem = {
-          ...item,
-          mediaUrl: uploadedUrl,
-          mediaType: detected.mediaType,
-          category: resolvedCategory,
-        };
-      }
-
-      if (!updatedItem) {
-        setErrorMessage('Could not replace media file.');
+      try {
+        await saveGalleryItemToCloud(updatedItem, adminProofHash);
+      } catch (err) {
+        surfaceFirebaseOrNetworkError(err, () => replaceGalleryItemMedia(item, file), {
+          pendingItem: updatedItem,
+        });
         return;
       }
 
-      if (cloudUser || isCloudOnly) {
-        try {
-          await saveGalleryItemToCloud(updatedItem);
-        } catch (err) {
-          surfaceFirebaseOrNetworkError(err, () => replaceGalleryItemMedia(item, file), {
-            pendingItem: updatedItem,
-          });
-          return;
-        }
-      }
-      await fetchAdminData(authToken);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
-      setStatusMessage(
-        cloudUser
-          ? `Replaced media for "${item.title}" — live everywhere!`
-          : `Replaced media for "${item.title}" locally.`,
-      );
+      setStatusMessage(`Replaced media for "${item.title}" — live everywhere!`);
     } finally {
       setSaving(false);
     }
   }
 
   async function handleBulkPdfUpload(files: FileList | null) {
-    if (!authToken || !files || files.length === 0) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => handleBulkPdfUpload(files)))) return;
+    if (!adminProofHash || !files || files.length === 0) return;
 
     const fileArray = Array.from(files);
     setSaving(true);
@@ -1642,74 +1145,37 @@ export function AdminPanel({
         const uploadedUrl = await uploadSelectedFile(file);
         if (!uploadedUrl) continue;
 
-        let resourceToSync: LearningResource | null = null;
-        if (!isCloudOnly) {
-          try {
-            const res = await fetch('/api/admin/hub', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'x-admin-token': authToken,
-              },
-              body: JSON.stringify({
-                title: formatTitleFromFilename(file.name),
-                topicArea: bulkPdfTopic.trim() || 'Study Notes & PDFs',
-                summary: `Downloadable PDF notes: ${file.name}`,
-                content: 'Click Open or Download PDF below to read this study sheet.',
-                languageNote: 'Hindi + English Bilingual',
-                keyFormulas: [],
-                pdfUrl: uploadedUrl,
-                pdfName: file.name,
-                published: true,
-              }),
-            });
-            if (res.ok) {
-              const created = (await res.json()) as { resource?: LearningResource };
-              resourceToSync = created.resource || null;
-            }
-          } catch {
-            // Fall back to direct cloud creation
-          }
-        }
+        const resourceToSync: LearningResource = {
+          id: `hub-${crypto.randomUUID().slice(0, 8)}`,
+          title: formatTitleFromFilename(file.name),
+          topicArea: bulkPdfTopic.trim() || 'Study Notes & PDFs',
+          resourceKind: 'pdf',
+          summary: `Downloadable PDF notes: ${file.name}`,
+          content: 'Click Open or Download PDF below to read this study sheet.',
+          languageNote: 'Hindi + English Bilingual',
+          keyFormulas: [],
+          pdfUrl: uploadedUrl,
+          pdfName: file.name,
+          published: true,
+          updatedAt: new Date().toISOString(),
+        };
 
-        if (!resourceToSync && (isCloudOnly || cloudUser)) {
-          resourceToSync = {
-            id: `hub-${crypto.randomUUID().slice(0, 8)}`,
-            title: formatTitleFromFilename(file.name),
-            topicArea: bulkPdfTopic.trim() || 'Study Notes & PDFs',
-            summary: `Downloadable PDF notes: ${file.name}`,
-            content: 'Click Open or Download PDF below to read this study sheet.',
-            languageNote: 'Hindi + English Bilingual',
-            keyFormulas: [],
-            pdfUrl: uploadedUrl,
-            pdfName: file.name,
-            published: true,
-            updatedAt: new Date().toISOString(),
-          };
-        }
-
-        if (resourceToSync) {
-          if (cloudUser || isCloudOnly) {
-            try {
-              await saveLearningResourceToCloud(resourceToSync);
-            } catch (err) {
-              surfaceFirebaseOrNetworkError(err, () => handleBulkPdfUpload(files), {
-                pendingHub: resourceToSync,
-              });
-              return;
-            }
-          }
+        try {
+          await saveLearningResourceToCloud(resourceToSync, adminProofHash);
           successCount += 1;
+        } catch (err) {
+          surfaceFirebaseOrNetworkError(err, () => handleBulkPdfUpload(files), {
+            pendingHub: resourceToSync,
+          });
+          return;
         }
       }
-      await fetchAdminData(authToken);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
       setStatusMessage(
-        cloudUser
-          ? `${successCount} PDF${successCount === 1 ? '' : 's'} uploaded and synced LIVE everywhere.`
-          : `${successCount} PDF${successCount === 1 ? '' : 's'} saved locally.`,
+        `${successCount} PDF${successCount === 1 ? '' : 's'} uploaded and synced LIVE everywhere.`,
       );
     } finally {
       setBulkUploadProgress(null);
@@ -1718,9 +1184,7 @@ export function AdminPanel({
   }
 
   async function executeSaveCoachingAndSocials() {
-    if (!authToken || !coachingForm || !socialForm) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(executeSaveCoachingAndSocials))) return;
+    if (!adminProofHash || !coachingForm || !socialForm) return;
 
     const rawHeroUrl = (coachingForm.heroMediaUrl || '').trim();
     const nextHeroUrl = rawHeroUrl ? normalizeSafeMediaOrExternalUrl(rawHeroUrl) : '';
@@ -1756,49 +1220,13 @@ export function AdminPanel({
     setStatusMessage(null);
     clearErrorBanner();
     try {
-      let savedCoaching = nextCoaching;
-      let savedSocial = nextSocial;
-
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch('/api/admin/coaching', {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({ coaching: nextCoaching, socialLinks: nextSocial }),
-          });
-          const body = (await res.json()) as {
-            coaching?: CoachingInfo;
-            socialLinks?: SocialLinks;
-            error?: string;
-          };
-          if (!res.ok) {
-            setErrorMessage(body.error || 'Failed to save coaching details.');
-            return;
-          }
-          if (body.coaching) savedCoaching = body.coaching;
-          if (body.socialLinks) savedSocial = body.socialLinks;
-        } catch {
-          // Proceed to cloud save if available
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveCoachingAndSocialsToCloud(savedCoaching, savedSocial);
-      }
-
-      await fetchAdminData(authToken);
+      await saveCoachingAndSocialsToCloud(nextCoaching, nextSocial, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
       setSavedDraftNotice(null);
-      setStatusMessage(
-        cloudUser || isCloudOnly
-          ? 'Coaching info & links saved — live on the website everywhere!'
-          : 'Saved on this server. Connect Cloud Sync above so changes appear live everywhere!',
-      );
+      setStatusMessage('Coaching info & links saved — live on the website everywhere!');
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, executeSaveCoachingAndSocials);
     } finally {
@@ -1812,9 +1240,7 @@ export function AdminPanel({
   }
 
   async function executeSaveTeacherProfile() {
-    if (!authToken || !teacherForm) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(executeSaveTeacherProfile))) return;
+    if (!adminProofHash || !teacherForm) return;
 
     const payload: TeacherProfile = {
       ...teacherForm,
@@ -1841,43 +1267,13 @@ export function AdminPanel({
     setStatusMessage(null);
     clearErrorBanner();
     try {
-      let savedTeacher = payload;
-
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch('/api/admin/teacher', {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify(payload),
-          });
-          const body = (await res.json()) as { teacher?: TeacherProfile; error?: string };
-          if (!res.ok) {
-            setErrorMessage(body.error || 'Failed to save teacher profile.');
-            return;
-          }
-          if (body.teacher) savedTeacher = body.teacher;
-        } catch {
-          // Proceed to cloud save
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveTeacherToCloud(savedTeacher);
-      }
-
-      await fetchAdminData(authToken);
+      await saveTeacherToCloud(payload, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
       setSavedDraftNotice(null);
-      setStatusMessage(
-        cloudUser || isCloudOnly
-          ? 'Teacher profile updated — live on the website everywhere!'
-          : 'Saved on this server. Connect Cloud Sync above so changes appear live everywhere!',
-      );
+      setStatusMessage('Teacher profile updated — live on the website everywhere!');
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, executeSaveTeacherProfile);
     } finally {
@@ -1924,9 +1320,7 @@ export function AdminPanel({
   }
 
   async function executeSaveNewGalleryItem() {
-    if (!authToken) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(executeSaveNewGalleryItem))) return;
+    if (!adminProofHash) return;
 
     const resolvedType: MediaType =
       galCategory === 'pdfs' || isPdfFileOrUrl(galMediaUrl)
@@ -1963,54 +1357,13 @@ export function AdminPanel({
     setStatusMessage(null);
     clearErrorBanner();
     try {
-      let itemToSync = draftItem;
-
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch('/api/admin/gallery', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({
-              title: galTitle,
-              caption: galCaption,
-              category: galCategory,
-              mediaType: resolvedType,
-              mediaUrl: galMediaUrl,
-              thumbnailUrl: galThumbUrl || undefined,
-              classLevel: galClassLevel.trim() || undefined,
-              subject: galSubject.trim() || undefined,
-              chapter: galChapter.trim() || undefined,
-              topic: galTopic.trim() || undefined,
-              published: galPublished,
-            }),
-          });
-          const body = (await res.json()) as { item?: GalleryItem; error?: string };
-          if (!res.ok) {
-            setErrorMessage(body.error || 'Unable to save gallery item.');
-            return;
-          }
-          if (body.item) itemToSync = body.item;
-        } catch {
-          // Proceed to cloud save
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveGalleryItemToCloud(itemToSync);
-      }
+      await saveGalleryItemToCloud(draftItem, adminProofHash);
       resetGalleryForm();
-      await fetchAdminData(authToken);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
-      setStatusMessage(
-        cloudUser || isCloudOnly
-          ? 'New photo, video, or PDF published LIVE everywhere!'
-          : 'New item saved locally. Connect Cloud Sync above to publish everywhere.',
-      );
+      setStatusMessage('New photo, video, or PDF published LIVE everywhere!');
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, executeSaveNewGalleryItem, {
         pendingItem: draftItem,
@@ -2026,9 +1379,7 @@ export function AdminPanel({
   }
 
   async function saveInlineGalleryEdit(id: string) {
-    if (!authToken) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => saveInlineGalleryEdit(id)))) return;
+    if (!adminProofHash) return;
 
     const resolvedType: MediaType =
       inlineGalCategory === 'pdfs' || isPdfFileOrUrl(inlineGalMediaUrl)
@@ -2066,54 +1417,13 @@ export function AdminPanel({
     setStatusMessage(null);
     clearErrorBanner();
     try {
-      let itemToSync = nextItem;
-
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch(`/api/admin/gallery/${id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({
-              title: inlineGalTitle,
-              caption: inlineGalCaption,
-              category: inlineGalCategory,
-              mediaType: resolvedType,
-              mediaUrl: inlineGalMediaUrl,
-              thumbnailUrl: inlineGalThumbUrl || undefined,
-              classLevel: inlineGalClassLevel.trim(),
-              subject: inlineGalSubject.trim(),
-              chapter: inlineGalChapter.trim(),
-              topic: inlineGalTopic.trim(),
-              published: inlineGalPublished,
-            }),
-          });
-          const body = (await res.json()) as { item?: GalleryItem; error?: string };
-          if (!res.ok) {
-            setErrorMessage(body.error || 'Unable to update gallery item.');
-            return;
-          }
-          if (body.item) itemToSync = body.item;
-        } catch {
-          // Proceed to cloud save
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveGalleryItemToCloud(itemToSync);
-      }
+      await saveGalleryItemToCloud(nextItem, adminProofHash);
       setInlineGalId(null);
-      await fetchAdminData(authToken);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
-      setStatusMessage(
-        cloudUser || isCloudOnly
-          ? `Updated "${inlineGalTitle}" — live everywhere!`
-          : `Updated "${inlineGalTitle}" locally.`,
-      );
+      setStatusMessage(`Updated "${inlineGalTitle}" — live everywhere!`);
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, () => saveInlineGalleryEdit(id), {
         pendingItem: nextItem,
@@ -2124,37 +1434,14 @@ export function AdminPanel({
   }
 
   async function toggleGalleryPublish(item: GalleryItem) {
-    if (!authToken) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => toggleGalleryPublish(item)))) return;
+    if (!adminProofHash) return;
 
-    let itemToSync: GalleryItem = { ...item, published: !item.published };
+    const itemToSync: GalleryItem = { ...item, published: !item.published };
     clearErrorBanner();
 
     try {
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch(`/api/admin/gallery/${item.id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({ published: !item.published }),
-          });
-          if (res.ok) {
-            const body = (await res.json()) as { item?: GalleryItem };
-            if (body.item) itemToSync = body.item;
-          }
-        } catch {
-          // Proceed to cloud update
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveGalleryItemToCloud(itemToSync);
-      }
-      await fetchAdminData(authToken);
+      await saveGalleryItemToCloud(itemToSync, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, () => toggleGalleryPublish(item), {
@@ -2164,7 +1451,7 @@ export function AdminPanel({
   }
 
   async function deleteGalleryItem(id: string, confirmed = false) {
-    if (!authToken) return;
+    if (!adminProofHash) return;
     if (!confirmed) {
       const target = adminData?.gallery?.find((g) => g.id === id);
       setPendingConfirm({
@@ -2175,32 +1462,18 @@ export function AdminPanel({
       });
       return;
     }
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => deleteGalleryItem(id, true)))) return;
 
     clearErrorBanner();
     try {
-      if (!isCloudOnly) {
-        try {
-          await fetch(`/api/admin/gallery/${id}`, {
-            method: 'DELETE',
-            headers: { 'x-admin-token': authToken },
-          });
-        } catch {
-          // Proceed to cloud delete
-        }
-      }
-      if (cloudUser || isCloudOnly) {
-        await deleteGalleryItemFromCloud(id);
-      }
+      await deleteGalleryItemFromCloud(id, adminProofHash);
       if (inlineGalId === id) {
         setInlineGalId(null);
       }
-      await fetchAdminData(authToken);
+      await fetchAdminData();
       await onSiteUpdated();
       setStatusMessage('Gallery item deleted.');
     } catch (err) {
-      surfaceFirebaseOrNetworkError(err, () => deleteGalleryItem(id));
+      surfaceFirebaseOrNetworkError(err, () => deleteGalleryItem(id, true));
     }
   }
 
@@ -2244,9 +1517,7 @@ export function AdminPanel({
   }
 
   async function executeSaveNewHubResource() {
-    if (!authToken) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(executeSaveNewHubResource))) return;
+    if (!adminProofHash) return;
 
     const cleanPdfUrl = hubPdfUrl.trim() || undefined;
     const cleanPdfName = hubPdfName.trim() || undefined;
@@ -2283,57 +1554,13 @@ export function AdminPanel({
     setStatusMessage(null);
     clearErrorBanner();
     try {
-      let resourceToSync = draftResource;
-
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch('/api/admin/hub', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({
-              title: draftResource.title,
-              topicArea: draftResource.topicArea,
-              resourceKind: draftResource.resourceKind,
-              classLevel: draftResource.classLevel,
-              subject: draftResource.subject,
-              chapter: draftResource.chapter,
-              topic: draftResource.topic,
-              summary: draftResource.summary,
-              content: draftResource.content,
-              languageNote: draftResource.languageNote,
-              keyFormulas: draftResource.keyFormulas,
-              pdfUrl: hubPdfUrl,
-              pdfName: hubPdfName,
-              published: hubPublished,
-            }),
-          });
-          const body = (await res.json()) as { resource?: LearningResource; error?: string };
-          if (!res.ok) {
-            setErrorMessage(body.error || 'Unable to save study note / PDF.');
-            return;
-          }
-          if (body.resource) resourceToSync = body.resource;
-        } catch {
-          // Proceed to cloud save
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveLearningResourceToCloud(resourceToSync);
-      }
+      await saveLearningResourceToCloud(draftResource, adminProofHash);
       resetHubForm();
-      await fetchAdminData(authToken);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
-      setStatusMessage(
-        cloudUser || isCloudOnly
-          ? 'Study note / PDF published LIVE everywhere!'
-          : 'Study note / PDF saved locally. Connect Cloud Sync above to publish everywhere.',
-      );
+      setStatusMessage('Study note / PDF published LIVE everywhere!');
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, executeSaveNewHubResource, {
         pendingHub: draftResource,
@@ -2349,9 +1576,7 @@ export function AdminPanel({
   }
 
   async function saveInlineHubEdit(id: string) {
-    if (!authToken) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => saveInlineHubEdit(id)))) return;
+    if (!adminProofHash) return;
 
     const resolvedTopicArea = inlineHubTopic.trim() || inlineHubSubject.trim() || 'General';
     const nextResource: LearningResource = {
@@ -2386,57 +1611,13 @@ export function AdminPanel({
     setStatusMessage(null);
     clearErrorBanner();
     try {
-      let resourceToSync = nextResource;
-
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch(`/api/admin/hub/${id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({
-              title: nextResource.title,
-              topicArea: nextResource.topicArea,
-              resourceKind: nextResource.resourceKind,
-              classLevel: inlineHubClassLevel.trim(),
-              subject: inlineHubSubject.trim(),
-              chapter: inlineHubChapter.trim(),
-              topic: inlineHubSpecificTopic.trim(),
-              summary: inlineHubSummary,
-              content: inlineHubContent,
-              languageNote: inlineHubLang,
-              keyFormulas: nextResource.keyFormulas,
-              pdfUrl: inlineHubPdfUrl,
-              pdfName: inlineHubPdfName,
-              published: inlineHubPublished,
-            }),
-          });
-          const body = (await res.json()) as { resource?: LearningResource; error?: string };
-          if (!res.ok) {
-            setErrorMessage(body.error || 'Unable to update study guide.');
-            return;
-          }
-          if (body.resource) resourceToSync = body.resource;
-        } catch {
-          // Proceed to cloud save
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveLearningResourceToCloud(resourceToSync);
-      }
+      await saveLearningResourceToCloud(nextResource, adminProofHash);
       setInlineHubId(null);
-      await fetchAdminData(authToken);
+      await fetchAdminData();
       await onSiteUpdated();
       clearAdminDraftFromStorage();
       setHasLocalPendingDraft(false);
-      setStatusMessage(
-        cloudUser || isCloudOnly
-          ? `Updated "${inlineHubTitle}" — live everywhere!`
-          : `Updated "${inlineHubTitle}" locally.`,
-      );
+      setStatusMessage(`Updated "${inlineHubTitle}" — live everywhere!`);
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, () => saveInlineHubEdit(id), {
         pendingHub: nextResource,
@@ -2447,11 +1628,9 @@ export function AdminPanel({
   }
 
   async function toggleHubPublish(resItem: LearningResource) {
-    if (!authToken) return;
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => toggleHubPublish(resItem)))) return;
+    if (!adminProofHash) return;
 
-    let resourceToSync: LearningResource = {
+    const resourceToSync: LearningResource = {
       ...resItem,
       published: !resItem.published,
       updatedAt: new Date().toISOString(),
@@ -2459,29 +1638,8 @@ export function AdminPanel({
     clearErrorBanner();
 
     try {
-      if (!isCloudOnly) {
-        try {
-          const res = await fetch(`/api/admin/hub/${resItem.id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-token': authToken,
-            },
-            body: JSON.stringify({ published: !resItem.published }),
-          });
-          if (res.ok) {
-            const body = (await res.json()) as { resource?: LearningResource };
-            if (body.resource) resourceToSync = body.resource;
-          }
-        } catch {
-          // Proceed to cloud update
-        }
-      }
-
-      if (cloudUser || isCloudOnly) {
-        await saveLearningResourceToCloud(resourceToSync);
-      }
-      await fetchAdminData(authToken);
+      await saveLearningResourceToCloud(resourceToSync, adminProofHash);
+      await fetchAdminData();
       await onSiteUpdated();
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, () => toggleHubPublish(resItem), {
@@ -2491,7 +1649,7 @@ export function AdminPanel({
   }
 
   async function deleteHubResource(id: string, confirmed = false) {
-    if (!authToken) return;
+    if (!adminProofHash) return;
     if (!confirmed) {
       const target = adminData?.learningHub?.find((h) => h.id === id);
       setPendingConfirm({
@@ -2502,32 +1660,18 @@ export function AdminPanel({
       });
       return;
     }
-    const isCloudOnly = authToken === 'cloud-session';
-    if (isCloudOnly && !(await ensureCloudWriterReady(() => deleteHubResource(id, true)))) return;
 
     clearErrorBanner();
     try {
-      if (!isCloudOnly) {
-        try {
-          await fetch(`/api/admin/hub/${id}`, {
-            method: 'DELETE',
-            headers: { 'x-admin-token': authToken },
-          });
-        } catch {
-          // Proceed to cloud delete
-        }
-      }
-      if (cloudUser || isCloudOnly) {
-        await deleteLearningResourceFromCloud(id);
-      }
+      await deleteLearningResourceFromCloud(id, adminProofHash);
       if (inlineHubId === id) {
         setInlineHubId(null);
       }
-      await fetchAdminData(authToken);
+      await fetchAdminData();
       await onSiteUpdated();
       setStatusMessage('Study guide deleted.');
     } catch (err) {
-      surfaceFirebaseOrNetworkError(err, () => deleteHubResource(id));
+      surfaceFirebaseOrNetworkError(err, () => deleteHubResource(id, true));
     }
   }
 
@@ -2535,52 +1679,70 @@ export function AdminPanel({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="admin-panel-heading"
     >
-      <div className="w-full max-w-6xl max-h-[92vh] bg-[#071426] rounded-2xl border border-sky-500/25 shadow-2xl flex flex-col overflow-hidden text-slate-100">
+      <div className="w-full max-w-6xl max-h-[94vh] bg-[#071426] rounded-2xl border border-sky-500/25 shadow-2xl flex flex-col overflow-hidden text-slate-100">
         {/* Top Admin Bar */}
-        <div className="px-5 sm:px-6 py-4 border-b border-sky-500/20 bg-[#040D1A] flex items-center justify-between gap-4">
+        <div className="px-4 sm:px-6 py-3.5 border-b border-sky-500/20 bg-[#040D1A] flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/logo.png"
               alt="Advice Coaching Classes Logo"
-              width={40}
-              height={40}
-              className="w-10 h-10 rounded-full object-contain shrink-0 border border-sky-500/30"
+              width={36}
+              height={36}
+              className="w-9 h-9 rounded-full object-contain shrink-0 border border-sky-500/30"
             />
             <div className="min-w-0">
-              <h2 id="admin-panel-heading" className="text-base sm:text-lg font-bold text-white truncate">
-                Advice Coaching Classes — Admin Panel
+              <h2 id="admin-panel-heading" className="text-sm sm:text-base font-bold text-white truncate">
+                Admin Workspace
               </h2>
-              <p className="text-xs text-slate-400 truncate">
-                Manage students, security, study notes, media gallery, daily notices &amp; SEO.
+              <p className="text-[11px] text-slate-400 truncate">
+                Advice Coaching Classes · Direct Live Cloud Control
               </p>
             </div>
           </div>
+
           <div className="flex items-center gap-2 shrink-0">
-            {authToken && (
-              <button
-                type="button"
-                onClick={() => {
-                  const tokenToRevoke = authToken;
-                  setAuthToken(null);
-                  setAdminData(null);
-                  setPasscode('');
-                  if (tokenToRevoke !== 'cloud-session') {
-                    void fetch('/api/admin/logout', {
-                      method: 'POST',
-                      headers: { 'x-admin-token': tokenToRevoke },
-                    });
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 border border-sky-500/30 bg-[#0D2038] hover:bg-[#173453] rounded-lg cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
-                <span className="hidden sm:inline">Sign Out</span>
-              </button>
+            {adminProofHash && (
+              <>
+                <span
+                  className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                    isOffline
+                      ? 'border-amber-500/35 bg-amber-950/30 text-amber-300'
+                      : 'border-emerald-500/30 bg-emerald-950/30 text-emerald-300'
+                  }`}
+                >
+                  {isOffline ? (
+                    <WifiOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isOffline ? 'Offline' : 'Live Cloud Sync'}</span>
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => void fetchAdminData()}
+                  disabled={refreshingData}
+                  aria-label="Refresh Cloud Data"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-sky-300 border border-sky-500/30 bg-[#0D2038] hover:bg-[#173453] rounded-lg cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingData ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">Refresh</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleLockAdmin}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 border border-sky-500/30 bg-[#0D2038] hover:bg-[#173453] rounded-lg cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                  <span className="hidden sm:inline">Lock</span>
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -2595,23 +1757,23 @@ export function AdminPanel({
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-          {!authToken ? (
-            <div className="max-w-md mx-auto py-8 space-y-5">
-              <form onSubmit={handleLogin} autoComplete="off" className="space-y-4">
+          {!adminProofHash ? (
+            <div className="max-w-sm mx-auto py-10">
+              <form onSubmit={handleLogin} autoComplete="off" className="space-y-5">
                 <div className="w-12 h-12 rounded-xl bg-sky-500/15 border border-sky-500/40 text-sky-400 flex items-center justify-center mx-auto">
                   <Lock className="w-6 h-6" aria-hidden="true" />
                 </div>
-                <div className="text-center">
+                <div className="text-center space-y-1">
                   <h3 className="text-xl font-bold text-white">Administrator Access</h3>
-                  <p className="mt-1 text-sm text-slate-400">
-                    Sign in with your institute admin passcode or authorized Google account.
+                  <p className="text-xs sm:text-sm text-slate-400">
+                    Enter your admin passcode to manage website content live.
                   </p>
                 </div>
 
                 <div>
                   <label
                     htmlFor="admin-passcode-input"
-                    className="block text-sm font-semibold text-slate-200 mb-1.5"
+                    className="block text-xs font-semibold text-slate-300 mb-1.5"
                   >
                     Admin Passcode
                   </label>
@@ -2620,10 +1782,11 @@ export function AdminPanel({
                       id="admin-passcode-input"
                       type={showPasscode ? 'text' : 'password'}
                       autoComplete="off"
+                      autoFocus
                       value={passcode}
                       onChange={(e) => setPasscode(e.target.value)}
                       placeholder="Enter admin passcode"
-                      className={`${INPUT_CLASS} pr-10`}
+                      className={`${INPUT_CLASS} pr-10 py-2.5`}
                     />
                     <button
                       type="button"
@@ -2637,7 +1800,7 @@ export function AdminPanel({
                 </div>
 
                 {authError && (
-                  <p role="alert" className="text-sm text-rose-400 font-medium">
+                  <p role="alert" className="text-xs sm:text-sm text-rose-400 font-medium">
                     {authError}
                   </p>
                 )}
@@ -2647,26 +1810,9 @@ export function AdminPanel({
                   disabled={loggingIn || !passcode.trim()}
                   className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-50 rounded-lg cursor-pointer"
                 >
-                  {loggingIn ? 'Verifying...' : 'Unlock Admin Panel'}
+                  {loggingIn ? 'Verifying Passcode...' : 'Unlock Admin Panel'}
                 </button>
               </form>
-
-              <div className="pt-3 border-t border-sky-500/20 space-y-2 text-center">
-                <p className="text-xs text-slate-400">
-                  {cloudFallbackAvailable
-                    ? 'Static / cloud console fallback:'
-                    : 'Or sign in directly via Firebase Admin Google Auth:'}
-                </p>
-                <button
-                  type="button"
-                  disabled={loggingIn}
-                  onClick={() => void handleGoogleAdminSignIn()}
-                  className="w-full py-2.5 px-4 text-xs sm:text-sm font-semibold text-sky-300 bg-[#0D2038] hover:bg-[#173453] border border-sky-500/35 rounded-lg inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  <Cloud className="w-4 h-4 text-sky-400" />
-                  <span>Sign in with Authorized Google Account</span>
-                </button>
-              </div>
             </div>
           ) : (() => {
             const currentSection = resolveMainSection(activeTab);
@@ -2674,14 +1820,36 @@ export function AdminPanel({
               section: AdminMainSection;
               label: string;
               icon: typeof LayoutDashboard;
+              count?: number;
             }> = [
-              { section: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-              { section: 'students', label: 'Students', icon: Users },
-              { section: 'content', label: 'Website Content', icon: Globe },
-              { section: 'notes', label: 'Notes', icon: BookOpen },
-              { section: 'media', label: 'Media', icon: Image },
-              { section: 'settings', label: 'Settings', icon: Settings },
-              { section: 'security', label: 'Security', icon: Shield },
+              { section: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+              {
+                section: 'updates',
+                label: 'Daily Updates',
+                icon: FileText,
+                count: adminData?.dailyUpdates?.length || 0,
+              },
+              {
+                section: 'notes',
+                label: 'Notes & PDFs',
+                icon: BookOpen,
+                count: adminData?.learningHub?.length || 0,
+              },
+              {
+                section: 'media',
+                label: 'Media Gallery',
+                icon: Image,
+                count: adminData?.gallery?.length || 0,
+              },
+              { section: 'coaching', label: 'Coaching & Teacher', icon: Globe },
+              {
+                section: 'feedback',
+                label: 'Feedback',
+                icon: MessageSquare,
+                count: adminData?.feedbacks?.length || 0,
+              },
+              { section: 'seo', label: 'SEO & App', icon: Settings },
+              { section: 'security', label: 'Security & Backup', icon: Shield },
             ];
 
             return (
@@ -2704,14 +1872,25 @@ export function AdminPanel({
                             setStatusMessage(null);
                             clearErrorBanner();
                           }}
-                          className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                          className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                             isActive
                               ? 'bg-sky-600 text-white border border-sky-400/50 shadow-sm'
                               : 'bg-[#0D2038] text-slate-300 border border-sky-500/15 hover:bg-[#173453] hover:text-white'
                           }`}
                         >
-                          <Icon className="w-4 h-4 shrink-0" />
-                          <span>{item.label}</span>
+                          <span className="flex items-center gap-2.5">
+                            <Icon className="w-4 h-4 shrink-0" />
+                            <span>{item.label}</span>
+                          </span>
+                          {item.count !== undefined && (
+                            <span
+                              className={`text-[11px] font-mono px-1.5 py-0.5 rounded ${
+                                isActive ? 'bg-white/20 text-white' : 'bg-[#071426] text-slate-400'
+                              }`}
+                            >
+                              {item.count}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -2720,24 +1899,19 @@ export function AdminPanel({
 
                 {/* Active Workspace Column */}
                 <div className="flex-1 min-w-0">
-                  {/* Contextual Sub-Tabs for Grouped Sections */}
-                  {currentSection === 'content' && (
+                  {currentSection === 'coaching' && (
                     <div className="flex flex-wrap gap-2 pb-4 mb-5 border-b border-sky-500/20">
                       {(
                         [
-                          { id: 'coaching', label: 'Coaching, Features & Links' },
-                          { id: 'teacher', label: 'Teacher Profile' },
-                          {
-                            id: 'updates',
-                            label: `Daily Updates (${adminData?.dailyUpdates?.length || 0})`,
-                          },
+                          { id: 'coaching', label: 'Coaching Info, Features & Social Links' },
+                          { id: 'teacher', label: 'Teacher Profile (Surendra Sir)' },
                         ] as const
                       ).map((sub) => (
                         <button
                           key={sub.id}
                           type="button"
                           onClick={() => setActiveTab(sub.id)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                             activeTab === sub.id
                               ? 'bg-sky-500/25 text-sky-300 border border-sky-400/60'
                               : 'bg-[#0D2038] text-slate-300 border border-sky-500/15 hover:text-white'
@@ -2761,7 +1935,7 @@ export function AdminPanel({
                           key={sub.id}
                           type="button"
                           onClick={() => setActiveTab(sub.id)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                             activeTab === sub.id
                               ? 'bg-sky-500/25 text-sky-300 border border-sky-400/60'
                               : 'bg-[#0D2038] text-slate-300 border border-sky-500/15 hover:text-white'
@@ -2773,230 +1947,122 @@ export function AdminPanel({
                     </div>
                   )}
 
-                  {currentSection === 'settings' && (
-                    <div className="flex flex-wrap gap-2 pb-4 mb-5 border-b border-sky-500/20">
-                      {(
-                        [
-                          { id: 'seo', label: 'SEO & App Links' },
-                          {
-                            id: 'feedback',
-                            label: `Feedback & Ratings (${adminData?.feedbacks?.length || 0})`,
-                          },
-                        ] as const
-                      ).map((sub) => (
-                        <button
-                          key={sub.id}
-                          type="button"
-                          onClick={() => setActiveTab(sub.id)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                            activeTab === sub.id
-                              ? 'bg-sky-500/25 text-sky-300 border border-sky-400/60'
-                              : 'bg-[#0D2038] text-slate-300 border border-sky-500/15 hover:text-white'
-                          }`}
-                        >
-                          {sub.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-              {/* Permanent Cloud Persistence & Backup Bar */}
-              <div className="mb-5 p-3.5 sm:p-4 rounded-xl border border-zinc-800 bg-[#0D0F14] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5">
-                  <Cloud
-                    className={`w-5 h-5 shrink-0 mt-0.5 ${
-                      cloudUser ? 'text-blue-400' : 'text-red-400'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <p className="text-xs sm:text-sm font-semibold text-white">
-                      {cloudUser
-                        ? `Permanent Cloud Sync Active (${cloudUser.email})`
-                        : 'Permanent Cloud Sync & Publish Protection'}
-                    </p>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      {cloudUser
-                        ? 'Your edits, Daily Updates, photos, PDFs, and private feedback stay synced in Cloud Firestore across publishes.'
-                        : 'Connect Google Cloud Sync once so all published edits stay safe across updates, or download/merge a JSON backup anytime.'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {!cloudUser ? (
-                    <button
-                      type="button"
-                      disabled={cloudBusy}
-                      onClick={() => void handleConnectCloudSync()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-lg cursor-pointer"
+                  {isOffline && (
+                    <div
+                      role="status"
+                      className="mb-5 p-3.5 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
-                      <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{cloudBusy ? 'Connecting...' : 'Connect Cloud Sync'}</span>
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        disabled={cloudBusy}
-                        onClick={() => void handleManualCloudSync()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-lg cursor-pointer"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{cloudBusy ? 'Syncing...' : 'Sync All to Cloud'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void signOutFirebaseAdmin()}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-300 bg-[#141720] border border-zinc-700 hover:bg-zinc-800 rounded-lg cursor-pointer"
-                      >
-                        <span>Disconnect Cloud</span>
-                      </button>
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadBackup(false)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-[#141720] border border-zinc-700 hover:bg-zinc-800 rounded-lg cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5 text-blue-400" aria-hidden="true" />
-                    <span>Download Backup</span>
-                  </button>
-
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-[#141720] border border-zinc-700 hover:bg-zinc-800 rounded-lg cursor-pointer">
-                    <Upload className="w-3.5 h-3.5 text-red-400" aria-hidden="true" />
-                    <span>Restore / Merge</span>
-                    <input
-                      type="file"
-                      accept=".json,application/json"
-                      className="sr-only"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = '';
-                        void handleRestoreBackupFile(file);
-                      }}
-                    />
-                  </label>
-                </div>
-              </div>
-
-              {isOffline && (
-                <div
-                  role="status"
-                  className="mb-5 p-3.5 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
-                    <div>
-                      <p className="font-semibold text-white">
-                        You appear to be offline — your edits stay safe locally.
-                      </p>
-                      <p className="text-xs text-amber-200/80 mt-0.5">
-                        Check your internet, DNS, or VPN connection. You can download a local JSON backup now and click Retry once connected.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadBackup(false)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#141720] border border-amber-500/40 hover:bg-zinc-800 rounded-lg cursor-pointer shrink-0"
-                  >
-                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Save Backup JSON</span>
-                  </button>
-                </div>
-              )}
-
-              {savedDraftNotice && (
-                <div
-                  role="status"
-                  className="mb-5 p-3.5 rounded-xl bg-blue-950/40 border border-blue-500/40 text-blue-100 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-blue-400" aria-hidden="true" />
-                    <div>
-                      <p className="font-semibold text-white">
-                        Saved local draft found from {formatDisplayDate(savedDraftNotice.updatedAt)}
-                      </p>
-                      <p className="text-xs text-blue-200/80 mt-0.5">
-                        Your previous edits were preserved automatically during a connection interruption. Restore them to continue or export a JSON backup.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={handleRestoreSavedDraft}
-                      className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg cursor-pointer"
-                    >
-                      Restore Draft
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadBackup(true)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-[#141720] border border-zinc-700 hover:bg-zinc-800 rounded-lg cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Export Draft JSON</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDiscardSavedDraft}
-                      className="px-2.5 py-1.5 text-xs font-semibold text-red-400 hover:bg-red-950/40 rounded-lg cursor-pointer"
-                    >
-                      Discard
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {statusMessage && (
-                <div
-                  role="status"
-                  className="mb-5 flex items-center gap-2 p-3 rounded-lg bg-blue-950/50 border border-blue-500/40 text-blue-100 text-sm font-medium"
-                >
-                  <Check className="w-4 h-4 text-blue-400 shrink-0" aria-hidden="true" />
-                  <span>{statusMessage}</span>
-                </div>
-              )}
-
-              {errorMessage && (
-                <div
-                  role="alert"
-                  className="mb-5 p-3.5 sm:p-4 rounded-xl bg-red-950/50 border border-red-500/40 text-red-100 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="space-y-1">
-                    <p className="font-semibold text-white">{errorMessage}</p>
-                    {errorHint && (
-                      <p className="text-xs text-red-200/90 leading-relaxed">{errorHint}</p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {hasRetryAction && (
-                      <button
-                        type="button"
-                        disabled={saving || cloudBusy}
-                        onClick={() => void handleRetryLastAction()}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-500 disabled:opacity-50 rounded-lg cursor-pointer"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{saving || cloudBusy ? 'Retrying...' : 'Retry'}</span>
-                      </button>
-                    )}
-                    {hasLocalPendingDraft && (
+                      <div className="flex items-start gap-2.5">
+                        <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
+                        <div>
+                          <p className="font-semibold text-white">
+                            You appear to be offline — your edits stay safe locally.
+                          </p>
+                          <p className="text-xs text-amber-200/80 mt-0.5">
+                            Reconnect to the internet to publish directly to Cloud Firestore, or export a JSON backup.
+                          </p>
+                        </div>
+                      </div>
                       <button
                         type="button"
                         onClick={() => handleDownloadBackup(false)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-[#141720] border border-red-500/40 hover:bg-zinc-800 rounded-lg cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#141720] border border-amber-500/40 hover:bg-zinc-800 rounded-lg cursor-pointer shrink-0"
                       >
                         <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Export Backup JSON</span>
+                        <span>Save Backup JSON</span>
                       </button>
-                    )}
-                  </div>
-                </div>
-              )}
+                    </div>
+                  )}
+
+                  {savedDraftNotice && (
+                    <div
+                      role="status"
+                      className="mb-5 p-3.5 rounded-xl bg-blue-950/40 border border-blue-500/40 text-blue-100 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-blue-400" aria-hidden="true" />
+                        <div>
+                          <p className="font-semibold text-white">
+                            Saved local draft found from {formatDisplayDate(savedDraftNotice.updatedAt)}
+                          </p>
+                          <p className="text-xs text-blue-200/80 mt-0.5">
+                            Your previous edits were preserved locally during a connection drop.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleRestoreSavedDraft}
+                          className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg cursor-pointer"
+                        >
+                          Restore Draft
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadBackup(true)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-[#141720] border border-zinc-700 hover:bg-zinc-800 rounded-lg cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Export JSON</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDiscardSavedDraft}
+                          className="px-2.5 py-1.5 text-xs font-semibold text-red-400 hover:bg-red-950/40 rounded-lg cursor-pointer"
+                        >
+                          Discard
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {statusMessage && (
+                    <div
+                      role="status"
+                      className="mb-5 flex items-center gap-2 p-3 rounded-lg bg-emerald-950/40 border border-emerald-500/35 text-emerald-100 text-sm font-medium"
+                    >
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                      <span>{statusMessage}</span>
+                    </div>
+                  )}
+
+                  {errorMessage && (
+                    <div
+                      role="alert"
+                      className="mb-5 p-3.5 sm:p-4 rounded-xl bg-red-950/50 border border-red-500/40 text-red-100 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <p className="font-semibold text-white">{errorMessage}</p>
+                        {errorHint && (
+                          <p className="text-xs text-red-200/90 leading-relaxed">{errorHint}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {hasRetryAction && (
+                          <button
+                            type="button"
+                            disabled={saving || cloudBusy}
+                            onClick={() => void handleRetryLastAction()}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-500 disabled:opacity-50 rounded-lg cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{saving || cloudBusy ? 'Retrying...' : 'Retry'}</span>
+                          </button>
+                        )}
+                        {hasLocalPendingDraft && (
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadBackup(false)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-[#141720] border border-red-500/40 hover:bg-zinc-800 rounded-lg cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Export Backup JSON</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
               {/* Tab 1: Coaching Info, Google Maps & Social Media */}
               {activeTab === 'coaching' && coachingForm && socialForm && (
@@ -5040,42 +4106,24 @@ export function AdminPanel({
                 />
               )}
 
-              {/* Tab 7: Student Accounts & Access Control */}
-              {activeTab === 'students' && authToken && (
-                <AdminStudentsTab
-                  authToken={authToken}
-                  onStatusMessage={(msg) => {
-                    clearErrorBanner();
-                    setStatusMessage(msg);
-                  }}
-                  onErrorMessage={(msg) => {
-                    setStatusMessage(null);
-                    setErrorMessage(msg);
-                  }}
-                />
-              )}
-
               {/* Tab 8: SEO & Typing Assets / App Info */}
-              {activeTab === 'seo' && authToken && (
+              {activeTab === 'seo' && adminProofHash && (
                 <AdminSeoAppTab
-                  authToken={authToken}
                   initialConfig={adminData?.appConfig}
                   onConfigSaved={async (nextConfig: AppSeoConfig) => {
-                    setAdminData((prev) =>
-                      prev ? { ...prev, appConfig: nextConfig } : prev,
-                    );
-                    if (cloudUser) {
-                      try {
-                        await saveAppConfigToCloud(nextConfig);
-                      } catch {
-                        // Cloud save optional if offline/unauthenticated
-                      }
-                    }
-                    await onSiteUpdated();
-                  }}
-                  onStatusMessage={(msg) => {
                     clearErrorBanner();
-                    setStatusMessage(msg);
+                    setStatusMessage(null);
+                    try {
+                      await saveAppConfigToCloud(nextConfig, adminProofHash);
+                      setAdminData((prev) =>
+                        prev ? { ...prev, appConfig: nextConfig } : prev,
+                      );
+                      await onSiteUpdated();
+                      setStatusMessage('Saved SEO Settings, Typing Assets links, and App Version info live!');
+                    } catch (err) {
+                      surfaceFirebaseOrNetworkError(err);
+                      throw err;
+                    }
                   }}
                   onErrorMessage={(msg) => {
                     setStatusMessage(null);
@@ -5085,10 +4133,12 @@ export function AdminPanel({
               )}
 
               {/* Dashboard Overview */}
-              {activeTab === 'dashboard' && authToken && (
+              {activeTab === 'dashboard' && adminProofHash && (
                 <AdminDashboardTab
-                  authToken={authToken}
                   siteData={adminData}
+                  isOffline={isOffline}
+                  refreshing={refreshingData}
+                  onRefreshData={fetchAdminData}
                   onNavigateSection={(sec) => {
                     setActiveTab(SECTION_DEFAULT_TAB[sec]);
                     setStatusMessage(null);
@@ -5098,9 +4148,15 @@ export function AdminPanel({
               )}
 
               {/* Security & Passcode Management */}
-              {activeTab === 'security' && authToken && (
+              {activeTab === 'security' && adminProofHash && (
                 <AdminSecurityTab
-                  authToken={authToken}
+                  cloudBusy={cloudBusy}
+                  onPasscodeChanged={(newProofHash) => {
+                    setAdminProofHash(newProofHash);
+                  }}
+                  onSyncAllToCloud={handleManualCloudSync}
+                  onDownloadBackup={() => handleDownloadBackup(false)}
+                  onRestoreBackupFile={(file) => void handleRestoreBackupFile(file)}
                   onStatusMessage={(msg) => {
                     clearErrorBanner();
                     setStatusMessage(msg);
@@ -5109,18 +4165,7 @@ export function AdminPanel({
                     setStatusMessage(null);
                     setErrorMessage(msg);
                   }}
-                  onSignOut={() => {
-                    const tokenToRevoke = authToken;
-                    setAuthToken(null);
-                    setAdminData(null);
-                    setPasscode('');
-                    if (tokenToRevoke && tokenToRevoke !== 'cloud-session') {
-                      void fetch('/api/admin/logout', {
-                        method: 'POST',
-                        headers: { 'x-admin-token': tokenToRevoke },
-                      });
-                    }
-                  }}
+                  onSignOut={handleLockAdmin}
                 />
               )}
                 </div>

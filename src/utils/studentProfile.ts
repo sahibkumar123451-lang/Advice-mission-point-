@@ -126,3 +126,15 @@ export function validateStudentClassLevel(rawClass: string): boolean {
   return rawClass.trim().length > 0;
 }
 
+export function resolvePostLoadingTarget(
+  profile: StudentProfile | null,
+  welcomeDismissed: boolean,
+): 'home' | 'login' {
+  if (profile && profile.name.trim().length > 0) {
+    return 'home';
+  }
+  if (welcomeDismissed) {
+    return 'home';
+  }
+  return 'login';
+}

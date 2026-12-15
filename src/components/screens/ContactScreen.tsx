@@ -55,26 +55,15 @@ export function ContactScreen({
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/feedback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: fullName.trim(),
-          email: email.trim() || undefined,
-          rating: validation.rating,
-          feedback: feedback.trim(),
-        }),
-      });
-      if (!res.ok) {
-        const payload = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(payload.error || 'Could not submit feedback');
-      }
-      await submitFeedbackToCloud({
+      const result = await submitFeedbackToCloud({
         fullName: fullName.trim(),
         email: email.trim() || undefined,
         rating: validation.rating,
         feedback: feedback.trim(),
-      }).catch(() => undefined);
+      });
+      if (!result.ok) {
+        throw new Error(result.error || 'Could not submit feedback');
+      }
 
       setFullName('');
       setEmail('');

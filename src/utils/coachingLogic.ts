@@ -485,43 +485,6 @@ export function normalizeSafeMediaOrExternalUrl(raw: string): string {
   return normalizeExternalUrl(trimmed);
 }
 
-export interface AiTurn {
-  role: 'user' | 'model';
-  parts: Array<{ text: string }>;
-}
-
-export function normalizeAiConversationHistory(
-  messages: Array<{ role?: string; text?: string }>,
-): AiTurn[] {
-  const cleaned = messages
-    .map((m) => ({
-      role: (m.role === 'assistant' || m.role === 'model' ? 'model' : 'user') as 'user' | 'model',
-      text: (m.text || '').trim(),
-    }))
-    .filter((m) => m.text.length > 0);
-
-  // Drop leading model turns because Gemini generateContent expects first turn to be 'user'
-  while (cleaned.length > 0 && cleaned[0].role === 'model') {
-    cleaned.shift();
-  }
-
-  // Merge consecutive turns of the same role to prevent turn-order errors
-  const merged: Array<{ role: 'user' | 'model'; text: string }> = [];
-  for (const item of cleaned) {
-    const prev = merged[merged.length - 1];
-    if (prev && prev.role === item.role) {
-      prev.text = `${prev.text}\n\n${item.text}`;
-    } else {
-      merged.push({ ...item });
-    }
-  }
-
-  return merged.slice(-8).map((m) => ({
-    role: m.role,
-    parts: [{ text: m.text }],
-  }));
-}
-
 function omitUndefinedKeys<T extends object>(obj?: Partial<T>): Partial<T> {
   if (!obj) return {};
   const result: Partial<T> = {};
@@ -737,393 +700,83 @@ export function normalizeSiteBrandData(data: SiteData): SiteData {
   };
 }
 
-export function isTransientGeminiApiError(error: unknown): boolean {
-  const raw =
-    error instanceof Error
-      ? `${(error as { status?: unknown; code?: unknown }).status ?? ''} ${(error as { code?: unknown }).code ?? ''} ${error.message}`
-      : typeof error === 'object' && error !== null
-        ? JSON.stringify(error)
-        : String(error ?? '');
-  const lower = raw.toLowerCase();
-  if (!lower.trim()) return false;
+export function sha256HexSync(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  const K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+  const H = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
 
-  // Never retry invalid auth / bad model / bad request errors
-  if (
-    lower.includes('api_key_invalid') ||
-    lower.includes('permission_denied') ||
-    lower.includes('403') ||
-    lower.includes('invalid_argument') ||
-    lower.includes('not_found') ||
-    lower.includes('404') ||
-    /\b400\b/.test(lower)
-  ) {
-    return false;
-  }
+  const w = new Uint32Array(64);
+  const rotr = (n: number, x: number) => (x >>> n) | (x << (32 - n));
 
-  return (
-    lower.includes('503') ||
-    lower.includes('429') ||
-    lower.includes('500') ||
-    lower.includes('502') ||
-    lower.includes('504') ||
-    lower.includes('unavailable') ||
-    lower.includes('service unavailable') ||
-    lower.includes('high demand') ||
-    lower.includes('overloaded') ||
-    lower.includes('resource_exhausted') ||
-    lower.includes('too many requests') ||
-    lower.includes('rate limit') ||
-    lower.includes('quota') ||
-    lower.includes('timeout') ||
-    lower.includes('timed out') ||
-    lower.includes('deadline_exceeded') ||
-    lower.includes('abort') ||
-    lower.includes('econnreset') ||
-    lower.includes('etimedout') ||
-    lower.includes('fetch') ||
-    lower.includes('network') ||
-    lower.includes('empty model response')
-  );
-}
-
-export function isGeminiKeyAuthError(error: unknown): boolean {
-  const raw =
-    error instanceof Error
-      ? `${(error as { status?: unknown; code?: unknown }).status ?? ''} ${error.message}`
-      : typeof error === 'object' && error !== null
-        ? JSON.stringify(error)
-        : String(error ?? '');
-  const lower = raw.toLowerCase();
-  return (
-    lower.includes('api_key_invalid') ||
-    lower.includes('permission_denied') ||
-    lower.includes('access_token_scope_insufficient') ||
-    /\b403\b/.test(lower)
-  );
-}
-
-export function isGeminiModelNotFoundError(error: unknown): boolean {
-  const raw =
-    error instanceof Error
-      ? `${(error as { status?: unknown; code?: unknown }).status ?? ''} ${error.message}`
-      : typeof error === 'object' && error !== null
-        ? JSON.stringify(error)
-        : String(error ?? '');
-  const lower = raw.toLowerCase();
-  return lower.includes('not_found') || /\b404\b/.test(lower);
-}
-
-export interface MultiModelRouteSpec {
-  model: string;
-  label: string;
-  thinkingLevel?: 'LOW' | 'MINIMAL';
-  supportsThinkingLevel?: boolean;
-  useCompactLiteParams: boolean;
-  timeoutMs: number;
-}
-
-export interface MultiModelFallbackOptions<R extends MultiModelRouteSpec> {
-  routes: R[];
-  maxRetries?: number;
-  maxAttempts?: number;
-  baseDelayMs?: number;
-  maxDelayMs?: number;
-  shouldAbort?: () => boolean;
-  onStatus?: (info: {
-    attempt: number;
-    route: R;
-    reason: 'failover' | 'backoff';
-    delayMs: number;
-    error: unknown;
-  }) => void;
-}
-
-export async function executeMultiModelWithFallback<T, R extends MultiModelRouteSpec>(
-  routesToRun: (route: R, attemptIndex: number) => Promise<T>,
-  options: MultiModelFallbackOptions<R>,
-): Promise<{ result: T; route: R; attempt: number }> {
-  const {
-    routes,
-    maxRetries = 4,
-    maxAttempts: explicitMaxAttempts,
-    baseDelayMs = 450,
-    maxDelayMs = 3200,
-    shouldAbort,
-    onStatus,
-  } = options;
-
-  const totalTransientAttempts =
-    typeof explicitMaxAttempts === 'number' && explicitMaxAttempts > 0
-      ? explicitMaxAttempts
-      : Math.max(1, maxRetries + 1);
-
-  if (!routes.length) {
-    throw new Error('No Gemini model routes configured.');
-  }
-
-  let lastError: unknown;
-  let backoffRound = 0;
-  let transientAttemptsUsed = 0;
-  const skippedNotFoundModels = new Set<string>();
-  const maxTotalIterations = totalTransientAttempts + routes.length;
-
-  for (let iteration = 0, routeIdx = 0; iteration < maxTotalIterations; iteration += 1) {
-    if (shouldAbort?.()) {
-      throw lastError ?? new Error('Request cancelled.');
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = view.getUint32(offset + i * 4, false);
     }
-
-    // Advance past models already discovered to be 404/unavailable in this call
-    let foundCandidate = false;
-    for (let probe = 0; probe < routes.length; probe += 1) {
-      const candidate = routes[(routeIdx + probe) % routes.length];
-      if (!skippedNotFoundModels.has(candidate.model)) {
-        routeIdx = (routeIdx + probe) % routes.length;
-        foundCandidate = true;
-        break;
-      }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = rotr(7, w[i - 15]) ^ rotr(18, w[i - 15]) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(17, w[i - 2]) ^ rotr(19, w[i - 2]) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
     }
-    if (!foundCandidate) {
-      throw lastError ?? new Error('All configured Gemini models returned not found.');
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i += 1) {
+      const S1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + temp1) >>> 0;
+      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
     }
-
-    const route = routes[routeIdx];
-    try {
-      const result = await routesToRun(route, transientAttemptsUsed);
-      return { result, route, attempt: transientAttemptsUsed };
-    } catch (error) {
-      lastError = error;
-
-      // Stop immediately on client disconnect or invalid API key / auth error
-      if (shouldAbort?.() || isGeminiKeyAuthError(error)) {
-        throw error;
-      }
-
-      const modelNotFound = isGeminiModelNotFoundError(error);
-      if (modelNotFound) {
-        skippedNotFoundModels.add(route.model);
-        const hasRemainingModel = routes.some((r) => !skippedNotFoundModels.has(r.model));
-        if (!hasRemainingModel) {
-          throw error;
-        }
-        routeIdx = (routeIdx + 1) % routes.length;
-        onStatus?.({
-          attempt: transientAttemptsUsed + 1,
-          route: routes[routeIdx],
-          reason: 'failover',
-          delayMs: 0,
-          error,
-        });
-        continue;
-      }
-
-      transientAttemptsUsed += 1;
-      const isLastAttempt = transientAttemptsUsed >= totalTransientAttempts;
-      if (isLastAttempt) {
-        throw error;
-      }
-
-      const nextIdx = (routeIdx + 1) % routes.length;
-      const nextRoute = routes[nextIdx];
-      const switchingToDistinctModel = nextRoute.model !== route.model;
-      const canFailoverOrRetry =
-        isTransientGeminiApiError(error) ||
-        switchingToDistinctModel;
-
-      if (!canFailoverOrRetry) {
-        throw error;
-      }
-
-      // Instant failover (0ms wait) on the first switch to a distinct secondary model;
-      // apply exponential backoff with random jitter on subsequent retry rounds.
-      let delayMs = 0;
-      let reason: 'failover' | 'backoff' = 'failover';
-
-      if (backoffRound === 0 && transientAttemptsUsed === 1 && switchingToDistinctModel) {
-        delayMs = 0;
-        reason = 'failover';
-      } else {
-        const expDelay = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, backoffRound));
-        const maxJitter = Math.max(1, Math.min(350, Math.round(expDelay * 0.25)));
-        const jitter = Math.floor(Math.random() * maxJitter);
-        delayMs = expDelay + jitter;
-        backoffRound += 1;
-        reason = 'backoff';
-      }
-
-      routeIdx = nextIdx;
-      onStatus?.({ attempt: transientAttemptsUsed, route: nextRoute, reason, delayMs, error });
-      if (delayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-      }
-    }
+    H[0] = (H[0] + a) >>> 0;
+    H[1] = (H[1] + b) >>> 0;
+    H[2] = (H[2] + c) >>> 0;
+    H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0;
+    H[5] = (H[5] + f) >>> 0;
+    H[6] = (H[6] + g) >>> 0;
+    H[7] = (H[7] + h) >>> 0;
   }
 
-  throw lastError;
+  return Array.from(H)
+    .map((x) => x.toString(16).padStart(8, '0'))
+    .join('');
 }
 
-export interface MissionAiCacheEntry {
-  answer: string;
-  model?: string;
-  cachedAt: number;
-}
-
-const MISSION_AI_CACHE_STORAGE_KEY = 'amp_mission_ai_response_cache_v1';
-const MISSION_AI_CACHE_MAX_ENTRIES = 50;
-const MISSION_AI_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const missionAiMemoryCache = new Map<string, MissionAiCacheEntry>();
-
-export function buildMissionAiCacheKey(
-  messages: Array<{ role: string; text: string }>,
-  languagePreference = 'bilingual',
-): string {
-  const normalized = messages
-    .map((m) => ({
-      role: m.role === 'assistant' || m.role === 'model' ? 'assistant' : 'user',
-      text: (m.text || '').trim().replace(/\s+/g, ' ').toLowerCase(),
-    }))
-    .filter((m) => m.text.length > 0);
-  return `${languagePreference}::${JSON.stringify(normalized)}`;
-}
-
-function pruneMissionAiCacheEntries(
-  entries: Record<string, MissionAiCacheEntry>,
-  now = Date.now(),
-  ttlMs = MISSION_AI_CACHE_TTL_MS,
-  maxEntries = MISSION_AI_CACHE_MAX_ENTRIES,
-): Record<string, MissionAiCacheEntry> {
-  const valid = Object.entries(entries)
-    .filter(([, val]) => val && typeof val.answer === 'string' && val.answer.trim() && now - val.cachedAt < ttlMs)
-    .sort((a, b) => b[1].cachedAt - a[1].cachedAt)
-    .slice(0, maxEntries);
-  return Object.fromEntries(valid);
-}
-
-export function getCachedMissionAiResponse(
-  cacheKey: string,
-  options?: { ttlMs?: number; now?: number },
-): MissionAiCacheEntry | null {
-  if (!cacheKey) return null;
-  const now = options?.now ?? Date.now();
-  const ttlMs = options?.ttlMs ?? MISSION_AI_CACHE_TTL_MS;
-
-  const memHit = missionAiMemoryCache.get(cacheKey);
-  if (memHit && now - memHit.cachedAt < ttlMs && memHit.answer.trim()) {
-    return memHit;
-  }
-  if (memHit) {
-    missionAiMemoryCache.delete(cacheKey);
-  }
-
-  try {
-    if (typeof localStorage === 'undefined') return null;
-    const raw = localStorage.getItem(MISSION_AI_CACHE_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Record<string, MissionAiCacheEntry>;
-    const entry = parsed[cacheKey];
-    if (entry && typeof entry.answer === 'string' && entry.answer.trim() && now - entry.cachedAt < ttlMs) {
-      missionAiMemoryCache.set(cacheKey, entry);
-      return entry;
-    }
-  } catch {
-    // Ignore storage read errors in restricted browsers
-  }
-  return null;
-}
-
-export function setCachedMissionAiResponse(
-  cacheKey: string,
-  answer: string,
-  model?: string,
-  options?: { now?: number; ttlMs?: number; maxEntries?: number },
-): void {
-  const cleanAnswer = (answer || '').trim();
-  if (!cacheKey || !cleanAnswer) return;
-
-  const now = options?.now ?? Date.now();
-  const entry: MissionAiCacheEntry = {
-    answer: cleanAnswer,
-    model,
-    cachedAt: now,
-  };
-
-  missionAiMemoryCache.set(cacheKey, entry);
-  if (missionAiMemoryCache.size > (options?.maxEntries ?? MISSION_AI_CACHE_MAX_ENTRIES)) {
-    const oldestKey = missionAiMemoryCache.keys().next().value;
-    if (oldestKey) missionAiMemoryCache.delete(oldestKey);
-  }
-
-  try {
-    if (typeof localStorage === 'undefined') return;
-    const raw = localStorage.getItem(MISSION_AI_CACHE_STORAGE_KEY);
-    const existing = raw ? (JSON.parse(raw) as Record<string, MissionAiCacheEntry>) : {};
-    existing[cacheKey] = entry;
-    const pruned = pruneMissionAiCacheEntries(
-      existing,
-      now,
-      options?.ttlMs ?? MISSION_AI_CACHE_TTL_MS,
-      options?.maxEntries ?? MISSION_AI_CACHE_MAX_ENTRIES,
+export async function computeAdminProofHash(passcode: string): Promise<string> {
+  const clean = (passcode || '').trim();
+  const payload = `acc-admin-v1:${clean}`;
+  if (globalThis.crypto?.subtle) {
+    const digest = await globalThis.crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(payload),
     );
-    localStorage.setItem(MISSION_AI_CACHE_STORAGE_KEY, JSON.stringify(pruned));
-  } catch {
-    // Ignore localStorage quota / private browsing errors
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
   }
+  return sha256HexSync(payload);
 }
-
-export function clearCachedMissionAiResponses(): void {
-  missionAiMemoryCache.clear();
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem(MISSION_AI_CACHE_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore
-  }
-}
-
-export function formatFriendlyAiError(rawMessage: string): string {
-  const lower = rawMessage.toLowerCase();
-  if (
-    lower.includes('api_key_invalid') ||
-    lower.includes('gemini_api_key') ||
-    lower.includes('not configured') ||
-    lower.includes('permission_denied') ||
-    lower.includes('403')
-  ) {
-    return 'Gemini API key needs attention in Settings > Secrets (or Vercel Environment Variables) before the assistant can answer.';
-  }
-  if (
-    lower.includes('resource_exhausted') ||
-    lower.includes('429') ||
-    lower.includes('too many requests') ||
-    lower.includes('rate limit') ||
-    lower.includes('quota')
-  ) {
-    return 'Too many questions arrived at once — wait a couple of seconds and click Ask Again. Your question is saved right here (एक साथ कई प्रश्न आए हैं, कृपया कुछ सेकंड बाद Ask Again दबाएं).';
-  }
-  if (
-    lower.includes('503') ||
-    lower.includes('unavailable') ||
-    lower.includes('high demand') ||
-    lower.includes('overloaded')
-  ) {
-    return 'The AI service experienced heavy traffic across backup models. Your question is saved — click Ask Again to send it once more (उच्च ट्रैफ़िक के कारण उत्तर नहीं मिल सका, कृपया Ask Again दबाएं).';
-  }
-  if (
-    lower.includes('timeout') ||
-    lower.includes('timed out') ||
-    lower.includes('deadline_exceeded') ||
-    lower.includes('504') ||
-    lower.includes('fetch') ||
-    lower.includes('network')
-  ) {
-    return 'The reply took longer than expected due to a brief connection delay. Your question is saved — click Ask Again to continue (कनेक्शन में देरी हुई, कृपया Ask Again दबाएं).';
-  }
-  if (lower.includes('not_found') || lower.includes('404')) {
-    return 'The requested AI model is currently unavailable. Click Ask Again in a moment to try the backup model.';
-  }
-  return 'Could not finish this answer right now. Your question is saved right here — click Ask Again to continue.';
-}
-
 
 export function applyRealtimeCloudUpdate(
   base: SiteData,
@@ -1274,44 +927,13 @@ export function formatFirebaseAdminError(error: unknown): FormattedFirebaseAdmin
     };
   }
 
-  if (text.includes('auth/popup-blocked')) {
-    return {
-      message: 'Google sign-in popup was blocked by your browser.',
-      hint: 'Please allow popups for this site in your browser address bar and click Retry.',
-      isNetworkError: false,
-      isRetryable: true,
-    };
-  }
-
-  if (
-    text.includes('auth/popup-closed-by-user') ||
-    text.includes('auth/cancelled-popup-request') ||
-    text.includes('auth/user-cancelled')
-  ) {
-    return {
-      message: 'Google sign-in was closed before finishing.',
-      hint: 'Click Retry to sign in with your owner Google account. Your unsaved edits are still preserved.',
-      isNetworkError: false,
-      isRetryable: true,
-    };
-  }
-
-  if (text.includes('auth/unauthorized-domain')) {
-    return {
-      message: 'This website domain is not yet authorized for Firebase Google Sign-In.',
-      hint: 'Your edits are preserved locally—you can export a JSON backup while domain authorization is enabled in Firebase.',
-      isNetworkError: false,
-      isRetryable: false,
-    };
-  }
-
   if (
     text.includes('permission-denied') ||
     text.includes('missing or insufficient permissions')
   ) {
     return {
-      message: 'Your Google account does not have owner write permission for Cloud Sync.',
-      hint: 'Connect using the owner Google account, or download a JSON backup so your edits stay safe.',
+      message: 'Admin passcode verification failed or session needs re-unlocking.',
+      hint: 'Please verify your Admin Passcode and retry. Your unsaved edits remain safely preserved locally and can be exported as a JSON backup.',
       isNetworkError: false,
       isRetryable: true,
     };
