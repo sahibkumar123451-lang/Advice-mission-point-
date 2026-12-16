@@ -6,6 +6,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  Download,
   Edit3,
   ExternalLink,
   Globe,
@@ -14,6 +15,8 @@ import {
   MapPin,
   Moon,
   Palette,
+  PenLine,
+  Plus,
   RefreshCw,
   Share2,
   Shield,
@@ -51,6 +54,10 @@ interface SettingsScreenProps {
   pendingSyncCount: number;
   syncError: string;
   onSyncPendingNow: () => void;
+  selfNotesCount: number;
+  onOpenSelfNotesLibrary: () => void;
+  onCreateNewSelfNote: () => void;
+  onExportSelfNotes: () => void;
   isAdminUnlocked: boolean;
   onOpenAdmin: (tab?: AdminTab) => void;
 }
@@ -69,6 +76,10 @@ export function SettingsScreen({
   pendingSyncCount,
   syncError,
   onSyncPendingNow,
+  selfNotesCount,
+  onOpenSelfNotesLibrary,
+  onCreateNewSelfNote,
+  onExportSelfNotes,
   isAdminUnlocked,
   onOpenAdmin,
 }: SettingsScreenProps) {
@@ -350,6 +361,63 @@ export function SettingsScreen({
         )}
       </section>
 
+      {/* Self Note Workspace Section */}
+      <div className="space-y-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--acc-muted)] px-1">
+          {isHindi ? 'Self Note (मेरी कॉपी)' : 'Self Note'}
+        </h2>
+        <section className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-400 flex items-center justify-center shrink-0">
+              <PenLine className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-sm font-bold text-[var(--acc-text)]">
+                {isHindi ? 'Self Note कार्यस्थान' : 'Self Note Workspace'}
+                <span className="ml-2 text-xs font-semibold text-[var(--acc-accent)] tabular-nums">
+                  · {selfNotesCount} {isHindi ? 'सेव्ड कॉपियाँ' : 'saved copies'}
+                </span>
+              </p>
+              <p className="text-xs text-[var(--acc-muted)]">
+                {isHindi
+                  ? 'ऑफ़लाइन नोटबुक खोलें, नई कॉपी बनाएँ या नोट्स का बैकअप डाउनलोड करें।'
+                  : 'Open your offline copies, start a new note, or download a JSON backup.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenSelfNotesLibrary}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white cursor-pointer"
+            >
+              <PenLine className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isHindi ? 'Self Notes खोलें' : 'Open Self Notes'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onCreateNewSelfNote}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-secondary)] hover:border-[var(--acc-accent)] text-xs font-semibold text-[var(--acc-text)] cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+              <span>{isHindi ? 'नया नोट' : 'New Self Note'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={selfNotesCount === 0}
+              onClick={onExportSelfNotes}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-secondary)] hover:border-[var(--acc-accent)] text-xs font-semibold text-[var(--acc-text)] disabled:opacity-45 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+              <span>{isHindi ? 'बैकअप' : 'Export'}</span>
+            </button>
+          </div>
+        </section>
+      </div>
+
       {/* Group 1: Preferences */}
       <div className="space-y-2">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--acc-muted)] px-1">
@@ -519,7 +587,7 @@ export function SettingsScreen({
               <button
                 type="button"
                 onClick={onSyncPendingNow}
-                disabled={isSyncing || !isOnline || !student}
+                disabled={isSyncing || !isOnline}
                 className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-secondary)] hover:border-[var(--acc-accent)] text-xs font-semibold text-[var(--acc-text)] disabled:opacity-50 cursor-pointer self-start sm:self-auto shrink-0"
               >
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />

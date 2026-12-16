@@ -8,6 +8,7 @@ import {
   Image as ImageIcon,
   PenLine,
   Plus,
+  ScanText,
   Search,
   X,
   ZoomIn,
@@ -21,6 +22,7 @@ import type { UnifiedPdfItem } from '../../utils/coachingLogic';
 import { normalizeSafeMediaOrExternalUrl } from '../../utils/coachingLogic';
 import { filterAndSortPdfs } from '../../utils/studyFilters';
 import { ResilientImage } from '../ResilientImage';
+import { NoteOcrModal } from '../notes/NoteOcrModal';
 import { SavedCopiesLibrary } from '../notes/SavedCopiesLibrary';
 import { GreyMovingLineLoader } from '../ui/MotionPrimitives';
 
@@ -32,6 +34,7 @@ interface NotesScreenProps {
   onOpenSelfNote: (noteId?: string) => void;
   onReadSelfNote: (noteId: string) => void;
   onCreateNewSelfNote: () => void;
+  onCreateSelfNoteWithText?: (title: string, text: string) => void;
   onToggleFavoriteNote: (noteId: string) => void;
   onRenameSelfNote: (noteId: string, newTitle: string) => void;
   onDuplicateSelfNote: (noteId: string) => void;
@@ -51,6 +54,7 @@ export function NotesScreen({
   onOpenSelfNote,
   onReadSelfNote,
   onCreateNewSelfNote,
+  onCreateSelfNoteWithText,
   onToggleFavoriteNote,
   onRenameSelfNote,
   onDuplicateSelfNote,
@@ -64,6 +68,15 @@ export function NotesScreen({
   const [activePdf, setActivePdf] = useState<UnifiedPdfItem | null>(null);
   const [pdfZoom, setPdfZoom] = useState(1);
   const [frameLoaded, setFrameLoaded] = useState(false);
+  const [isOcrOpen, setIsOcrOpen] = useState(false);
+  const [ocrSeedImageUrl, setOcrSeedImageUrl] = useState('');
+  const [ocrSeedTitle, setOcrSeedTitle] = useState('');
+
+  const openOcrModal = (seedImageUrl = '', seedTitle = '') => {
+    setOcrSeedImageUrl(seedImageUrl);
+    setOcrSeedTitle(seedTitle);
+    setIsOcrOpen(true);
+  };
 
   useEffect(() => {
     setSubView(initialSubView);
@@ -191,6 +204,30 @@ export function NotesScreen({
                 <p className="text-xs text-[var(--acc-muted)]">Open digital notebook to write new copy</p>
               </div>
             </button>
+
+            {/* Scan Photo to Notes (OCR) */}
+            <button
+              type="button"
+              onClick={() => openOcrModal()}
+              className="sm:col-span-2 p-6 rounded-3xl border border-sky-400/35 bg-gradient-to-r from-[var(--acc-card)] to-sky-950/30 hover:border-cyan-400/70 text-left transition-all cursor-pointer shadow-lg flex items-center justify-between gap-4 group"
+            >
+              <div className="flex items-center gap-5">
+                <div className="w-14 h-14 rounded-2xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0 group-hover:scale-110 transition-transform">
+                  <ScanText className="w-7 h-7" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="font-display text-lg font-bold text-[var(--acc-text)]">
+                    Scan Photo (OCR)
+                  </h2>
+                  <p className="text-xs text-[var(--acc-muted)]">
+                    Capture or upload textbook/board photo and convert text directly into Self Notes
+                  </p>
+                </div>
+              </div>
+              <span className="hidden sm:inline-flex items-center px-3.5 py-2 rounded-xl bg-sky-500/20 border border-sky-400/40 text-xs font-semibold text-sky-300 shrink-0">
+                Open OCR
+              </span>
+            </button>
           </div>
         )}
 
@@ -249,15 +286,25 @@ export function NotesScreen({
         {/* 3. Photo Notes Sub-View */}
         {subView === 'photo' && (
           <div className="space-y-4">
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search photo notes..."
-                className="w-full h-11 pl-10 pr-4 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] text-sm text-[var(--acc-text)] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search photo notes..."
+                  className="w-full h-11 pl-10 pr-4 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] text-sm text-[var(--acc-text)] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => openOcrModal()}
+                className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white cursor-pointer shrink-0"
+              >
+                <ScanText className="w-4 h-4" aria-hidden="true" />
+                <span>Scan Photo (OCR)</span>
+              </button>
             </div>
             {photoNotesList.length === 0 ? (
               <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-8 text-center text-sm text-[var(--acc-muted)]">
@@ -316,18 +363,32 @@ export function NotesScreen({
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-[var(--acc-bg)] border border-blue-500/30 overflow-hidden shadow-2xl text-[var(--acc-text)]"
             >
-              <div className="px-5 py-3 border-b border-[var(--acc-border)] flex items-center justify-between">
-                <h3 className="font-display text-base font-bold text-[var(--acc-text)]">
+              <div className="px-5 py-3 border-b border-[var(--acc-border)] flex items-center justify-between gap-2">
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)] truncate">
                   {activePhoto.title}
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => setActivePhoto(null)}
-                  aria-label="Close photo preview"
-                  className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[var(--acc-muted)] hover:bg-slate-800 cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const photoToScan = activePhoto;
+                      setActivePhoto(null);
+                      openOcrModal(photoToScan.mediaUrl, photoToScan.title);
+                    }}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    <ScanText className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Scan OCR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivePhoto(null)}
+                    aria-label="Close photo preview"
+                    className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[var(--acc-muted)] hover:bg-slate-800 cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
               <div className="p-4 flex-1 flex items-center justify-center bg-slate-950">
                 <img
@@ -446,6 +507,18 @@ export function NotesScreen({
           </div>,
           document.body,
         )}
+
+      <NoteOcrModal
+        isOpen={isOcrOpen}
+        mode="create"
+        initialImageUrl={ocrSeedImageUrl}
+        initialTitle={ocrSeedTitle}
+        onClose={() => setIsOcrOpen(false)}
+        onApplyText={(text, title) => {
+          setIsOcrOpen(false);
+          onCreateSelfNoteWithText?.(title, text);
+        }}
+      />
 
       {/* Footer: Developed by Hariom Kumar */}
       <footer className="mt-12 border-t border-[var(--acc-border)] bg-[var(--acc-footer)] py-6 text-center space-y-1.5">

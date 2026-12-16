@@ -4,13 +4,17 @@ import {
   Home,
   Info,
   Menu,
+  Moon,
   PenLine,
   Phone,
   Settings,
+  Sparkles,
+  Sun,
   X,
 } from 'lucide-react';
 import type { AppLanguage, TranslationBundle } from '../../i18n/translations';
 import type { StudentProfile } from '../../types/coaching';
+import type { AppTheme } from '../../utils/appSettings';
 import { getAvatarPreset } from '../../utils/studentProfile';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { GreyMovingLineLoader } from '../ui/MotionPrimitives';
@@ -20,8 +24,6 @@ export type AppScreen =
   | 'notes'
   | 'about'
   | 'settings'
-  | 'video'
-  | 'pdf'
   | 'self-notes'
   | 'note-reader'
   | 'contact';
@@ -31,6 +33,8 @@ interface AppShellProps {
   onNavigate: (screen: AppScreen) => void;
   t: TranslationBundle;
   language?: AppLanguage;
+  theme?: AppTheme;
+  onChangeTheme?: (theme: AppTheme) => void;
   student?: StudentProfile | null;
   onOpenProfileModal: () => void;
   isOnline: boolean;
@@ -44,6 +48,8 @@ export function AppShell({
   onNavigate,
   t,
   language = 'en',
+  theme = 'navy',
+  onChangeTheme,
   student,
   onOpenProfileModal,
   isSyncing,
@@ -81,14 +87,14 @@ export function AppShell({
           <button
             type="button"
             onClick={() => handleMobileNav('home')}
-            className="inline-flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--acc-accent)] rounded-lg py-1 pr-1"
+            className="inline-flex items-center gap-2 text-left whitespace-nowrap min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--acc-accent)] rounded-lg py-1 pr-1"
           >
             <img
               src="/logo.png"
               alt={t.brandName}
               className="w-8 h-8 md:w-9 md:h-9 rounded-full object-contain bg-white border border-[var(--acc-border)] shrink-0"
             />
-            <span className="font-display text-sm sm:text-base font-bold tracking-tight text-[var(--acc-text)] whitespace-nowrap shrink-0">
+            <span className="font-display text-xs sm:text-base font-bold tracking-tight text-[var(--acc-text)] truncate max-w-[164px] sm:max-w-none">
               {t.brandName}
             </span>
           </button>
@@ -121,8 +127,63 @@ export function AppShell({
             })}
           </nav>
 
-          {/* Zone 3: PWA Install Button + Student Profile + Self Notes + Mobile Menu */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Theme Selector + PWA Install Button + Student Profile + Self Notes + Mobile Menu */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {onChangeTheme && (
+              <div
+                role="group"
+                aria-label={language === 'hi' ? 'थीम बदलें' : 'Theme selector'}
+                data-testid="header-theme-selector"
+                className="inline-flex items-center gap-0.5 p-0.5 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-secondary)] shrink-0"
+              >
+                <button
+                  type="button"
+                  onClick={() => onChangeTheme('navy')}
+                  aria-label="Navy Theme"
+                  aria-pressed={theme === 'navy'}
+                  title="Navy Blue Theme"
+                  className={`inline-flex items-center gap-1 h-7 px-1.5 lg:px-2 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                    theme === 'navy'
+                      ? 'bg-[#173453] text-white border border-[#38BDF8]/60 shadow-xs'
+                      : 'text-[var(--acc-muted)] hover:text-[var(--acc-text)]'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
+                  <span className="hidden lg:inline">Navy</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeTheme('dark')}
+                  aria-label="Dark Theme"
+                  aria-pressed={theme === 'dark'}
+                  title="Dark Theme"
+                  className={`inline-flex items-center gap-1 h-7 px-1.5 lg:px-2 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                    theme === 'dark'
+                      ? 'bg-zinc-900 text-white border border-blue-400/60 shadow-xs'
+                      : 'text-[var(--acc-muted)] hover:text-[var(--acc-text)]'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
+                  <span className="hidden lg:inline">Dark</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeTheme('light')}
+                  aria-label="Light Theme"
+                  aria-pressed={theme === 'light'}
+                  title="Light Theme"
+                  className={`inline-flex items-center gap-1 h-7 px-1.5 lg:px-2 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                    theme === 'light'
+                      ? 'bg-white text-slate-900 border border-sky-500/60 shadow-xs'
+                      : 'text-[var(--acc-muted)] hover:text-[var(--acc-text)]'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-hidden="true" />
+                  <span className="hidden lg:inline">Light</span>
+                </button>
+              </div>
+            )}
+
             <PWAInstallButton variant="header" language={language} />
 
             {student ? (

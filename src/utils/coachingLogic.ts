@@ -15,11 +15,6 @@ import type {
 } from '../types/coaching.ts';
 
 export const CLASS_LEVEL_OPTIONS = [
-  'Class 1',
-  'Class 2',
-  'Class 3',
-  'Class 4',
-  'Class 5',
   'Class 6',
   'Class 7',
   'Class 8',
@@ -634,8 +629,13 @@ export function replaceLegacyCoachingBrand(value: string): string {
     .replace(/advice\s+mission\s+point/gi, 'Advice Coaching Classes')
     .replace(/advice\s+mission\s+learning\s+hub/gi, 'Advice Coaching Classes Learning Hub')
     .replace(/advice\s+mission/gi, 'Advice Coaching Classes')
+    .replace(/advice-mission-point\.vercel\.app/gi, 'advice-coaching-classes.vercel.app')
     .replace(/एडवाइस\s*मिशन\s*पॉइंट/g, 'एडवाइस कोचिंग क्लासेस')
-    .replace(/एडवाइस\s*मिशन/g, 'एडवाइस कोचिंग क्लासेस');
+    .replace(/एडवाइस\s*मिशन/g, 'एडवाइस कोचिंग क्लासेस')
+    .replace(/class\s+1\s+to\s+class\s+12/gi, 'Class 6 to Class 12')
+    .replace(/class\s+1\s+to\s+12/gi, 'Class 6 to 12')
+    .replace(/कक्षा\s*1\s*से\s*12वीं/g, 'कक्षा 6 से 12वीं')
+    .replace(/कक्षा\s*1\s*से\s*कक्षा\s*12/g, 'कक्षा 6 से कक्षा 12');
 }
 
 export function normalizeSiteBrandData(data: SiteData): SiteData {
@@ -1001,7 +1001,7 @@ export function buildSiteDataWithDraftEdits(
   };
 }
 
-export const ADMIN_DRAFT_STORAGE_KEY = 'amp_admin_unsaved_draft_v1';
+export const ADMIN_DRAFT_STORAGE_KEY = 'acc_admin_unsaved_draft_v1';
 
 export interface AdminDraftSnapshot {
   updatedAt: string;

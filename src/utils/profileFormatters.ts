@@ -31,15 +31,15 @@ export function getCleanTeacherQualifications(teacher: Pick<TeacherProfile, 'qua
 export function getCleanTeacherClasses(teacher: Pick<TeacherProfile, 'classesTaught'>, coaching: Pick<CoachingInfo, 'classesRangeText'>): string {
   const raw = (teacher.classesTaught || '').replace(/[\u{1F300}-\u{1FAFF}]/gu, '').trim();
   if (!raw || /👉/.test(teacher.classesTaught || '')) {
-    return 'Class 1 to Class 12';
+    return 'Class 6 to Class 12';
   }
-  return raw || coaching.classesRangeText || 'Class 1 to Class 12';
+  return raw || coaching.classesRangeText || 'Class 6 to Class 12';
 }
 
 export function getCleanTeacherBio(teacher: Pick<TeacherProfile, 'introduction'>): string {
   const raw = (teacher.introduction || '').trim();
   if (!raw || containsHeavyLegacyDecoration(raw)) {
-    return 'Dedicated educator guiding students from Class 1 to Class 12 in Ramauli, Darbhanga with clear conceptual explanations, regular practice, and personal mentorship.';
+    return 'Dedicated educator guiding students from Class 6 to Class 12 in Ramauli, Darbhanga with clear conceptual explanations, regular practice, and personal mentorship.';
   }
   return raw;
 }
@@ -47,7 +47,7 @@ export function getCleanTeacherBio(teacher: Pick<TeacherProfile, 'introduction'>
 export function getCleanCoachingAbout(coaching: Pick<CoachingInfo, 'aboutDescription'>): string {
   const raw = (coaching.aboutDescription || '').trim();
   if (!raw || containsHeavyLegacyDecoration(raw)) {
-    return 'Advice Coaching Classes in Ramauli, Darbhanga provides structured academic guidance for students from Class 1 to Class 12, focusing on strong fundamentals, bilingual clarity in Hindi and English, and disciplined exam preparation.';
+    return 'Advice Coaching Classes in Ramauli, Darbhanga provides structured academic guidance for students from Class 6 to Class 12, focusing on strong fundamentals, bilingual clarity in Hindi and English, and disciplined exam preparation.';
   }
   return raw;
 }

@@ -2,6 +2,7 @@ import type { StudentProfile } from '../types/coaching';
 
 export const STUDENT_PROFILE_STORAGE_KEY = 'acc_optional_student_profile_v1';
 export const STUDENT_PROFILE_DISMISSED_KEY = 'acc_student_profile_dismissed_v1';
+export const STUDENT_DIRECTORY_LOCAL_KEY = 'acc_student_directory_local_v1';
 
 export const AVATAR_PRESETS = [
   { id: 'scholar-blue', label: 'Scholar', bg: '#0D2038', accent: '#38BDF8', emoji: '🎓' },
@@ -14,6 +15,63 @@ export const AVATAR_PRESETS = [
 
 export function getAvatarPreset(avatarId?: string) {
   return AVATAR_PRESETS.find((p) => p.id === avatarId) || AVATAR_PRESETS[0];
+}
+
+export function loadLocalStudentDirectory(): StudentProfile[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(STUDENT_DIRECTORY_LOCAL_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is StudentProfile => Boolean(item && item.id && item.name));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalStudentDirectory(list: StudentProfile[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(STUDENT_DIRECTORY_LOCAL_KEY, JSON.stringify(list));
+  } catch {
+    // ignore quota/storage errors
+  }
+}
+
+export function upsertLocalStudentDirectory(profile: StudentProfile): StudentProfile[] {
+  const current = loadLocalStudentDirectory();
+  const next = [profile, ...current.filter((s) => s.id !== profile.id)].sort((a, b) =>
+    (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''),
+  );
+  saveLocalStudentDirectory(next);
+  return next;
+}
+
+export function removeLocalStudentFromDirectory(id: string): StudentProfile[] {
+  const next = loadLocalStudentDirectory().filter((s) => s.id !== id);
+  saveLocalStudentDirectory(next);
+  return next;
+}
+
+export function mergeStudentDirectories(
+  cloudStudents: StudentProfile[],
+  localStudents: StudentProfile[],
+): StudentProfile[] {
+  const byId = new Map<string, StudentProfile>();
+  for (const s of localStudents) {
+    if (s && s.id && s.name) {
+      byId.set(s.id, s);
+    }
+  }
+  for (const s of cloudStudents) {
+    if (s && s.id && s.name) {
+      byId.set(s.id, s);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) =>
+    (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''),
+  );
 }
 
 export function loadStudentProfile(): StudentProfile | null {
@@ -59,6 +117,7 @@ export function saveStudentProfile(patch: {
   } catch {
     // ignore
   }
+  upsertLocalStudentDirectory(profile);
   return profile;
 }
 

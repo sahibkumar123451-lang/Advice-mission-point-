@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { AdminPanel, type AdminTab } from './components/AdminPanel';
 import { AppShell, type AppScreen } from './components/layout/AppShell';
@@ -9,9 +9,7 @@ import { AboutScreen } from './components/screens/AboutScreen';
 import { ContactScreen } from './components/screens/ContactScreen';
 import { HomeScreen } from './components/screens/HomeScreen';
 import { NotesScreen, type NotesSubView } from './components/screens/NotesScreen';
-import { PdfScreen } from './components/screens/PdfScreen';
 import { SettingsScreen } from './components/screens/SettingsScreen';
-import { VideoScreen } from './components/screens/VideoScreen';
 import { StudentProfileModal } from './components/student/StudentProfileModal';
 import { StudentLoginWelcomeFlow } from './components/student/StudentLoginWelcomeFlow';
 import { GreyMovingLineLoader } from './components/ui/MotionPrimitives';
@@ -81,7 +79,7 @@ export default function App() {
   const [siteData, setSiteData] = useState<SiteData>(
     () => loadOfflineSiteSnapshot() || DEFAULT_SITE_DATA,
   );
-  const [initialLoading, setInitialLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(false);
 
   const [studentProfile, setStudentProfile] = useState<StudentProfile | null>(() => {
     const profile = loadStudentProfile();
@@ -102,6 +100,9 @@ export default function App() {
     }
     return false;
   });
+
+  const [isResumeSplashVisible, setIsResumeSplashVisible] = useState(false);
+  const wasHiddenRef = useRef(false);
 
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
@@ -280,7 +281,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void loadSiteData();
     const unsubscribe = subscribeToPublicSiteFromFirestore((cloudData) => {
       setSiteData((prev) => {
         const next = applyRealtimeCloudUpdate(prev, cloudData);
@@ -289,10 +289,26 @@ export default function App() {
       });
     });
     return () => unsubscribe();
-  }, [loadSiteData]);
+  }, []);
+
+  // Show loading animation when the app is minimized/backgrounded and reopened
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        wasHiddenRef.current = true;
+      } else if (document.visibilityState === 'visible' && wasHiddenRef.current) {
+        wasHiddenRef.current = false;
+        if (revealDone && !adminOpen) {
+          setIsResumeSplashVisible(true);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [adminOpen, revealDone]);
 
   const syncPendingNotes = useCallback(async () => {
-    if (!studentProfile?.id) return;
     setIsSyncingNotes(true);
     setSyncError('');
     try {
@@ -307,13 +323,13 @@ export default function App() {
     } finally {
       setIsSyncingNotes(false);
     }
-  }, [studentProfile?.id, t.status.syncFailed]);
+  }, [t.status.syncFailed]);
 
   useEffect(() => {
-    if (isOnline && pendingSyncCount > 0 && studentProfile?.id) {
+    if (isOnline && pendingSyncCount > 0) {
       void syncPendingNotes();
     }
-  }, [isOnline, pendingSyncCount, studentProfile?.id, syncPendingNotes]);
+  }, [isOnline, pendingSyncCount, syncPendingNotes]);
 
   const handleCreateSelfNote = useCallback(async () => {
     const fresh = createEmptySelfNote(t.editor.untitled);
@@ -323,6 +339,71 @@ export default function App() {
     setActiveSelfNoteId(note.id);
     navigateScreen('self-notes');
   }, [navigateScreen, t.editor.untitled]);
+
+  const handleCreateSelfNoteWithText = useCallback(
+    async (title: string, text: string) => {
+      const fresh = createEmptySelfNote(title || t.editor.untitled);
+      const escapeText = (raw: string) =>
+        raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const lineDivs = text
+        .replace(/\r\n/g, '\n')
+        .split('\n')
+        .map((line) =>
+          line.length === 0
+            ? '<div style="min-height:28px;"><br></div>'
+            : `<div style="min-height:28px;">${escapeText(line)}</div>`,
+        )
+        .join('');
+      const firstPage = fresh.pages?.[0];
+      const populated: SelfNoteDocument = {
+        ...fresh,
+        content: text,
+        pages: firstPage
+          ? [
+              {
+                ...firstPage,
+                blocks: [
+                  {
+                    id: firstPage.blocks[0]?.id || makeNoteId('pr'),
+                    type: 'prose',
+                    html: lineDivs,
+                  },
+                ],
+              },
+            ]
+          : fresh.pages,
+      };
+      const { note, queue } = await saveSelfNoteLocallyAndQueue(populated);
+      setSelfNotes((prev) => [note, ...prev.filter((n) => n.id !== note.id)]);
+      setPendingSyncCount(queue.length);
+      setActiveSelfNoteId(note.id);
+      navigateScreen('self-notes');
+    },
+    [navigateScreen, t.editor.untitled],
+  );
+
+  const handleExportSelfNotes = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const activeNotes = selfNotes.filter((n) => !n.isTrashed);
+    const payload = JSON.stringify(
+      {
+        brand: 'Advice Coaching Classes',
+        exportedAt: new Date().toISOString(),
+        notes: activeNotes,
+      },
+      null,
+      2,
+    );
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `advice-coaching-self-notes-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [selfNotes]);
 
   const handleOpenSelfNote = useCallback(
     async (noteId?: string) => {
@@ -496,6 +577,8 @@ export default function App() {
             }}
             t={t}
             language={settings.language}
+            theme={settings.theme}
+            onChangeTheme={(theme) => updateSettings({ theme })}
             student={studentProfile}
             onOpenProfileModal={() => setIsProfileModalOpen(true)}
             isOnline={isOnline}
@@ -528,14 +611,6 @@ export default function App() {
               <AboutScreen siteData={siteData} t={t} />
             )}
 
-            {activeScreen === 'video' && (
-              <VideoScreen siteData={siteData} t={t} isOnline={isOnline} />
-            )}
-
-            {activeScreen === 'pdf' && (
-              <PdfScreen siteData={siteData} t={t} isOnline={isOnline} />
-            )}
-
             {activeScreen === 'notes' && (
               <NotesScreen
                 siteData={siteData}
@@ -545,6 +620,9 @@ export default function App() {
                 onOpenSelfNote={(id) => void handleOpenSelfNote(id)}
                 onReadSelfNote={(id) => handleReadSelfNote(id)}
                 onCreateNewSelfNote={() => void handleCreateSelfNote()}
+                onCreateSelfNoteWithText={(title, text) =>
+                  void handleCreateSelfNoteWithText(title, text)
+                }
                 onToggleFavoriteNote={(id) => void handleToggleFavoriteNote(id)}
                 onRenameSelfNote={(id, title) => void handleRenameSelfNote(id, title)}
                 onDuplicateSelfNote={(id) => void handleDuplicateSelfNote(id)}
@@ -617,6 +695,13 @@ export default function App() {
                 pendingSyncCount={pendingSyncCount}
                 syncError={syncError}
                 onSyncPendingNow={() => void syncPendingNotes()}
+                selfNotesCount={selfNotes.filter((n) => !n.isTrashed).length}
+                onOpenSelfNotesLibrary={() => {
+                  setNotesInitialSubView('mynotes');
+                  navigateScreen('notes');
+                }}
+                onCreateNewSelfNote={() => void handleCreateSelfNote()}
+                onExportSelfNotes={handleExportSelfNotes}
                 isAdminUnlocked={isAdminUnlocked}
                 onOpenAdmin={(tab) => openAdminTab(tab || 'dashboard')}
               />
@@ -645,6 +730,15 @@ export default function App() {
             onSiteUpdated={loadSiteData}
             onAdminSessionChange={setIsAdminUnlocked}
           />
+
+          {isResumeSplashVisible ? (
+            <StudentLoginWelcomeFlow
+              key="resume-splash"
+              mode="resume"
+              isHindi={settings.language === 'hi'}
+              onComplete={() => setIsResumeSplashVisible(false)}
+            />
+          ) : null}
         </>
       )}
     </MotionConfig>

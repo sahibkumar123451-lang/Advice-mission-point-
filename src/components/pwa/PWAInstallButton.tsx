@@ -218,7 +218,14 @@ export function PWAInstallButton({
         ) : (
           <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         )}
-        <span>{isHindi ? 'ऐप इंस्टॉल' : 'Install App'}</span>
+        {variant === 'header' ? (
+          <>
+            <span className="sm:hidden">{isHindi ? 'इंस्टॉल' : 'Install'}</span>
+            <span className="hidden sm:inline">{isHindi ? 'ऐप इंस्टॉल' : 'Install App'}</span>
+          </>
+        ) : (
+          <span>{isHindi ? 'ऐप इंस्टॉल' : 'Install App'}</span>
+        )}
       </motion.button>
 
       {typeof document !== 'undefined' ? createPortal(modalMarkup, document.body) : modalMarkup}

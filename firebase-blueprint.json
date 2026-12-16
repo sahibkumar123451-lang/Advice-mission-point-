@@ -213,6 +213,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["seoTitle", "updatedAt"]
+    },
+    "StudentDirectoryProfile": {
+      "title": "StudentDirectoryProfile",
+      "description": "Student profile directory entry storing student ID, full name, class level (Class 6 to Class 12), avatar, and optional photo without PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "classLevel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "avatarId": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoUrl": { "type": "string", "maxLength": 800000 },
+        "isActive": { "type": "boolean" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "name", "classLevel", "avatarId", "isActive", "schemaVersion", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -267,6 +285,10 @@
     "/appConfig/{configId}": {
       "schema": { "$ref": "#/entities/AppConfig" },
       "description": "Singleton SEO, Typing Assets links, and App info document ('main')."
+    },
+    "/studentProfiles/{studentDocId}": {
+      "schema": { "$ref": "#/entities/StudentDirectoryProfile" },
+      "description": "Student directory profiles created from Student Login / Profile edit for Admin Panel Students list."
     }
   }
 }

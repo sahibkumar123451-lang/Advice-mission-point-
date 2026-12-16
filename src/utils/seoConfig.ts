@@ -23,7 +23,7 @@ export function getSeoMetaForScreen(screen: AppScreen, isAdminOpen = false): Scr
       return {
         title: 'Advice Coaching Classes — Surendra Sir | Ramauli, Darbhanga',
         description:
-          'Advice Coaching Classes by Surendra Sir in Ramauli, Darbhanga, Bihar. Concept-driven coaching for Class 1 to Class 12, study notes, PDFs, and video classes.',
+          'Advice Coaching Classes by Surendra Sir in Ramauli, Darbhanga, Bihar. Concept-driven coaching for Class 6 to Class 12, study notes, PDFs, and video classes.',
         robots: PUBLIC_ROBOTS,
       };
     case 'notes-home':
@@ -37,7 +37,7 @@ export function getSeoMetaForScreen(screen: AppScreen, isAdminOpen = false): Scr
       return {
         title: 'PDF Study Material — Advice Coaching Classes | Surendra Sir',
         description:
-          'Download chapter-wise study PDFs prepared by Surendra Sir for Class 1 to Class 12 at Advice Coaching Classes, Darbhanga.',
+          'Download chapter-wise study PDFs prepared by Surendra Sir for Class 6 to Class 12 at Advice Coaching Classes, Darbhanga.',
         robots: PUBLIC_ROBOTS,
       };
     case 'photo-notes':

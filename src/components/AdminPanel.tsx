@@ -23,6 +23,7 @@ import {
   Shield,
   Trash2,
   Upload,
+  Users,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -73,7 +74,9 @@ import {
   deleteFeedbackFromCloud,
   deleteGalleryItemFromCloud,
   deleteLearningResourceFromCloud,
+  deleteStudentDirectoryProfileFromCloud,
   loadAllAdminSiteDataFromFirestore,
+  loadStudentDirectoryFromCloud,
   saveAppConfigToCloud,
   saveCoachingAndSocialsToCloud,
   saveDailyUpdateToCloud,
@@ -85,7 +88,12 @@ import {
   verifyAdminPasscodeInCloud,
 } from '../utils/firebaseClient';
 import { compressImageToDataUrl, readSmallPdfAsDataUrl } from '../utils/mediaHelpers';
+import { loadOfflineSiteSnapshot } from '../utils/offlineCache';
 import { DEFAULT_SITE_DATA } from '../utils/seedData';
+import {
+  loadLocalStudentDirectory,
+  mergeStudentDirectories,
+} from '../utils/studentProfile';
 import { ResilientImage } from './ResilientImage';
 import { AdminDailyUpdatesTab } from './admin/AdminDailyUpdatesTab';
 import { AdminDashboardTab, type AdminMainSection } from './admin/AdminDashboardTab';
@@ -93,9 +101,11 @@ import { AdminFeedbackTab } from './admin/AdminFeedbackTab';
 import { AdminPhotoDescriptionsTab } from './admin/AdminPhotoDescriptionsTab';
 import { AdminSecurityTab } from './admin/AdminSecurityTab';
 import { AdminSeoAppTab } from './admin/AdminSeoAppTab';
+import { AdminStudentsTab } from './admin/AdminStudentsTab';
 
 export type AdminTab =
   | 'dashboard'
+  | 'students'
   | 'updates'
   | 'hub'
   | 'gallery'
@@ -108,6 +118,7 @@ export type AdminTab =
 
 function resolveMainSection(tab: AdminTab): AdminMainSection {
   if (tab === 'dashboard') return 'dashboard';
+  if (tab === 'students') return 'students';
   if (tab === 'updates') return 'updates';
   if (tab === 'hub') return 'notes';
   if (tab === 'gallery' || tab === 'photos') return 'media';
@@ -119,6 +130,7 @@ function resolveMainSection(tab: AdminTab): AdminMainSection {
 
 const SECTION_DEFAULT_TAB: Record<AdminMainSection, AdminTab> = {
   dashboard: 'dashboard',
+  students: 'students',
   updates: 'updates',
   notes: 'hub',
   media: 'gallery',
@@ -170,6 +182,7 @@ export function AdminPanel({
   const [saving, setSaving] = useState(false);
   const [refreshingData, setRefreshingData] = useState(false);
   const [refreshingFeedbacks, setRefreshingFeedbacks] = useState(false);
+  const [refreshingStudents, setRefreshingStudents] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false,
@@ -284,6 +297,11 @@ export function AdminPanel({
   useEffect(() => {
     if (!isOpen || !adminProofHash || activeTab !== 'feedback') return;
     void refreshFeedbacksOnly();
+  }, [isOpen, adminProofHash, activeTab]);
+
+  useEffect(() => {
+    if (!isOpen || !adminProofHash || activeTab !== 'students') return;
+    void handleRefreshStudents();
   }, [isOpen, adminProofHash, activeTab]);
 
   useEffect(() => {
@@ -496,9 +514,22 @@ export function AdminPanel({
     setHasLocalPendingDraft(false);
   }
 
+  function createSeededAdminSnapshot(): SiteData {
+    const cached = loadOfflineSiteSnapshot();
+    const base: SiteData = cached
+      ? structuredClone(cached)
+      : structuredClone(DEFAULT_SITE_DATA);
+    base.students = mergeStudentDirectories(
+      base.students || [],
+      loadLocalStudentDirectory(),
+    );
+    return normalizeSiteBrandData(base);
+  }
+
   async function fetchAdminData() {
     setRefreshingData(true);
-    let data: SiteData = structuredClone(DEFAULT_SITE_DATA);
+    let data: SiteData = createSeededAdminSnapshot();
+    setAdminData((prev) => prev || data);
     try {
       const cloudData = await loadAllAdminSiteDataFromFirestore();
       const hasCloud = Boolean(
@@ -509,7 +540,8 @@ export function AdminPanel({
           (cloudData.gallery && cloudData.gallery.length > 0) ||
           (cloudData.learningHub && cloudData.learningHub.length > 0) ||
           (cloudData.dailyUpdates && cloudData.dailyUpdates.length > 0) ||
-          (cloudData.feedbacks && cloudData.feedbacks.length > 0),
+          (cloudData.feedbacks && cloudData.feedbacks.length > 0) ||
+          (cloudData.students && cloudData.students.length > 0),
       );
       if (hasCloud) {
         data = mergeSiteDataPreserveExisting(data, cloudData);
@@ -526,8 +558,15 @@ export function AdminPanel({
           data.feedbacks = cloudData.feedbacks;
         }
       }
+      data.students = mergeStudentDirectories(
+        cloudData.students || [],
+        loadLocalStudentDirectory(),
+      );
     } catch {
-      // Keep default/offline structure if Firestore isn't populated yet
+      data.students = mergeStudentDirectories(
+        data.students || [],
+        loadLocalStudentDirectory(),
+      );
     } finally {
       setRefreshingData(false);
     }
@@ -651,7 +690,15 @@ export function AdminPanel({
     try {
       const res = await verifyAdminPasscodeInCloud(passcode);
       if (res.ok && res.proofHash) {
+        const seeded = createSeededAdminSnapshot();
         setAdminProofHash(res.proofHash);
+        setAdminData(seeded);
+        setCoachingForm(seeded.coaching);
+        setFeaturesText((seeded.coaching.features || []).join('\n'));
+        setSocialForm(seeded.socialLinks);
+        setTeacherForm(seeded.teacher);
+        setSkillsText(seeded.teacher.skills.join('\n'));
+        setSubjectsText(seeded.teacher.subjectsTaught.join(', '));
         setPasscode('');
         await fetchAdminData();
         return;
@@ -903,6 +950,49 @@ export function AdminPanel({
     } catch (err) {
       surfaceFirebaseOrNetworkError(err, () => handleDeleteFeedback(id));
     }
+  }
+
+  async function handleRefreshStudents() {
+    setRefreshingStudents(true);
+    try {
+      const studentsList = await loadStudentDirectoryFromCloud();
+      const merged = mergeStudentDirectories(studentsList, loadLocalStudentDirectory());
+      setAdminData((prev) => {
+        const base = prev || createSeededAdminSnapshot();
+        return {
+          ...base,
+          students: merged,
+        };
+      });
+    } finally {
+      setRefreshingStudents(false);
+    }
+  }
+
+  function handleRequestDeleteStudent(id: string, name: string) {
+    if (!adminProofHash) return;
+    setPendingConfirm({
+      title: 'Remove Student Record?',
+      description: `Remove "${name}" from the Students Directory?`,
+      confirmLabel: 'Remove Student',
+      onConfirm: async () => {
+        clearErrorBanner();
+        try {
+          await deleteStudentDirectoryProfileFromCloud(id, adminProofHash);
+          setAdminData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  students: (prev.students || []).filter((s) => s.id !== id),
+                }
+              : prev,
+          );
+          setStatusMessage(`Removed "${name}" from Students Directory.`);
+        } catch (err) {
+          surfaceFirebaseOrNetworkError(err);
+        }
+      },
+    });
   }
 
   // Unified Photo Descriptions Tab Handlers
@@ -1823,6 +1913,12 @@ export function AdminPanel({
               count?: number;
             }> = [
               { section: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+              {
+                section: 'students',
+                label: 'Students',
+                icon: Users,
+                count: adminData?.students?.length || 0,
+              },
               {
                 section: 'updates',
                 label: 'Daily Updates',
@@ -4129,6 +4225,16 @@ export function AdminPanel({
                     setStatusMessage(null);
                     setErrorMessage(msg);
                   }}
+                />
+              )}
+
+              {/* Students Directory */}
+              {activeTab === 'students' && adminProofHash && (
+                <AdminStudentsTab
+                  students={adminData?.students || []}
+                  refreshing={refreshingStudents}
+                  onRefreshStudents={handleRefreshStudents}
+                  onDeleteStudent={handleRequestDeleteStudent}
                 />
               )}
 

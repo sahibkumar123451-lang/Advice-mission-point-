@@ -83,7 +83,7 @@ service cloud.firestore {
     }
 
     function hasDeleteTicket(colName, docId) {
-      return colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings'] &&
+      return colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles'] &&
         existsAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)) &&
         getAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)).data.createdAt == request.time &&
         getAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)).data.proofHash == effectiveAdminPassHash();
@@ -307,6 +307,22 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidStudentProfile(data, studentDocId) {
+      return data.keys().hasAll(['id', 'studentId', 'name', 'classLevel', 'avatarId', 'isActive', 'schemaVersion', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'studentId', 'name', 'classLevel', 'avatarId', 'photoUrl', 'isActive', 'schemaVersion', 'createdAt', 'updatedAt']) &&
+        isValidId(studentDocId) &&
+        data.id == studentDocId &&
+        data.studentId is string && data.studentId.size() >= 3 && data.studentId.size() <= 40 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.classLevel is string && data.classLevel.size() >= 2 && data.classLevel.size() <= 40 &&
+        data.avatarId is string && data.avatarId.size() >= 1 && data.avatarId.size() <= 60 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 800000)) &&
+        data.isActive is bool &&
+        data.schemaVersion is int && data.schemaVersion == 1 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /test/{testId} {
       allow get: if isValidId(testId) && testId == 'connection';
@@ -323,7 +339,7 @@ service cloud.firestore {
     match /adminDeleteTickets/{colName}/items/{docId} {
       allow get, list, delete: if false;
       allow create, update: if isValidId(docId) &&
-        colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings'] &&
+        colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles'] &&
         isValidAdminWriteAuth(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().proofHash == effectiveAdminPassHash();
@@ -502,6 +518,22 @@ service cloud.firestore {
       allow create: if isValidId(feedbackId) &&
         isValidFeedbackPrivateContact(incoming(), feedbackId) &&
         incoming().createdAt == request.time;
+    }
+
+    match /studentProfiles/{studentDocId} {
+      allow get: if isValidId(studentDocId) && (resource == null || existing().schemaVersion == 1 || isAdmin());
+      allow list: if (resource.data.schemaVersion == 1 && resource.data.isActive == true) || isBootstrappedAdmin();
+      allow create: if isValidId(studentDocId) &&
+        isValidStudentProfile(incoming(), studentDocId) &&
+        incoming().isActive == true &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(studentDocId) &&
+        isValidStudentProfile(incoming(), studentDocId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'classLevel', 'avatarId', 'photoUrl', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(studentDocId) && (isAdmin() || hasDeleteTicket('studentProfiles', studentDocId));
     }
   }
 }

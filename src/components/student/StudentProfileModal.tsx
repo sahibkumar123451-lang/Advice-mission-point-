@@ -12,6 +12,8 @@ import {
 import type { TranslationBundle } from '../../i18n/translations';
 import type { StudentProfile } from '../../types/coaching';
 import { CLASS_LEVEL_OPTIONS } from '../../utils/coachingLogic';
+import { saveStudentDirectoryProfileToCloud } from '../../utils/firebaseClient';
+import { compressImageToDataUrl } from '../../utils/mediaHelpers';
 import {
   AVATAR_PRESETS,
   loadStudentProfile,
@@ -59,15 +61,21 @@ export function StudentProfileModal({
 
   if (!isOpen) return null;
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
+    if (file.size > 4 * 1024 * 1024) {
       setError(
         isHindi
-          ? 'फोटो का आकार 2MB से कम होना चाहिए।'
-          : 'Profile photo must be under 2MB.',
+          ? 'फोटो का आकार 4MB से कम होना चाहिए।'
+          : 'Profile photo must be under 4MB.',
       );
+      return;
+    }
+    const compressed = await compressImageToDataUrl(file);
+    if (compressed) {
+      setPhotoUrl(compressed);
+      setError(null);
       return;
     }
     const reader = new FileReader();
@@ -99,6 +107,7 @@ export function StudentProfileModal({
       avatarId,
     });
     setProfileWelcomeDismissed(true);
+    void saveStudentDirectoryProfileToCloud(updated);
     onProfileUpdated(updated);
     onClose();
   };

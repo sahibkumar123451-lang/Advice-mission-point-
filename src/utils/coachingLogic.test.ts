@@ -173,8 +173,8 @@ const SAMPLE_HUB: LearningResource[] = [
 test('normalizeExternalUrl blocks unsafe schemes and prepends https', () => {
   assert.equal(normalizeExternalUrl('javascript:alert(1)'), '');
   assert.equal(normalizeExternalUrl('data:text/html,hi'), '');
-  assert.equal(normalizeExternalUrl('instagram.com/advicemission'), 'https://instagram.com/advicemission');
-  assert.equal(normalizeExternalUrl('https://youtube.com/@amp'), 'https://youtube.com/@amp');
+  assert.equal(normalizeExternalUrl('instagram.com/advicecoachingclasses'), 'https://instagram.com/advicecoachingclasses');
+  assert.equal(normalizeExternalUrl('https://youtube.com/@advicecoachingclasses'), 'https://youtube.com/@advicecoachingclasses');
 });
 
 test('normalizeWhatsAppUrl converts 10-digit Indian phone numbers and preserves wa.me links', () => {
@@ -753,7 +753,7 @@ test('replaceLegacyCoachingBrand and normalizeSiteBrandData convert Advice Missi
   assert.equal(normalized.coaching.name, 'Advice Coaching Classes');
   assert.equal(
     normalized.coaching.aboutDescription,
-    'Advice Coaching Classes & एडवाइस कोचिंग क्लासेस offers Class 1 to 12 guidance.',
+    'Advice Coaching Classes & एडवाइस कोचिंग क्लासेस offers Class 6 to 12 guidance.',
   );
   assert.equal(normalized.coaching.address, 'Ramauli, Advice Coaching Classes Campus');
   assert.equal(normalized.teacher.roleTitle, 'Founder — Advice Coaching Classes');

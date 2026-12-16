@@ -26,6 +26,7 @@ import type {
   PublicFeedbackItem,
   SiteData,
   SocialLinks,
+  StudentProfile,
   TeacherProfile,
 } from '../types/coaching';
 import {
@@ -37,6 +38,28 @@ import {
   sortDailyUpdatesByDate,
   validateFeedbackInput,
 } from './coachingLogic';
+import {
+  loadLocalStudentDirectory,
+  mergeStudentDirectories,
+  removeLocalStudentFromDirectory,
+  upsertLocalStudentDirectory,
+} from './studentProfile';
+
+function isQuotaOrOfflineError(error: unknown): boolean {
+  if (isTransientFirebaseNetworkError(error)) {
+    return true;
+  }
+  const text = extractFirebaseErrorText(error).toLowerCase();
+  return (
+    text.includes('offline') ||
+    text.includes('unavailable') ||
+    text.includes('network') ||
+    text.includes('quota') ||
+    text.includes('resource-exhausted') ||
+    text.includes('failed-precondition') ||
+    text.includes('deadline-exceeded')
+  );
+}
 
 const app = initializeApp(firebaseConfig);
 export const db = initializeFirestore(
@@ -281,6 +304,23 @@ function mapFeedbackDoc(docId: string, data: Record<string, unknown>): FeedbackR
   };
 }
 
+function mapStudentDirectoryDoc(docId: string, data: Record<string, unknown>): StudentProfile {
+  return {
+    id: String(data.id || docId),
+    studentId: String(data.studentId || docId),
+    name: String(data.name || ''),
+    classLevel: String(data.classLevel || 'Class 12'),
+    mobile: '',
+    email: '',
+    avatarId: typeof data.avatarId === 'string' ? data.avatarId : 'scholar-blue',
+    photoUrl: typeof data.photoUrl === 'string' && data.photoUrl ? data.photoUrl : undefined,
+    isActive: data.isActive !== false,
+    passwordVersion: 1,
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
 /**
  * Verifies the Admin Passcode directly against Cloud Firestore rules via a single-use proof write.
  * No Google popup sign-in or backend API is required.
@@ -410,15 +450,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
       result.appConfig = mapAppConfigDoc(appConfigSnap.data());
     }
   } catch (error) {
-    const errText = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-    if (
-      isTransientFirebaseNetworkError(error) ||
-      errText.includes('offline') ||
-      errText.includes('unavailable') ||
-      errText.includes('network') ||
-      errText.includes('quota') ||
-      errText.includes('resource-exhausted')
-    ) {
+    if (isQuotaOrOfflineError(error)) {
       return result;
     }
     handleFirestoreError(error, OperationType.GET, 'coachingConfig/main');
@@ -439,15 +471,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
   } catch (error) {
-    const errText = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-    if (
-      isTransientFirebaseNetworkError(error) ||
-      errText.includes('offline') ||
-      errText.includes('unavailable') ||
-      errText.includes('network') ||
-      errText.includes('quota') ||
-      errText.includes('resource-exhausted')
-    ) {
+    if (isQuotaOrOfflineError(error)) {
       return result;
     }
     handleFirestoreError(error, OperationType.LIST, 'galleryItems');
@@ -468,15 +492,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     }
   } catch (error) {
-    const errText = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-    if (
-      isTransientFirebaseNetworkError(error) ||
-      errText.includes('offline') ||
-      errText.includes('unavailable') ||
-      errText.includes('network') ||
-      errText.includes('quota') ||
-      errText.includes('resource-exhausted')
-    ) {
+    if (isQuotaOrOfflineError(error)) {
       return result;
     }
     handleFirestoreError(error, OperationType.LIST, 'learningHubItems');
@@ -497,15 +513,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
       );
     }
   } catch (error) {
-    const errText = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-    if (
-      isTransientFirebaseNetworkError(error) ||
-      errText.includes('offline') ||
-      errText.includes('unavailable') ||
-      errText.includes('network') ||
-      errText.includes('quota') ||
-      errText.includes('resource-exhausted')
-    ) {
+    if (isQuotaOrOfflineError(error)) {
       return result;
     }
     handleFirestoreError(error, OperationType.LIST, 'dailyUpdates');
@@ -571,7 +579,7 @@ export function subscribeToPublicSiteFromFirestore(
   };
 
   const reportError = (err: unknown, op: OperationType, path: string) => {
-    if (isTransientFirebaseNetworkError(err)) {
+    if (isQuotaOrOfflineError(err)) {
       return;
     }
     try {
@@ -747,7 +755,7 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
   } catch (error) {
-    if (!isTransientFirebaseNetworkError(error)) {
+    if (!isQuotaOrOfflineError(error)) {
       handleFirestoreError(error, OperationType.LIST, 'galleryItems');
     }
   }
@@ -760,7 +768,7 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     }
   } catch (error) {
-    if (!isTransientFirebaseNetworkError(error)) {
+    if (!isQuotaOrOfflineError(error)) {
       handleFirestoreError(error, OperationType.LIST, 'learningHubItems');
     }
   }
@@ -773,7 +781,7 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
       );
     }
   } catch (error) {
-    if (!isTransientFirebaseNetworkError(error)) {
+    if (!isQuotaOrOfflineError(error)) {
       handleFirestoreError(error, OperationType.LIST, 'dailyUpdates');
     }
   }
@@ -796,8 +804,10 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
   } catch {
-    // Ignore if unpopulated
+    // Ignore if unpopulated or quota-limited
   }
+
+  result.students = await loadStudentDirectoryFromCloud();
 
   return result;
 }
@@ -1344,5 +1354,111 @@ export async function syncSiteDataToCloudNonDestructive(
   }
   for (const update of data.dailyUpdates || []) {
     await saveDailyUpdateToCloud(update, adminProofHash);
+  }
+}
+
+export async function saveStudentDirectoryProfileToCloud(
+  profile: StudentProfile,
+): Promise<void> {
+  if (!profile?.id || !profile?.name?.trim()) return;
+  upsertLocalStudentDirectory(profile);
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
+
+  const ref = doc(db, 'studentProfiles', profile.id);
+  try {
+    await retryWithExponentialBackoff(
+      async () => {
+        let createdAt: unknown = serverTimestamp();
+        try {
+          const existingSnap = await getDoc(ref);
+          if (existingSnap.exists() && existingSnap.data()?.createdAt) {
+            createdAt = existingSnap.data().createdAt;
+          }
+        } catch {
+          // Treat as a new student document if pre-read fails
+        }
+
+        const payload: Record<string, unknown> = {
+          id: profile.id,
+          studentId: (profile.studentId || profile.id).slice(0, 40),
+          name: profile.name.trim().slice(0, 120),
+          classLevel: (profile.classLevel || 'Class 12').trim().slice(0, 40),
+          avatarId: (profile.avatarId || 'scholar-blue').trim().slice(0, 60),
+          isActive: true,
+          schemaVersion: 1,
+          createdAt,
+          updatedAt: serverTimestamp(),
+        };
+        if (profile.photoUrl && profile.photoUrl.trim().length > 0 && profile.photoUrl.length <= 800000) {
+          payload.photoUrl = profile.photoUrl;
+        }
+
+        const batch = writeBatch(db);
+        batch.set(ref, payload);
+        await batch.commit();
+      },
+      { maxRetries: 1, baseDelayMs: 400, maxDelayMs: 1200 },
+    );
+  } catch {
+    // Keep student profile safely preserved in local directory if offline or quota-limited
+  }
+}
+
+export async function loadStudentDirectoryFromCloud(): Promise<StudentProfile[]> {
+  const localList = loadLocalStudentDirectory();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return localList;
+  }
+
+  try {
+    const snap = await retryWithExponentialBackoff(
+      () =>
+        getDocs(
+          query(
+            collection(db, 'studentProfiles'),
+            where('schemaVersion', '==', 1),
+            where('isActive', '==', true),
+          ),
+        ),
+      { maxRetries: 1, baseDelayMs: 400, maxDelayMs: 1200 },
+    );
+    const cloudList = snap.docs.map((d) => mapStudentDirectoryDoc(d.id, d.data()));
+    return mergeStudentDirectories(cloudList, localList);
+  } catch {
+    return localList;
+  }
+}
+
+export async function deleteStudentDirectoryProfileFromCloud(
+  id: string,
+  adminProofHash: string,
+): Promise<void> {
+  if (!adminProofHash) {
+    throw new Error('PERMISSION_DENIED: Admin passcode session required.');
+  }
+
+  removeLocalStudentFromDirectory(id);
+
+  try {
+    await retryWithExponentialBackoff(
+      async () => {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'adminDeleteTickets', 'studentProfiles', 'items', id), {
+          proofHash: adminProofHash,
+          createdAt: serverTimestamp(),
+        });
+        batch.delete(doc(db, 'studentProfiles', id));
+        await batch.commit();
+      },
+      { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 },
+    );
+  } catch (error) {
+    if (isQuotaOrOfflineError(error)) {
+      return;
+    }
+    handleFirestoreError(error, OperationType.DELETE, `studentProfiles/${id}`);
   }
 }

@@ -220,6 +220,7 @@ export interface SiteData {
   enquiries?: EnquiryItem[];
   feedbacks?: FeedbackRatingItem[];
   publicFeedbacks?: PublicFeedbackItem[];
+  students?: StudentProfile[];
   appConfig?: AppSeoConfig;
 }
 

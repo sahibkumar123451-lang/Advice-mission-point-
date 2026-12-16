@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ArrowRight, Check, ChevronDown, GraduationCap, User } from 'lucide-react';
 import type { StudentProfile } from '../../types/coaching';
 import { CLASS_LEVEL_OPTIONS } from '../../utils/coachingLogic';
+import { saveStudentDirectoryProfileToCloud } from '../../utils/firebaseClient';
 import {
   isProfileWelcomeDismissed,
   loadStudentProfile,
@@ -15,6 +16,7 @@ import {
 
 interface StudentLoginWelcomeFlowProps {
   isHindi: boolean;
+  mode?: 'initial' | 'resume';
   onComplete: (profile: StudentProfile | null) => void;
 }
 
@@ -23,6 +25,7 @@ const NAME_VALIDATION_DELAY_MS = 1000;
 
 export function StudentLoginWelcomeFlow({
   isHindi,
+  mode = 'initial',
   onComplete,
 }: StudentLoginWelcomeFlowProps) {
   const [phase, setPhase] = useState<'loading' | 'login'>('loading');
@@ -37,12 +40,16 @@ export function StudentLoginWelcomeFlow({
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
-  // 1. Play ~2 second Navy Blue opening animation on EVERY app open, then enter Home or Student Login
+  // 1. Play ~2 second Navy Blue opening animation on EVERY app open/resume, then enter active screen or Student Login
   useEffect(() => {
     if (phase !== 'loading') return;
 
     const finishLoading = () => {
       const existing = loadStudentProfile();
+      if (mode === 'resume') {
+        onCompleteRef.current(existing);
+        return;
+      }
       const target = resolvePostLoadingTarget(existing, isProfileWelcomeDismissed());
       if (target === 'home') {
         onCompleteRef.current(existing);
@@ -89,7 +96,7 @@ export function StudentLoginWelcomeFlow({
       window.cancelAnimationFrame(frameId);
       if (transitionTimer) window.clearTimeout(transitionTimer);
     };
-  }, [phase]);
+  }, [mode, phase]);
 
   // 2. Smart Name Validation (~1 second after student stops typing)
   useEffect(() => {
@@ -124,6 +131,7 @@ export function StudentLoginWelcomeFlow({
       avatarId: 'scholar-blue',
     });
     setProfileWelcomeDismissed(true);
+    void saveStudentDirectoryProfileToCloud(saved);
     onCompleteRef.current(saved);
   };
 

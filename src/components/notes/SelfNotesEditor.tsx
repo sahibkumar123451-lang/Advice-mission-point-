@@ -20,11 +20,13 @@ import {
   Palette,
   Redo2,
   Save,
+  ScanText,
   Underline,
   Undo2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { NoteOcrModal } from './NoteOcrModal';
 import type { TranslationBundle } from '../../i18n/translations';
 import {
   autoFormatLiveDateToken,
@@ -545,6 +547,7 @@ export function SelfNotesEditor({
 
   // Starts at true A4 size (100% / 1.0) so page is never shrunk automatically
   const [zoom, setZoom] = useState(1);
+  const [isOcrOpen, setIsOcrOpen] = useState(false);
   const zoomRef = useRef(1);
   zoomRef.current = zoom;
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -1589,6 +1592,25 @@ export function SelfNotesEditor({
           )}
         </div>
 
+        {/* OCR Photo-to-Text Scanner */}
+        <button
+          type="button"
+          onClick={() => {
+            triggerBtnFlash('ocr');
+            setIsOcrOpen(true);
+          }}
+          title="Scan Photo to Text (OCR)"
+          aria-label="Scan Photo OCR"
+          className={`h-7 px-2 inline-flex items-center gap-1 rounded-lg border text-xs font-semibold shrink-0 cursor-pointer active:scale-95 transition-all ${
+            activeFlashBtn === 'ocr' || isOcrOpen
+              ? 'bg-sky-50 border-sky-500 text-sky-700 ring-1 ring-sky-300'
+              : 'bg-white border-slate-200 text-sky-700 hover:bg-slate-50'
+          }`}
+        >
+          <ScanText className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">OCR</span>
+        </button>
+
         {/* Zoom Cluster: Fit | - | % | + */}
         <div className="inline-flex items-center rounded-lg bg-white border border-slate-200 h-7 overflow-hidden shrink-0 ml-auto">
           <button
@@ -1808,6 +1830,45 @@ export function SelfNotesEditor({
           </div>
         </div>
       </div>
+
+      <NoteOcrModal
+        isOpen={isOcrOpen}
+        mode="insert"
+        onClose={() => setIsOcrOpen(false)}
+        onApplyText={(ocrText) => {
+          const flushed = flushLiveProseIntoRef();
+          const currentPage = flushed.pages[0] || createBlankPage('plain');
+          const targetId =
+            activeProseBlockIdRef.current ||
+            currentPage.blocks.find((b) => b.type === 'prose')?.id ||
+            '';
+          const currentLh = getLineHeightForStyle(currentPage.pageStyle);
+          const insertedHtml = plainTextToLineDivs(ocrText, currentLh);
+
+          const nextPages: NotePageData[] = [
+            {
+              ...currentPage,
+              blocks: currentPage.blocks.map((b) => {
+                if (b.id !== targetId || b.type !== 'prose') return b;
+                const existingPlain = b.html
+                  .replace(/<[^>]+>/g, '')
+                  .replace(/&nbsp;/g, ' ')
+                  .trim();
+                const mergedHtml = existingPlain
+                  ? `${b.html}${insertedHtml}`
+                  : `${insertedHtml}${getDefaultEmptyProseHtml(currentLh, 4)}`;
+                return { ...b, html: mergedHtml };
+              }),
+            },
+          ];
+
+          commitSnapshot(
+            { ...flushed, pages: nextPages },
+            { pushUndo: true, bumpSyncEpoch: true },
+          );
+          setIsOcrOpen(false);
+        }}
+      />
     </div>
   );
 }

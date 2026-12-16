@@ -12,12 +12,14 @@ import {
   Sparkles,
   Star,
   UserCheck,
+  Users,
 } from 'lucide-react';
 import type { SiteData } from '../../types/coaching';
 import { formatDisplayDate } from '../../utils/coachingLogic';
 
 export type AdminMainSection =
   | 'dashboard'
+  | 'students'
   | 'updates'
   | 'notes'
   | 'media'
@@ -45,6 +47,7 @@ export function AdminDashboardTab({
   const gallery = siteData?.gallery || [];
   const dailyUpdates = siteData?.dailyUpdates || [];
   const feedbacks = siteData?.feedbacks || [];
+  const students = siteData?.students || [];
 
   const publishedNotesCount = learningHub.filter((item) => item.published).length;
   const publishedMediaCount = gallery.filter((item) => item.published).length;
@@ -82,7 +85,22 @@ export function AdminDashboardTab({
       </div>
 
       {/* Live Content KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <button
+          type="button"
+          onClick={() => onNavigateSection('students')}
+          className="text-left p-4 rounded-xl bg-[#0D2038] border border-cyan-500/30 hover:border-cyan-400/70 transition-colors space-y-1.5 cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Students</span>
+            <Users className="w-4 h-4 text-cyan-400" />
+          </div>
+          <p className="text-2xl font-bold text-white tabular-nums">{students.length}</p>
+          <p className="text-[11px] text-cyan-300">
+            Classes 6th–12th
+          </p>
+        </button>
+
         <button
           type="button"
           onClick={() => onNavigateSection('notes')}
@@ -131,7 +149,7 @@ export function AdminDashboardTab({
         <button
           type="button"
           onClick={() => onNavigateSection('feedback')}
-          className="text-left p-4 rounded-xl bg-[#0D2038] border border-sky-500/20 hover:border-sky-400/60 transition-colors space-y-1.5 cursor-pointer"
+          className="text-left p-4 rounded-xl bg-[#0D2038] border border-sky-500/20 hover:border-sky-400/60 transition-colors space-y-1.5 cursor-pointer col-span-2 lg:col-span-1"
         >
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span>Feedback &amp; Ratings</span>
@@ -157,6 +175,18 @@ export function AdminDashboardTab({
             Quick Management Actions
           </h4>
           <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => onNavigateSection('students')}
+              className="p-3 rounded-lg bg-[#071426] border border-cyan-500/25 hover:border-cyan-400 text-left cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between text-xs font-semibold text-white">
+                <span>Students List</span>
+                <Users className="w-3.5 h-3.5 text-cyan-400" />
+              </div>
+              <p className="text-[11px] text-slate-400">{students.length} enrolled profiles</p>
+            </button>
+
             <button
               type="button"
               onClick={() => onNavigateSection('updates')}
