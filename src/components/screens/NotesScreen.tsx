@@ -204,30 +204,6 @@ export function NotesScreen({
                 <p className="text-xs text-[var(--acc-muted)]">Open digital notebook to write new copy</p>
               </div>
             </button>
-
-            {/* Scan Photo to Notes (OCR) */}
-            <button
-              type="button"
-              onClick={() => openOcrModal()}
-              className="sm:col-span-2 p-6 rounded-3xl border border-sky-400/35 bg-gradient-to-r from-[var(--acc-card)] to-sky-950/30 hover:border-cyan-400/70 text-left transition-all cursor-pointer shadow-lg flex items-center justify-between gap-4 group"
-            >
-              <div className="flex items-center gap-5">
-                <div className="w-14 h-14 rounded-2xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0 group-hover:scale-110 transition-transform">
-                  <ScanText className="w-7 h-7" />
-                </div>
-                <div className="space-y-1">
-                  <h2 className="font-display text-lg font-bold text-[var(--acc-text)]">
-                    Scan Photo (OCR)
-                  </h2>
-                  <p className="text-xs text-[var(--acc-muted)]">
-                    Capture or upload textbook/board photo and convert text directly into Self Notes
-                  </p>
-                </div>
-              </div>
-              <span className="hidden sm:inline-flex items-center px-3.5 py-2 rounded-xl bg-sky-500/20 border border-sky-400/40 text-xs font-semibold text-sky-300 shrink-0">
-                Open OCR
-              </span>
-            </button>
           </div>
         )}
 

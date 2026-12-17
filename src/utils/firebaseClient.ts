@@ -35,6 +35,7 @@ import {
   hashNormalizedEmail,
   isTransientFirebaseNetworkError,
   retryWithExponentialBackoff,
+  setStoredAdminPassHash,
   sortDailyUpdatesByDate,
   validateFeedbackInput,
 } from './coachingLogic';
@@ -403,6 +404,7 @@ export async function changeAdminPasscodeInCloud(
       baseDelayMs: 450,
       maxDelayMs: 1800,
     });
+    setStoredAdminPassHash(newProofHash);
     return { ok: true, newProofHash };
   } catch (error) {
     const text = extractFirebaseErrorText(error).toLowerCase();

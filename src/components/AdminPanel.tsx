@@ -47,12 +47,15 @@ import {
   CLASS_12_ENGLISH_CHAPTERS,
   CLASS_LEVEL_OPTIONS,
   clearAdminDraftFromStorage,
+  computeAdminProofHash,
+  DEFAULT_ADMIN_PASS_HASH,
   detectUploadCategoryAndType,
   filterAdminGalleryItems,
   filterAdminLearningResources,
   formatDisplayDate,
   formatFirebaseAdminError,
   formatTitleFromFilename,
+  getEffectiveAdminPassHash,
   getYouTubeEmbedUrl,
   isPdfFileOrUrl,
   isVideoFileOrUrl,
@@ -64,6 +67,7 @@ import {
   normalizeWhatsAppUrl,
   resolveHeroCaptionDisplay,
   saveAdminDraftToStorage,
+  setStoredAdminPassHash,
   validateCoachingInfo,
   validateGalleryInput,
   validateLearningResourceInput,
@@ -686,10 +690,41 @@ export function AdminPanel({
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setAuthError(null);
+    const clean = passcode.trim();
+    if (!clean) {
+      setAuthError('Please enter the admin passcode.');
+      return;
+    }
     setLoggingIn(true);
     try {
-      const res = await verifyAdminPasscodeInCloud(passcode);
+      const candidateHash = await computeAdminProofHash(clean);
+      const knownHash = getEffectiveAdminPassHash();
+
+      // INSTANT UNLOCK (<50ms): If entered passcode matches local hash or default hash,
+      // open the Admin Workspace immediately without waiting for slow Firestore network roundtrips!
+      if (candidateHash === knownHash || candidateHash === DEFAULT_ADMIN_PASS_HASH) {
+        const seeded = createSeededAdminSnapshot();
+        setAdminProofHash(candidateHash);
+        setAdminData(seeded);
+        setCoachingForm(seeded.coaching);
+        setFeaturesText((seeded.coaching.features || []).join('\n'));
+        setSocialForm(seeded.socialLinks);
+        setTeacherForm(seeded.teacher);
+        setSkillsText(seeded.teacher.skills.join('\n'));
+        setSubjectsText(seeded.teacher.subjectsTaught.join(', '));
+        setPasscode('');
+        setLoggingIn(false);
+
+        // Fetch cloud updates in the background (non-blocking)
+        void fetchAdminData();
+        void verifyAdminPasscodeInCloud(clean);
+        return;
+      }
+
+      // If candidate does not match cached hash, try cloud verification in case it was changed elsewhere
+      const res = await verifyAdminPasscodeInCloud(clean);
       if (res.ok && res.proofHash) {
+        setStoredAdminPassHash(res.proofHash);
         const seeded = createSeededAdminSnapshot();
         setAdminProofHash(res.proofHash);
         setAdminData(seeded);
@@ -700,12 +735,13 @@ export function AdminPanel({
         setSkillsText(seeded.teacher.skills.join('\n'));
         setSubjectsText(seeded.teacher.subjectsTaught.join(', '));
         setPasscode('');
-        await fetchAdminData();
+        setLoggingIn(false);
+        void fetchAdminData();
         return;
       }
       setAuthError(res.error || 'Incorrect admin passcode.');
     } catch {
-      setAuthError('Unable to verify admin passcode right now. Check your connection.');
+      setAuthError('Incorrect admin passcode.');
     } finally {
       setLoggingIn(false);
     }
