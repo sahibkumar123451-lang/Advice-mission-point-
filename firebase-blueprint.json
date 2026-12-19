@@ -231,6 +231,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "studentId", "name", "classLevel", "avatarId", "isActive", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "AssistantLearnedFact": {
+      "title": "AssistantLearnedFact",
+      "description": "Shared verified knowledge item explicitly saved by users via advice.ai.save so Advice AI learns across chats without PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "factText": { "type": "string", "minLength": 4, "maxLength": 600 },
+        "questionHint": { "type": "string", "maxLength": 240 },
+        "keywordsText": { "type": "string", "maxLength": 400 },
+        "active": { "type": "boolean" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "factText", "questionHint", "keywordsText", "active", "schemaVersion", "createdAt"]
     }
   },
   "firestore": {
@@ -289,6 +304,10 @@
     "/studentProfiles/{studentDocId}": {
       "schema": { "$ref": "#/entities/StudentDirectoryProfile" },
       "description": "Student directory profiles created from Student Login / Profile edit for Admin Panel Students list."
+    },
+    "/assistantLearnedFacts/{factId}": {
+      "schema": { "$ref": "#/entities/AssistantLearnedFact" },
+      "description": "Shared facts explicitly taught via advice.ai.save command for Advice AI cross-user memory."
     }
   }
 }

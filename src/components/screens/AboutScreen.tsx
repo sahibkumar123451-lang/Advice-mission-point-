@@ -24,6 +24,7 @@ import { ResilientImage } from '../ResilientImage';
 interface AboutScreenProps {
   siteData: SiteData;
   t: TranslationBundle;
+  onBack?: () => void;
 }
 
 type AboutSectionKey =
@@ -32,11 +33,12 @@ type AboutSectionKey =
   | 'teaching_approach'
   | 'why_choose_us'
   | 'meet_teacher'
+  | 'meet_developer'
   | 'our_motto'
   | 'contact_location'
   | null;
 
-export function AboutScreen({ siteData }: AboutScreenProps) {
+export function AboutScreen({ siteData, onBack }: AboutScreenProps) {
   const [activeSection, setActiveSection] = useState<AboutSectionKey>(null);
 
   const teacherPhoto = siteData.teacher.photoUrl?.trim() || '';
@@ -89,6 +91,13 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
       color: 'from-amber-600/20 to-amber-900/20 text-amber-400',
     },
     {
+      id: 'meet_developer' as AboutSectionKey,
+      title: 'About Developer',
+      subtitle: 'Hariom Kumar (First Student)',
+      icon: Award,
+      color: 'from-cyan-600/20 to-cyan-900/20 text-cyan-400',
+    },
+    {
       id: 'our_motto' as AboutSectionKey,
       title: 'Our Motto',
       subtitle: 'To Struggle, Take Success',
@@ -108,25 +117,28 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
     <div className="min-h-screen bg-[var(--acc-bg)] text-[var(--acc-text)] flex flex-col justify-between selection:bg-[#38BDF8]/30 pb-20">
       <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 space-y-6">
 
-        {/* DETAIL VIEW HEADER & BACK BUTTON */}
-        {activeSection !== null && (
-          <div className="flex items-center gap-3 pb-4 border-b border-[var(--acc-border)]">
-            <button
-              type="button"
-              onClick={() => setActiveSection(null)}
-              aria-label="Back to About menu"
-              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] border border-[var(--acc-border)] text-xs font-semibold text-[var(--acc-accent)] cursor-pointer transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
-            </button>
-            <span className="text-xs font-medium text-[var(--acc-muted)] uppercase tracking-wider">
-              About Section Details
-            </span>
-          </div>
-        )}
+        {/* ICON-ONLY BACK BUTTON HEADER (no "Back" text) */}
+        <div className="flex items-center gap-3 pb-3 border-b border-[var(--acc-border)]">
+          <button
+            type="button"
+            onClick={() => {
+              if (activeSection !== null) {
+                setActiveSection(null);
+              } else {
+                onBack?.();
+              }
+            }}
+            aria-label="पीछे जाएं"
+            className="w-10 h-10 rounded-full inline-flex items-center justify-center bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] border border-[var(--acc-border)] text-[var(--acc-accent)] cursor-pointer transition-colors shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <span className="font-display text-base sm:text-lg font-bold text-[var(--acc-text)] truncate">
+            {activeSection === null ? 'About' : cardsList.find((c) => c.id === activeSection)?.title || 'About'}
+          </span>
+        </div>
 
-        {/* 1. INITIAL SCREEN: EXACTLY 7 CLICKABLE CARDS */}
+        {/* 1. INITIAL SCREEN: CLICKABLE MENU CARDS WITH MOVING LIGHT STRIP */}
         {activeSection === null && (
           <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5">
             {cardsList.map((card) => {
@@ -136,18 +148,20 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
                   key={card.id || 'card'}
                   type="button"
                   onClick={() => setActiveSection(card.id)}
-                  className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] hover:border-[#38BDF8]/50 p-5 sm:p-6 text-left transition-all cursor-pointer shadow-lg flex flex-col justify-between gap-4 group"
+                  className="acc-card-beam rounded-2xl text-left transition-transform active:scale-[0.99] cursor-pointer shadow-lg group"
                 >
-                  <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${card.color} border border-[var(--acc-border)] flex items-center justify-center group-hover:scale-110 transition-transform`}>
-                    <Icon className="w-6 h-6" />
-                  </div>
-                  <div className="space-y-1">
-                    <h2 className="font-display text-base sm:text-lg font-bold text-[var(--acc-text)] group-hover:text-[var(--acc-accent)] transition-colors">
-                      {card.title}
-                    </h2>
-                    <p className="text-xs text-[var(--acc-muted)] line-clamp-1">
-                      {card.subtitle}
-                    </p>
+                  <div className="h-full rounded-[14.5px] bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] p-5 sm:p-6 flex flex-col justify-between gap-4 transition-colors">
+                    <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${card.color} border border-[var(--acc-border)] flex items-center justify-center group-hover:scale-110 transition-transform`}>
+                      <Icon className="w-6 h-6" />
+                    </div>
+                    <div className="space-y-1">
+                      <h2 className="font-display text-base sm:text-lg font-bold text-[var(--acc-text)] group-hover:text-[var(--acc-accent)] transition-colors">
+                        {card.title}
+                      </h2>
+                      <p className="text-xs text-[var(--acc-muted)] line-clamp-1">
+                        {card.subtitle}
+                      </p>
+                    </div>
                   </div>
                 </button>
               );
@@ -395,6 +409,84 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
           </div>
         )}
 
+        {/* CARD – ABOUT DEVELOPER DETAIL */}
+        {activeSection === 'meet_developer' && (
+          <div className="space-y-6 animate-fadeIn">
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                <Award className="w-3.5 h-3.5" />
+                <span>Website Developer &amp; First Student</span>
+              </div>
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--acc-text)]">
+                About Website Developer — Hariom Kumar
+              </h1>
+              <p className="text-sm sm:text-base leading-relaxed text-[var(--acc-muted)]">
+                यह आधिकारिक वेबसाइट व PWA एप्लिकेशन <strong className="text-white">हरिओम कुमार (Hariom Kumar)</strong> द्वारा डिज़ाइन और विकसित की गई है। वे सुरेंद्र सर के सबसे पहले छात्र (first student) हैं, जिन्होंने गुरु-शिष्य परंपरा और संस्थान के गौरव को आगे बढ़ाने के लिए इस संपूर्ण डिजिटल प्लेटफॉर्म का निर्माण किया है।
+              </p>
+            </div>
+
+            {/* Quick Fact Cards Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="p-4 rounded-2xl bg-[var(--acc-card)] border border-sky-500/25 space-y-1.5 shadow-md">
+                <span className="text-[11px] font-bold text-sky-400 uppercase tracking-wide">Identity &amp; Relation</span>
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)]">First Student</h3>
+                <p className="text-xs text-[var(--acc-muted)]">सुरेंद्र सर के सबसे पहले छात्र</p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[var(--acc-card)] border border-emerald-500/25 space-y-1.5 shadow-md">
+                <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wide">Matric Result</span>
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)]">387 Marks</h3>
+                <p className="text-xs text-[var(--acc-muted)]">कक्षा 10वीं बोर्ड परीक्षा (1st Div)</p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[var(--acc-card)] border border-amber-500/25 space-y-1.5 shadow-md">
+                <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wide">Current Class</span>
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)]">11th Commerce</h3>
+                <p className="text-xs text-[var(--acc-muted)]">बिहार बोर्ड (BSEB)</p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[var(--acc-card)] border border-purple-500/25 space-y-1.5 shadow-md">
+                <span className="text-[11px] font-bold text-purple-400 uppercase tracking-wide">Next Milestone</span>
+                <h3 className="font-display text-base font-bold text-[var(--acc-text)]">Board Feb 2028</h3>
+                <p className="text-xs text-[var(--acc-muted)]">2027 में 12वीं, Feb 2028 परीक्षा</p>
+              </div>
+            </div>
+
+            {/* Question-Answer Explanations */}
+            <div className="rounded-3xl border border-cyan-500/30 bg-[var(--acc-card)] p-6 sm:p-8 space-y-6 shadow-xl">
+              <div className="space-y-2">
+                <h2 className="font-display text-base sm:text-lg font-bold text-[var(--acc-text)] flex items-center gap-2">
+                  <UserCheck className="w-5 h-5 text-cyan-400 shrink-0" />
+                  <span>हरिओम कुमार कौन है और सुरेंद्र सर का कौन है?</span>
+                </h2>
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed pl-7">
+                  हरिओम कुमार (Hariom Kumar) Advice Coaching Classes (Advice Mission Point) की वेबसाइट के आधिकारिक निर्माता और डेवलपर हैं। सुरेंद्र सर के साथ उनका संबंध गुरु और शिष्य का है—वे सुरेंद्र सर के सबसे पहले छात्र (first student) हैं।
+                </p>
+              </div>
+
+              <div className="pt-4 border-t border-[var(--acc-border)] space-y-2">
+                <h2 className="font-display text-base sm:text-lg font-bold text-[var(--acc-text)] flex items-center gap-2">
+                  <GraduationCap className="w-5 h-5 text-teal-400 shrink-0" />
+                  <span>हरिओम कुमार क्या पढ़ाई कर रहा है?</span>
+                </h2>
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed pl-7">
+                  हरिओम कुमार वर्तमान में बिहार विद्यालय परीक्षा समिति (BSEB) से कक्षा 11वीं (Commerce stream) में पढ़ाई कर रहे हैं। उन्होंने अपनी मैट्रिक (10वीं) बोर्ड परीक्षा में 387 अंक (First Division) प्राप्त किए थे। वे वर्ष 2027 में कक्षा 12वीं में जाएंगे और फरवरी 2028 में अपनी 12वीं की बिहार बोर्ड परीक्षा देंगे।
+                </p>
+              </div>
+
+              <div className="pt-4 border-t border-[var(--acc-border)] space-y-2">
+                <h2 className="font-display text-base sm:text-lg font-bold text-[var(--acc-text)] flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-amber-400 shrink-0" />
+                  <span>Advice Coaching Classes PWA की खूबियाँ</span>
+                </h2>
+                <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed pl-7">
+                  हरिओम कुमार ने इस वेबसाइट में 100% ऑफ़लाइन PWA क्षमता, डिजिटल नोटबुक व सेल्फ नोट्स एडिटर, मोबाइल कैमरा OCR (फोटो से टेक्स्ट स्कैन), एडमिन मैनेजमेंट सिस्टम, डार्क/नेवी/लाइट थीम, और हाई-स्पीड परफॉर्मेंस को एकीकृत किया है।
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* CARD 6 – OUR MOTTO DETAIL */}
         {activeSection === 'our_motto' && (
           <div className="space-y-6 animate-fadeIn">
@@ -531,12 +623,15 @@ export function AboutScreen({ siteData }: AboutScreenProps) {
       </div>
 
       {/* Footer: Developed by Hariom Kumar */}
-      <footer className="mt-12 border-t border-[var(--acc-border)] bg-[var(--acc-footer)] py-6 text-center space-y-1.5">
+      <footer className="mt-12 border-t border-[var(--acc-border)] bg-[var(--acc-footer)] py-6 text-center space-y-2">
         <p className="font-display text-sm font-bold text-[var(--acc-text)] tracking-tight">
           Advice Coaching Classes
         </p>
         <p className="text-xs text-[var(--acc-muted)] font-medium">
-          Developed by <span className="text-[#38BDF8] font-semibold">Hariom Kumar</span>
+          Website Developed by <span className="text-[#38BDF8] font-bold">Hariom Kumar</span> (First Student of Surendra Sir · Class 11th Commerce, BSEB · 387 Marks in Matric)
+        </p>
+        <p className="text-[11px] text-slate-500">
+          Ramauli, Darbhanga, Bihar · Official Platform: advice-mission-point.vercel.app
         </p>
       </footer>
     </div>

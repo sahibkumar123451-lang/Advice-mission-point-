@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { CheckCircle2, Clock, Mail, MapPin, Phone, Star } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock, Mail, MapPin, Phone, Star } from 'lucide-react';
 import type { SiteData } from '../../types/coaching';
 import type { TranslationBundle } from '../../i18n/translations';
 import {
@@ -12,12 +12,14 @@ import { submitFeedbackToCloud } from '../../utils/firebaseClient';
 interface ContactScreenProps {
   siteData: SiteData;
   t: TranslationBundle;
+  onBack?: () => void;
   onFeedbackSound?: () => void;
 }
 
 export function ContactScreen({
   siteData,
   t,
+  onBack,
   onFeedbackSound,
 }: ContactScreenProps) {
   const [fullName, setFullName] = useState('');
@@ -80,18 +82,29 @@ export function ContactScreen({
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      <header className="space-y-2">
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F1E3D] dark:text-white">
-          {t.contact.title}
-        </h1>
-        <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400">
-          {t.contact.subtitle}
-        </p>
+      <header className="flex items-start gap-3">
+        <button
+          type="button"
+          onClick={() => onBack?.()}
+          aria-label="पीछे जाएं"
+          className="w-10 h-10 mt-0.5 rounded-full inline-flex items-center justify-center bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] border border-[var(--acc-border)] text-[var(--acc-accent)] cursor-pointer transition-colors shrink-0"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <div className="space-y-1 min-w-0">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F1E3D] dark:text-white">
+            {t.contact.title}
+          </h1>
+          <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400">
+            {t.contact.subtitle}
+          </p>
+        </div>
       </header>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-5 space-y-5">
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B162C] p-6 space-y-4">
+          <div className="acc-card-beam rounded-2xl shadow-lg">
+          <div className="rounded-[14.5px] bg-white dark:bg-[#0B162C] p-6 space-y-4">
             <div className="flex items-start gap-3">
               <MapPin className="w-5 h-5 text-[#0D9488] mt-0.5 shrink-0" aria-hidden="true" />
               <div>
@@ -163,8 +176,10 @@ export function ContactScreen({
               </a>
             </div>
           </div>
+          </div>
 
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B162C] p-6 space-y-3">
+          <div className="acc-card-beam rounded-2xl shadow-lg">
+          <div className="rounded-[14.5px] bg-white dark:bg-[#0B162C] p-6 space-y-3">
             <h2 className="font-display text-base font-bold text-[#0F1E3D] dark:text-white">
               {t.contact.socialsHeading}
             </h2>
@@ -211,10 +226,12 @@ export function ContactScreen({
               ) : null}
             </div>
           </div>
+          </div>
         </div>
 
         {/* Validated Feedback & Rating Form */}
-        <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B162C] p-6 sm:p-8">
+        <div className="lg:col-span-7 acc-card-beam rounded-2xl shadow-lg">
+        <div className="rounded-[14.5px] bg-white dark:bg-[#0B162C] p-6 sm:p-8">
           <h2 className="font-display text-xl font-bold text-[#0F1E3D] dark:text-white">
             {t.contact.feedbackHeading}
           </h2>
@@ -324,6 +341,7 @@ export function ContactScreen({
               </button>
             </div>
           </form>
+        </div>
         </div>
       </div>
     </div>

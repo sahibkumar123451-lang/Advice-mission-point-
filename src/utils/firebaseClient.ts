@@ -7,6 +7,7 @@ import {
   getDocFromServer,
   getDocs,
   initializeFirestore,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -1462,5 +1463,88 @@ export async function deleteStudentDirectoryProfileFromCloud(
       return;
     }
     handleFirestoreError(error, OperationType.DELETE, `studentProfiles/${id}`);
+  }
+}
+
+export interface CloudAssistantLearnedFact {
+  id: string;
+  factText: string;
+  questionHint: string;
+  keywordsText: string;
+  createdAt: string;
+}
+
+export async function saveAssistantLearnedFactToCloud(
+  fact: CloudAssistantLearnedFact,
+): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
+  const safeId = fact.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const safeText = fact.factText.trim().slice(0, 600);
+  if (!safeId || safeText.length < 4) return false;
+
+  const ref = doc(db, 'assistantLearnedFacts', safeId);
+  try {
+    await retryWithExponentialBackoff(
+      async () => {
+        const batch = writeBatch(db);
+        batch.set(ref, {
+          id: safeId,
+          factText: safeText,
+          questionHint: fact.questionHint.trim().slice(0, 240),
+          keywordsText: fact.keywordsText.trim().slice(0, 400),
+          active: true,
+          schemaVersion: 1,
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
+      },
+      { maxRetries: 1, baseDelayMs: 350, maxDelayMs: 1000 },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function loadAssistantLearnedFactsFromCloud(): Promise<CloudAssistantLearnedFact[]> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return [];
+  }
+  try {
+    const snap = await retryWithExponentialBackoff(
+      () =>
+        getDocs(
+          query(
+            collection(db, 'assistantLearnedFacts'),
+            where('schemaVersion', '==', 1),
+            where('active', '==', true),
+            limit(120),
+          ),
+        ),
+      { maxRetries: 1, baseDelayMs: 350, maxDelayMs: 1000 },
+    );
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        const ts = data.createdAt;
+        const createdIso =
+          ts && typeof ts.toDate === 'function'
+            ? (ts.toDate() as Date).toISOString()
+            : typeof ts === 'string'
+              ? ts
+              : new Date().toISOString();
+        return {
+          id: String(data.id || d.id),
+          factText: String(data.factText || '').trim(),
+          questionHint: String(data.questionHint || '').trim(),
+          keywordsText: String(data.keywordsText || '').trim(),
+          createdAt: createdIso,
+        };
+      })
+      .filter((f) => f.factText.length >= 4);
+  } catch {
+    return [];
   }
 }

@@ -83,7 +83,7 @@ service cloud.firestore {
     }
 
     function hasDeleteTicket(colName, docId) {
-      return colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles'] &&
+      return colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles', 'assistantLearnedFacts'] &&
         existsAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)) &&
         getAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)).data.createdAt == request.time &&
         getAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)).data.proofHash == effectiveAdminPassHash();
@@ -323,6 +323,19 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidAssistantLearnedFact(data, factId) {
+      return data.keys().hasAll(['id', 'factText', 'questionHint', 'keywordsText', 'active', 'schemaVersion', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'factText', 'questionHint', 'keywordsText', 'active', 'schemaVersion', 'createdAt']) &&
+        isValidId(factId) &&
+        data.id == factId &&
+        data.factText is string && data.factText.size() >= 4 && data.factText.size() <= 600 &&
+        data.questionHint is string && data.questionHint.size() <= 240 &&
+        data.keywordsText is string && data.keywordsText.size() <= 400 &&
+        data.active is bool &&
+        data.schemaVersion is int && data.schemaVersion == 1 &&
+        data.createdAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /test/{testId} {
       allow get: if isValidId(testId) && testId == 'connection';
@@ -339,7 +352,7 @@ service cloud.firestore {
     match /adminDeleteTickets/{colName}/items/{docId} {
       allow get, list, delete: if false;
       allow create, update: if isValidId(docId) &&
-        colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles'] &&
+        colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles', 'assistantLearnedFacts'] &&
         isValidAdminWriteAuth(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().proofHash == effectiveAdminPassHash();
@@ -534,6 +547,19 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'classLevel', 'avatarId', 'photoUrl', 'isActive', 'updatedAt']);
       allow delete: if isValidId(studentDocId) && (isAdmin() || hasDeleteTicket('studentProfiles', studentDocId));
+    }
+
+    match /assistantLearnedFacts/{factId} {
+      allow get: if isValidId(factId) && (
+        (existing().schemaVersion == 1 && existing().active == true) || isAdmin()
+      );
+      allow list: if (resource.data.schemaVersion == 1 && resource.data.active == true) || isBootstrappedAdmin();
+      allow create: if isValidId(factId) &&
+        isValidAssistantLearnedFact(incoming(), factId) &&
+        incoming().active == true &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(factId) && (isAdmin() || hasDeleteTicket('assistantLearnedFacts', factId));
     }
   }
 }

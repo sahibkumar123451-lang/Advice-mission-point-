@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   BookOpen,
+  Bot,
   Home,
   Info,
   Menu,
@@ -26,7 +27,8 @@ export type AppScreen =
   | 'settings'
   | 'self-notes'
   | 'note-reader'
-  | 'contact';
+  | 'contact'
+  | 'assistant';
 
 interface AppShellProps {
   activeScreen: AppScreen;
@@ -80,8 +82,9 @@ export function AppShell({
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--acc-bg)] text-[var(--acc-text)] transition-colors duration-200">
-      {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--acc-border)] bg-[var(--acc-bg)]/95 backdrop-blur-md">
+      {/* Header (Hidden on dedicated Assistant screen) */}
+      {activeScreen !== 'assistant' && (
+        <header className="sticky top-0 z-30 border-b border-[var(--acc-border)] bg-[var(--acc-bg)]/95 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-[56px] md:h-16 flex items-center justify-between gap-3 md:gap-8">
           {/* Zone 1: Brand lockup */}
           <button
@@ -258,11 +261,12 @@ export function AppShell({
           </div>
         ) : null}
       </header>
+      )}
 
       {/* Main Content */}
       <main
         className={`flex-1 w-full ${
-          activeScreen === 'self-notes' || activeScreen === 'note-reader'
+          activeScreen === 'self-notes' || activeScreen === 'note-reader' || activeScreen === 'assistant'
             ? ''
             : 'pb-20 md:pb-10'
         }`}
@@ -271,7 +275,7 @@ export function AppShell({
       </main>
 
       {/* Compact Mobile Thumb Navigation Bar (4 tabs: Home, Notes, About, Settings) */}
-      {activeScreen !== 'self-notes' && activeScreen !== 'note-reader' && (
+      {activeScreen !== 'self-notes' && activeScreen !== 'note-reader' && activeScreen !== 'assistant' && (
         <nav
           aria-label="Mobile navigation"
           className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-[var(--acc-bg)]/95 backdrop-blur-md border-t border-[var(--acc-border)] grid grid-cols-4"
@@ -348,6 +352,15 @@ export function AppShell({
               >
                 <PenLine className="w-4 h-4" aria-hidden="true" />
                 <span>{t.nav.selfNotes}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleMobileNav('assistant')}
+                className="col-span-2 flex items-center justify-center gap-2 h-11 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 text-white text-sm font-semibold cursor-pointer hover:opacity-95 transition-opacity"
+              >
+                <Bot className="w-4 h-4 text-sky-100" aria-hidden="true" />
+                <span>Advice Assistant</span>
               </button>
 
               <button

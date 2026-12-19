@@ -12,6 +12,8 @@ import { NotesScreen, type NotesSubView } from './components/screens/NotesScreen
 import { SettingsScreen } from './components/screens/SettingsScreen';
 import { StudentProfileModal } from './components/student/StudentProfileModal';
 import { StudentLoginWelcomeFlow } from './components/student/StudentLoginWelcomeFlow';
+import { AssistantScreen } from './components/screens/AssistantScreen';
+import { FloatingAdviceAIButton } from './components/assistant/FloatingAdviceAIButton';
 import { GreyMovingLineLoader } from './components/ui/MotionPrimitives';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { getTranslations } from './i18n/translations';
@@ -107,6 +109,9 @@ export default function App() {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
   const [activeScreen, setActiveScreen] = useState<AppScreen>('home');
+  const previousScreenRef = useRef<AppScreen>('home');
+  const screenHistoryRef = useRef<AppScreen[]>([]);
+  const [floatingAiDismissed, setFloatingAiDismissed] = useState(false);
   const [notesInitialSubView, setNotesInitialSubView] =
     useState<NotesSubView>('menu');
   const [selfNotes, setSelfNotes] = useState<SelfNoteDocument[]>([]);
@@ -171,7 +176,8 @@ export default function App() {
       adminOpen ||
       activeScreen === 'self-notes' ||
       activeScreen === 'note-reader' ||
-      activeScreen === 'settings';
+      activeScreen === 'settings' ||
+      activeScreen === 'assistant';
     upsertMetaTag(
       'name',
       'robots',
@@ -216,13 +222,31 @@ export default function App() {
       if (screen === 'notes') {
         setNotesInitialSubView('menu');
       }
-      setActiveScreen(screen);
+      setActiveScreen((prev) => {
+        if (prev !== screen) {
+          previousScreenRef.current = prev;
+          screenHistoryRef.current = [...screenHistoryRef.current.slice(-12), prev];
+        }
+        return screen;
+      });
       if (typeof window !== 'undefined') {
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     },
     [settings.soundEnabled],
   );
+
+  const navigateBack = useCallback(() => {
+    playSubtleFeedbackTone('tap', settings.soundEnabled);
+    const history = screenHistoryRef.current;
+    const prev = history.pop();
+    const target: AppScreen = prev && prev !== activeScreen ? prev : 'home';
+    previousScreenRef.current = target;
+    setActiveScreen(target);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [activeScreen, settings.soundEnabled]);
 
   // Direct Cloud Firestore live sync + local offline cache snapshot (zero backend API dependency)
   const loadSiteData = useCallback(async () => {
@@ -608,7 +632,7 @@ export default function App() {
             )}
 
             {activeScreen === 'about' && (
-              <AboutScreen siteData={siteData} t={t} />
+              <AboutScreen siteData={siteData} t={t} onBack={navigateBack} />
             )}
 
             {activeScreen === 'notes' && (
@@ -617,6 +641,7 @@ export default function App() {
                 selfNotes={selfNotes}
                 t={t}
                 initialSubView={notesInitialSubView}
+                onBack={navigateBack}
                 onOpenSelfNote={(id) => void handleOpenSelfNote(id)}
                 onReadSelfNote={(id) => handleReadSelfNote(id)}
                 onCreateNewSelfNote={() => void handleCreateSelfNote()}
@@ -676,6 +701,7 @@ export default function App() {
               <ContactScreen
                 siteData={siteData}
                 t={t}
+                onBack={navigateBack}
                 onFeedbackSound={() =>
                   playSubtleFeedbackTone('save', settings.soundEnabled)
                 }
@@ -689,6 +715,7 @@ export default function App() {
                 t={t}
                 siteData={siteData}
                 studentProfile={studentProfile}
+                onBack={navigateBack}
                 onOpenProfileModal={() => setIsProfileModalOpen(true)}
                 isOnline={isOnline}
                 isSyncing={isSyncingNotes}
@@ -704,6 +731,21 @@ export default function App() {
                 onExportSelfNotes={handleExportSelfNotes}
                 isAdminUnlocked={isAdminUnlocked}
                 onOpenAdmin={(tab) => openAdminTab(tab || 'dashboard')}
+              />
+            )}
+
+            {activeScreen === 'assistant' && (
+              <AssistantScreen
+                siteData={siteData}
+                onNavigate={(screen) => {
+                  if (screen === 'self-notes') {
+                    void handleOpenSelfNote();
+                  } else {
+                    navigateScreen(screen);
+                  }
+                }}
+                onBack={navigateBack}
+                onOpenProfileModal={() => setIsProfileModalOpen(true)}
               />
             )}
           </AppShell>
@@ -722,6 +764,17 @@ export default function App() {
           />
 
           <OfflineIndicator />
+
+          {!floatingAiDismissed &&
+            !adminOpen &&
+            activeScreen !== 'assistant' &&
+            activeScreen !== 'self-notes' &&
+            activeScreen !== 'note-reader' && (
+              <FloatingAdviceAIButton
+                onOpen={() => navigateScreen('assistant')}
+                onDismiss={() => setFloatingAiDismissed(true)}
+              />
+            )}
 
           <AdminPanel
             isOpen={adminOpen}

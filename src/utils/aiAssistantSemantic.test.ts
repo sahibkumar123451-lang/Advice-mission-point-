@@ -1,0 +1,288 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { cosineSimilarity, processAssistantQuery } from './aiAssistantSemantic';
+import {
+  detectLanguageRequest,
+  isOutOfDomainQuery,
+  matchGeneralKnowledge,
+  matchGreetingOrConversation,
+} from './chatbotKnowledgeBase';
+import {
+  buildLearnedFactRecord,
+  matchLearnedFact,
+  parseSaveCommand,
+} from './assistantMemory';
+import {
+  prepareTextForSpeech,
+  rankVoicesForLang,
+  splitTextIntoSpeechChunks,
+} from './assistantVoice';
+import { DEFAULT_SITE_DATA } from './seedData';
+
+describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
+  it('computes cosine similarity accurately', () => {
+    assert.equal(cosineSimilarity([1, 0, 0], [1, 0, 0]), 1);
+    assert.equal(cosineSimilarity([1, 0, 0], [0, 1, 0]), 0);
+    assert.equal(Math.round(cosineSimilarity([1, 2, 3], [2, 4, 6]) * 100) / 100, 1);
+  });
+
+  it('always replies in warm pure Hindi by default even when user asks in English', async () => {
+    const englishQuestions = [
+      'Who is Surendra Sir?',
+      'Which classes are taught here?',
+      'Where is Advice Coaching Classes located?',
+      'Who developed this website?',
+      'How do I open PDF notes?',
+    ];
+
+    for (const q of englishQuestions) {
+      const res = await processAssistantQuery(q, { siteData: DEFAULT_SITE_DATA });
+      assert.equal(res.responseLanguage, 'hi', `Expected Hindi default for "${q}"`);
+      assert.ok(/[\u0900-\u097F]/.test(res.text), `Expected Devanagari Hindi text for "${q}", got: ${res.text}`);
+      assert.ok(!/[A-Za-z]{2,}/.test(res.text), `Expected pure Hindi without English words for "${q}", got: ${res.text}`);
+    }
+  });
+
+  it('switches to English ONLY when explicitly requested and persists in context', async () => {
+    const cmd = detectLanguageRequest('Reply in English');
+    assert.equal(cmd.requested, 'en');
+    assert.equal(cmd.isCommandOnly, true);
+
+    const switchRes = await processAssistantQuery('Reply in English');
+    assert.equal(switchRes.responseLanguage, 'en');
+    assert.equal(switchRes.kind, 'language_switch');
+
+    // Follow-up in context remains English
+    const nextRes = await processAssistantQuery('सुरेंद्र सर कौन हैं?', {
+      siteData: DEFAULT_SITE_DATA,
+      context: { responseLanguage: 'en' },
+    });
+    assert.equal(nextRes.responseLanguage, 'en');
+    assert.ok(nextRes.text.includes('Surendra Sir'));
+    assert.ok(!/सुरेंद्र/.test(nextRes.text));
+
+    // Inline switch + question
+    const inline = await processAssistantQuery('Where is coaching located? Reply in English', {
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.equal(inline.responseLanguage, 'en');
+    assert.ok(inline.text.includes('Ramauli, Darbhanga'));
+
+    // Switch back to Hindi
+    const backHi = await processAssistantQuery('हिंदी में बताओ', {
+      context: { responseLanguage: 'en' },
+    });
+    assert.equal(backHi.responseLanguage, 'hi');
+    assert.ok(/[\u0900-\u097F]/.test(backHi.text));
+  });
+
+  it('handles unsupported language requests politely', async () => {
+    const res = await processAssistantQuery('Reply in French');
+    assert.equal(res.kind, 'language_switch');
+    assert.equal(res.responseLanguage, 'hi');
+    assert.ok(res.text.includes('हिंदी'));
+  });
+
+  it('gives warm, loving everyday conversation replies and never guesses Good Night by clock time', async () => {
+    const hello = matchGreetingOrConversation('Hello', 'hi');
+    assert.ok(hello && hello.includes('नमस्ते जी'));
+
+    const hi = matchGreetingOrConversation('Hi', 'hi');
+    assert.ok(hi && hi.includes('कैसे हैं आप'));
+
+    const gm = matchGreetingOrConversation('Good Morning', 'hi');
+    assert.ok(gm && gm.includes('सुप्रभात जी'));
+
+    const how = matchGreetingOrConversation('How are you?', 'hi');
+    assert.ok(how && how.includes('बिल्कुल ठीक'));
+
+    const dayRes = await processAssistantQuery('आज का दिन कैसा गया?');
+    assert.equal(dayRes.kind, 'chitchat');
+    assert.ok(dayRes.text.includes('बहुत अच्छा जा रहा है'));
+
+    const foodRes = await processAssistantQuery('खाना खाए?');
+    assert.equal(foodRes.kind, 'chitchat');
+    assert.ok(foodRes.text.includes('डिजिटल साथी'));
+
+    const makerRes = await processAssistantQuery('तुम्हें किसने बनाया?');
+    assert.equal(makerRes.kind, 'chitchat');
+    assert.ok(makerRes.text.includes('हरिओम कुमार'));
+
+    const hiRes = await processAssistantQuery('Hello');
+    assert.equal(hiRes.kind, 'chitchat');
+    assert.equal(hiRes.followUp, undefined);
+    assert.equal(hiRes.suggestedActions.length, 0);
+    assert.ok(!hiRes.text.includes('शुभ रात्रि') && !hiRes.text.includes('Good Night'));
+  });
+
+  it('answers general knowledge and basic math offline in warm pure Hindi', async () => {
+    assert.equal(isOutOfDomainQuery('भारत का प्रधानमंत्री कौन है?'), false);
+    assert.equal(isOutOfDomainQuery('Who is the Prime Minister of India?'), false);
+
+    const pm = await processAssistantQuery('भारत का प्रधानमंत्री कौन है?');
+    assert.ok(pm.text.includes('नरेन्द्र मोदी'));
+    assert.equal(pm.responseLanguage, 'hi');
+
+    const biharCap = matchGeneralKnowledge('बिहार की राजधानी क्या है?', 'hi');
+    assert.ok(biharCap && biharCap.includes('पटना'));
+
+    const pct = await processAssistantQuery('500 का 20%');
+    assert.ok(pct.text.includes('100'));
+
+    const sum = await processAssistantQuery('25 + 17');
+    assert.ok(sum.text.includes('42'));
+  });
+
+  it('supports self-learning via advice.ai.save (including voice variants) and cross-script recall', async () => {
+    // Parse exact & voice-typed variants
+    assert.equal(parseSaveCommand('advice.ai.save').isSaveCommand, true);
+    assert.equal(parseSaveCommand('advice.ay dot sev').isSaveCommand, true);
+    assert.equal(parseSaveCommand('advice ai save').isSaveCommand, true);
+    assert.equal(parseSaveCommand('इसे सेव करो').isSaveCommand, true);
+
+    const inlineCmd = parseSaveCommand('सुरेंद्र सर का घर रामौली में है advice.ai.save');
+    assert.equal(inlineCmd.isSaveCommand, true);
+    assert.equal(inlineCmd.inlineFact, 'सुरेंद्र सर का घर रामौली में है');
+
+    // Step 1: User shares a fact -> assistant invites saving with advice.ai.save
+    const taught = await processAssistantQuery('सुरेंद्र सर के पापा का नाम श्री रामजी है', {
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.equal(taught.pendingFactToSave, 'सुरेंद्र सर के पापा का नाम श्री रामजी है');
+    assert.ok(taught.text.includes('advice.ai.save'));
+
+    // Step 2: User confirms with advice.ai.save -> assistant persists record
+    const saved = await processAssistantQuery('advice.ai.save', {
+      siteData: DEFAULT_SITE_DATA,
+      context: {
+        responseLanguage: 'hi',
+        pendingFactToSave: taught.pendingFactToSave,
+      },
+    });
+    assert.ok(saved.factToPersist);
+    assert.equal(saved.factToPersist?.factText, 'सुरेंद्र सर के पापा का नाम श्री रामजी है');
+
+    // Step 3: Another user asks in Hinglish using synonym "pita"
+    const stored = buildLearnedFactRecord(saved.factToPersist!.factText);
+    assert.ok(matchLearnedFact('Surendra Sir ke pita ka naam kya hai?', [stored]));
+
+    const recalled = await processAssistantQuery('Surendra Sir ke pita ka naam kya hai?', {
+      siteData: DEFAULT_SITE_DATA,
+      context: {
+        responseLanguage: 'hi',
+        learnedFacts: [stored],
+      },
+    });
+    assert.ok(recalled.text.includes('रामजी'));
+  });
+
+  it('answers verified coaching facts warmly without inventing fees, timings, or facilities', async () => {
+    const teacher = await processAssistantQuery('सुरेंद्र सर की योग्यता और अनुभव क्या है?', {
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.equal(teacher.topicId, 'teacher_surendra_sir');
+    assert.ok(teacher.text.includes('एम ए'));
+    assert.ok(teacher.text.includes('8'));
+
+    const classes = await processAssistantQuery('Advice Coaching Classes में कौन-कौन सी कक्षाएँ पढ़ाई जाती हैं?', {
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.equal(classes.topicId, 'classes_and_curriculum');
+    assert.ok(classes.text.includes('6 से 12'));
+    assert.ok(classes.followUp && classes.followUp.question.length > 0);
+    assert.equal(classes.followUp?.question, 'क्या आप यहाँ पढ़ाए जाने वाले विषयों के बारे में भी जानना चाहते हैं?');
+
+    // Affirmative reply resolves single follow-up via context!
+    const followAnswer = await processAssistantQuery('हाँ', {
+      siteData: DEFAULT_SITE_DATA,
+      context: {
+        responseLanguage: 'hi',
+        lastTopicId: classes.topicId,
+        lastFollowUpTopicId: classes.followUp?.topicId,
+        lastFollowUpQuestion: classes.followUp?.question,
+      },
+    });
+    assert.ok(followAnswer.text.includes('अंग्रेज़ी'));
+
+    // Fees must NOT fabricate amounts or timings
+    const fees = await processAssistantQuery('10th ki fees aur batch timing kya hai?', {
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.equal(fees.topicId, 'fees_and_admission');
+    assert.ok(fees.text.includes('दर्ज नहीं है'));
+
+    // Unsupported facility gently invites checking with Surendra Sir or teaching
+    const pool = await processAssistantQuery('क्या कोचिंग में हॉस्टल या बस सेवा है?', {
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.equal(pool.kind, 'unknown');
+    assert.ok(pool.text.includes('सुरेंद्र सर') && pool.text.includes('advice.ai.save'));
+  });
+
+  it('answers developer Hariom Kumar details accurately and handles follow-up context', async () => {
+    const dev = await processAssistantQuery('हरिओम कुमार कौन है?', {
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.equal(dev.topicId, 'developer_hariom_kumar');
+    assert.ok(dev.text.includes('सबसे पहले छात्र'));
+    assert.ok(dev.text.includes('387'));
+    assert.ok(dev.text.includes('2028'));
+
+    const rel = await processAssistantQuery('सुरेंद्र सर का कौन है?', {
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.equal(rel.topicId, 'developer_hariom_kumar');
+    assert.ok(rel.text.includes('हरिओम कुमार'));
+
+    const ctxFollow = await processAssistantQuery('कितने नंबर आए थे?', {
+      siteData: DEFAULT_SITE_DATA,
+      context: { responseLanguage: 'hi', lastTopicId: 'developer_hariom_kumar' },
+    });
+    assert.equal(ctxFollow.topicId, 'developer_hariom_kumar');
+    assert.ok(ctxFollow.text.includes('387'));
+  });
+
+  it('matches Ramauli spelling variations properly and prints Ramauli cleanly', async () => {
+    const res = await processAssistantQuery('coaching ramoli me kaha hai', {
+      siteData: DEFAULT_SITE_DATA,
+      context: { responseLanguage: 'en' },
+    });
+    assert.equal(res.topicId, 'contact_and_location');
+    assert.ok(res.text.includes('Ramauli'));
+    assert.ok(!/ramoli|ramouli/i.test(res.text));
+  });
+
+  it('prepares clean Hindi speech output for acronyms, ordinals, and advice.ai.save', () => {
+    const spoken = prepareTextForSpeech(
+      '**सुरेंद्र सर** की योग्यता M.A., ITI, CITS है। कक्षा 11th Commerce में BSEB और PDF/OCR उपलब्ध हैं। advice.ai.save लिखें।',
+      'hi',
+    );
+    assert.ok(!spoken.includes('**'));
+    assert.ok(spoken.includes('एम ए'));
+    assert.ok(spoken.includes('आई टी आई'));
+    assert.ok(spoken.includes('ग्यारहवीं'));
+    assert.ok(spoken.includes('पी डी एफ'));
+    assert.ok(spoken.includes('ओ सी आर'));
+    assert.ok(spoken.includes('एडवाइस ए आई सेव'));
+  });
+
+  it('splits long Hindi text into sentence chunks and prefers local voices offline', () => {
+    const longHindi =
+      'नमस्ते! एडवाइस कोचिंग क्लासेस रामौली, दरभंगा में स्थित है। यहाँ कक्षा 6 से 12 तक की पढ़ाई होती है। सुरेंद्र सर इस कोचिंग के संचालक हैं और उनकी योग्यता एम ए, आई टी आई, सी आई टी एस है। नोट्स भाग में आप पी डी एफ और फोटो नोट्स देख सकते हैं।';
+    const chunks = splitTextIntoSpeechChunks(longHindi, 120);
+    assert.ok(chunks.length >= 2);
+    assert.ok(chunks.every((c) => c.length <= 120));
+
+    const fakeVoices = [
+      { name: 'Google हिन्दी', lang: 'hi-IN', localService: false },
+      { name: 'Local Hindi', lang: 'hi-IN', localService: true },
+      { name: 'English US', lang: 'en-US', localService: true },
+    ] as unknown as SpeechSynthesisVoice[];
+
+    const onlineRanked = rankVoicesForLang(fakeVoices, 'hi', false);
+    assert.equal(onlineRanked[0]?.name, 'Google हिन्दी');
+
+    const offlineRanked = rankVoicesForLang(fakeVoices, 'hi', true);
+    assert.equal(offlineRanked[0]?.name, 'Local Hindi');
+  });
+});

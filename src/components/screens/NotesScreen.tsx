@@ -42,6 +42,7 @@ interface NotesScreenProps {
   onRestoreSelfNote: (noteId: string) => void;
   onDeleteSelfNote: (noteId: string) => void;
   onNavigate?: (screen: any) => void;
+  onBack?: () => void;
 }
 
 export type NotesSubView = 'menu' | 'pdf' | 'photo' | 'mynotes';
@@ -61,6 +62,7 @@ export function NotesScreen({
   onTrashSelfNote,
   onRestoreSelfNote,
   onDeleteSelfNote,
+  onBack,
 }: NotesScreenProps) {
   const [subView, setSubView] = useState<NotesSubView>(initialSubView);
   const [searchQuery, setSearchQuery] = useState('');
@@ -114,19 +116,23 @@ export function NotesScreen({
     <div className="min-h-screen bg-[var(--acc-bg)] text-[var(--acc-text)] flex flex-col justify-between selection:bg-[#38BDF8]/30 pb-20">
       <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-8 space-y-8">
         
-        {/* Header with Back button when inside sub-views */}
-        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[var(--acc-border)]">
-          <div className="space-y-1">
-            {subView !== 'menu' && (
-              <button
-                type="button"
-                onClick={() => setSubView('menu')}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--acc-accent)] hover:underline mb-2 cursor-pointer transition-colors"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Back to Notes Menu</span>
-              </button>
-            )}
+        {/* Header with Icon-Only Back button (no "Back" text) */}
+        <header className="flex items-start gap-3 pb-4 border-b border-[var(--acc-border)]">
+          <button
+            type="button"
+            onClick={() => {
+              if (subView !== 'menu') {
+                setSubView('menu');
+              } else {
+                onBack?.();
+              }
+            }}
+            aria-label="पीछे जाएं"
+            className="w-10 h-10 mt-0.5 rounded-full inline-flex items-center justify-center bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] border border-[var(--acc-border)] text-[var(--acc-accent)] cursor-pointer transition-colors shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div className="space-y-1 min-w-0">
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-[var(--acc-text)]">
               {subView === 'menu' && t.notes.title}
               {subView === 'pdf' && 'PDF Notes & Handouts'}
@@ -142,21 +148,23 @@ export function NotesScreen({
           </div>
         </header>
 
-        {/* 1. Main Menu View: 4 Professional Boxes (PDF Notes, Photo Notes, My Notes, Create Notes) */}
+        {/* 1. Main Menu View: 4 Boxes with Smooth Moving Border Beam */}
         {subView === 'menu' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
             {/* PDF Notes */}
             <button
               type="button"
               onClick={() => setSubView('pdf')}
-              className="p-6 rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] hover:border-[#38BDF8]/50 text-left transition-all cursor-pointer shadow-lg flex items-center gap-5 group"
+              className="acc-card-beam rounded-3xl text-left cursor-pointer shadow-lg group"
             >
-              <div className="w-14 h-14 rounded-2xl bg-teal-600/20 border border-teal-500/40 flex items-center justify-center text-teal-400 shrink-0 group-hover:scale-110 transition-transform">
-                <FileText className="w-7 h-7" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="font-display text-lg font-bold text-[var(--acc-text)]">PDF Notes</h2>
-                <p className="text-xs text-[var(--acc-muted)]">Access chapter study PDFs and handouts</p>
+              <div className="p-6 rounded-[22.5px] bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
+                <div className="w-14 h-14 rounded-2xl bg-teal-600/20 border border-teal-500/40 flex items-center justify-center text-teal-400 shrink-0 group-hover:scale-110 transition-transform">
+                  <FileText className="w-7 h-7" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="font-display text-lg font-bold text-[var(--acc-text)]">PDF Notes</h2>
+                  <p className="text-xs text-[var(--acc-muted)]">Access chapter study PDFs and handouts</p>
+                </div>
               </div>
             </button>
 
@@ -164,14 +172,16 @@ export function NotesScreen({
             <button
               type="button"
               onClick={() => setSubView('photo')}
-              className="p-6 rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] hover:border-[#38BDF8]/50 text-left transition-all cursor-pointer shadow-lg flex items-center gap-5 group"
+              className="acc-card-beam rounded-3xl text-left cursor-pointer shadow-lg group"
             >
-              <div className="w-14 h-14 rounded-2xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-[#38BDF8] shrink-0 group-hover:scale-110 transition-transform">
-                <ImageIcon className="w-7 h-7" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="font-display text-lg font-bold text-[var(--acc-text)]">Photo Notes</h2>
-                <p className="text-xs text-[var(--acc-muted)]">View whiteboard diagrams and book captures</p>
+              <div className="p-6 rounded-[22.5px] bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
+                <div className="w-14 h-14 rounded-2xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-[#38BDF8] shrink-0 group-hover:scale-110 transition-transform">
+                  <ImageIcon className="w-7 h-7" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="font-display text-lg font-bold text-[var(--acc-text)]">Photo Notes</h2>
+                  <p className="text-xs text-[var(--acc-muted)]">View whiteboard diagrams and book captures</p>
+                </div>
               </div>
             </button>
 
@@ -179,14 +189,16 @@ export function NotesScreen({
             <button
               type="button"
               onClick={() => setSubView('mynotes')}
-              className="p-6 rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] hover:border-[#38BDF8]/50 text-left transition-all cursor-pointer shadow-lg flex items-center gap-5 group"
+              className="acc-card-beam rounded-3xl text-left cursor-pointer shadow-lg group"
             >
-              <div className="w-14 h-14 rounded-2xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shrink-0 group-hover:scale-110 transition-transform">
-                <PenLine className="w-7 h-7" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="font-display text-lg font-bold text-[var(--acc-text)]">My Notes</h2>
-                <p className="text-xs text-[var(--acc-muted)]">{activeCopiesCount} saved copies (Open, Read & Edit)</p>
+              <div className="p-6 rounded-[22.5px] bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
+                <div className="w-14 h-14 rounded-2xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shrink-0 group-hover:scale-110 transition-transform">
+                  <PenLine className="w-7 h-7" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="font-display text-lg font-bold text-[var(--acc-text)]">My Notes</h2>
+                  <p className="text-xs text-[var(--acc-muted)]">{activeCopiesCount} saved copies (Open, Read & Edit)</p>
+                </div>
               </div>
             </button>
 
@@ -194,14 +206,16 @@ export function NotesScreen({
             <button
               type="button"
               onClick={onCreateNewSelfNote}
-              className="p-6 rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] hover:border-[#38BDF8]/50 text-left transition-all cursor-pointer shadow-lg flex items-center gap-5 group"
+              className="acc-card-beam rounded-3xl text-left cursor-pointer shadow-lg group"
             >
-              <div className="w-14 h-14 rounded-2xl bg-amber-600/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0 group-hover:scale-110 transition-transform">
-                <Plus className="w-7 h-7" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="font-display text-lg font-bold text-[var(--acc-text)]">Create Notes</h2>
-                <p className="text-xs text-[var(--acc-muted)]">Open digital notebook to write new copy</p>
+              <div className="p-6 rounded-[22.5px] bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
+                <div className="w-14 h-14 rounded-2xl bg-amber-600/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0 group-hover:scale-110 transition-transform">
+                  <Plus className="w-7 h-7" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="font-display text-lg font-bold text-[var(--acc-text)]">Create Notes</h2>
+                  <p className="text-xs text-[var(--acc-muted)]">Open digital notebook to write new copy</p>
+                </div>
               </div>
             </button>
           </div>

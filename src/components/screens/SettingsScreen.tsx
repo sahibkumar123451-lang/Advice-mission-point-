@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   Bell,
   Building2,
   Camera,
@@ -48,6 +49,7 @@ interface SettingsScreenProps {
   t: TranslationBundle;
   siteData: SiteData;
   studentProfile: StudentProfile | null;
+  onBack?: () => void;
   onOpenProfileModal: () => void;
   isOnline: boolean;
   isSyncing: boolean;
@@ -70,6 +72,7 @@ export function SettingsScreen({
   t,
   siteData,
   studentProfile,
+  onBack,
   onOpenProfileModal,
   isOnline,
   isSyncing,
@@ -284,15 +287,26 @@ export function SettingsScreen({
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-      <header className="space-y-1">
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[var(--acc-text)]">
-          {t.settings.title}
-        </h1>
-        <p className="text-sm text-[var(--acc-muted)]">{t.settings.subtitle}</p>
+      <header className="flex items-start gap-3">
+        <button
+          type="button"
+          onClick={() => onBack?.()}
+          aria-label="पीछे जाएं"
+          className="w-10 h-10 mt-0.5 rounded-full inline-flex items-center justify-center bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] border border-[var(--acc-border)] text-[var(--acc-accent)] cursor-pointer transition-colors shrink-0"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <div className="space-y-1 min-w-0">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[var(--acc-text)]">
+            {t.settings.title}
+          </h1>
+          <p className="text-sm text-[var(--acc-muted)]">{t.settings.subtitle}</p>
+        </div>
       </header>
 
-      {/* Top Student Profile Summary Strip */}
-      <section className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-4 sm:p-5">
+      {/* Top Student Profile Summary Strip with Moving Light Strip */}
+      <section className="acc-card-beam rounded-2xl shadow-lg">
+      <div className="rounded-[14.5px] bg-[var(--acc-card)] p-4 sm:p-5">
         {student ? (
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
@@ -359,6 +373,7 @@ export function SettingsScreen({
             </button>
           </div>
         )}
+      </div>
       </section>
 
       {/* Self Note Workspace Section */}
@@ -366,7 +381,8 @@ export function SettingsScreen({
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--acc-muted)] px-1">
           {isHindi ? 'Self Note (मेरी कॉपी)' : 'Self Note'}
         </h2>
-        <section className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <section className="acc-card-beam rounded-2xl shadow-sm">
+        <div className="rounded-[14.5px] bg-[var(--acc-card)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-400 flex items-center justify-center shrink-0">
               <PenLine className="w-5 h-5" aria-hidden="true" />
@@ -415,6 +431,7 @@ export function SettingsScreen({
               <span>{isHindi ? 'बैकअप' : 'Export'}</span>
             </button>
           </div>
+        </div>
         </section>
       </div>
 
@@ -423,7 +440,8 @@ export function SettingsScreen({
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--acc-muted)] px-1">
           {isHindi ? 'पसंद और दिखावट' : 'Preferences'}
         </h2>
-        <section className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
+        <section className="acc-card-beam rounded-2xl shadow-sm">
+        <div className="rounded-[14.5px] bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
           {/* Theme Segmented Control */}
           <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
@@ -555,6 +573,7 @@ export function SettingsScreen({
               />
             </button>
           </div>
+        </div>
         </section>
       </div>
 
@@ -563,7 +582,8 @@ export function SettingsScreen({
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--acc-muted)] px-1">
           {isHindi ? 'ऑफ़लाइन नोट्स, अनुमतियाँ और ऐप' : 'Offline Notes, Permissions & App'}
         </h2>
-        <section className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
+        <section className="acc-card-beam rounded-2xl shadow-sm">
+        <div className="rounded-[14.5px] bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
           {/* Network & Sync */}
           <div className="p-4 sm:p-5 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -739,6 +759,7 @@ export function SettingsScreen({
               <PWAInstallButton variant="hero" language={settings.language} />
             </div>
           </div>
+        </div>
         </section>
       </div>
 
@@ -747,7 +768,8 @@ export function SettingsScreen({
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--acc-muted)] px-1">
           {isHindi ? 'संस्थान, शेयर और प्रबंधन' : 'Coaching, Share & Management'}
         </h2>
-        <section className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
+        <section className="acc-card-beam rounded-2xl shadow-sm">
+        <div className="rounded-[14.5px] bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
           {/* Coaching Info */}
           <div className="p-4 sm:p-5 flex items-start gap-3">
             <Building2 className="w-4 h-4 text-[var(--acc-accent)] mt-0.5 shrink-0" aria-hidden="true" />
@@ -959,6 +981,7 @@ export function SettingsScreen({
               </div>
             ) : null}
           </div>
+        </div>
         </section>
       </div>
 

@@ -629,7 +629,6 @@ export function replaceLegacyCoachingBrand(value: string): string {
     .replace(/advice\s+mission\s+point/gi, 'Advice Coaching Classes')
     .replace(/advice\s+mission\s+learning\s+hub/gi, 'Advice Coaching Classes Learning Hub')
     .replace(/advice\s+mission/gi, 'Advice Coaching Classes')
-    .replace(/advice-mission-point\.vercel\.app/gi, 'advice-coaching-classes.vercel.app')
     .replace(/एडवाइस\s*मिशन\s*पॉइंट/g, 'एडवाइस कोचिंग क्लासेस')
     .replace(/एडवाइस\s*मिशन/g, 'एडवाइस कोचिंग क्लासेस')
     .replace(/class\s+1\s+to\s+class\s+12/gi, 'Class 6 to Class 12')

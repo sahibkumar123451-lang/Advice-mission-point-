@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import {
   Award,
   BookOpen,
+  ChevronRight,
   Facebook,
   GraduationCap,
   Instagram,
@@ -26,19 +27,6 @@ interface HomeScreenProps {
   onNavigate: (screen: AppScreen) => void;
 }
 
-export function cleanTeacherSummary(raw: string, fallback: string): string {
-  const withoutDecor = raw
-    .replace(/[━🌟📚❤️🎯📖✨🚀✅💡💎🔹🌺👉🏿🎓•]+/gu, ' ')
-    .replace(/WELCOME TO Advice Coaching Classes/gi, '')
-    .replace(/शिक्षा\s*ज्ञान\s*मार्गदर्शन\s*सफलता/g, '')
-    .replace(/ABOUT US\s*\|\s*हमारे बारे में/gi, '')
-    .replace(/Advice Coaching Classes/gi, 'Advice Coaching Classes')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!withoutDecor || withoutDecor.length < 18) return fallback;
-  return withoutDecor.length > 260 ? `${withoutDecor.slice(0, 257).trim()}...` : withoutDecor;
-}
-
 export function getTimeOfDayGreeting(
   hour: number,
   language: AppLanguage = 'en',
@@ -60,6 +48,7 @@ export function HomeScreen({
   t,
   language = 'en',
   student,
+  onNavigate,
 }: HomeScreenProps) {
   const [currentHour, setCurrentHour] = useState(() => new Date().getHours());
 
@@ -121,12 +110,13 @@ export function HomeScreen({
           </section>
         )}
 
-        {/* Compact, Animated, Mobile-Friendly Professional Banner */}
+        {/* Compact, Animated, Mobile-Friendly Professional Banner with Moving Light Strip */}
         <motion.div
           animate={{ y: [0, -3, 0] }}
           transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
-          className="relative rounded-2xl overflow-hidden bg-[var(--acc-card)] border border-[var(--acc-border)] p-4 sm:p-5 shadow-lg space-y-3.5"
+          className="acc-card-beam rounded-2xl shadow-lg"
         >
+        <div className="relative rounded-[14.5px] overflow-hidden bg-[var(--acc-card)] p-4 sm:p-5 space-y-3.5">
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(56,189,248,0.14),transparent_70%)] pointer-events-none" />
 
           {/* Banner Header: Logo + Title */}
@@ -206,7 +196,37 @@ export function HomeScreen({
               </div>
             </div>
           </div>
+        </div>
         </motion.div>
+
+        {/* Advice Assistant Entry Card with Smooth Blue-Purple Moving Light Strip */}
+        <button
+          type="button"
+          onClick={() => onNavigate('assistant')}
+          aria-label="Advice Assistant खोलें"
+          className="acc-assistant-beam-border relative w-full p-[1.5px] rounded-2xl text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+        >
+          <div className="relative rounded-[14.5px] bg-[var(--acc-card)] px-4 py-3.5 sm:px-5 sm:py-4 flex items-center justify-between gap-3 transition-colors group-hover:bg-[var(--acc-secondary)]/85">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500/20 via-indigo-500/25 to-purple-500/25 border border-indigo-400/35 flex items-center justify-center shrink-0">
+                <Sparkles className="w-5 h-5 text-sky-300" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-display text-sm sm:text-[15px] font-semibold text-[var(--acc-text)] truncate">
+                  Advice Assistant
+                </h3>
+                <p className="text-xs text-[var(--acc-muted)] truncate">
+                  कोचिंग, सुरेंद्र सर, कक्षा 6–12 या नोट्स से जुड़ा सवाल पूछिए
+                </p>
+              </div>
+            </div>
+
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-sky-300 group-hover:text-sky-200 shrink-0 pl-2">
+              <span>खोलें</span>
+              <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+            </span>
+          </div>
+        </button>
 
         {/* Official Channels (Icons ONLY) */}
         <section className="space-y-2.5 pt-1">
@@ -281,14 +301,16 @@ export function HomeScreen({
               {uniquePhotos.map((photo) => (
                 <div
                   key={photo.id || photo.mediaUrl}
-                  className="rounded-3xl overflow-hidden border border-[var(--acc-border)] bg-[var(--acc-card)] shadow-lg aspect-[4/3]"
+                  className="acc-card-beam rounded-3xl shadow-lg aspect-[4/3]"
                 >
-                  <ResilientImage
-                    src={photo.mediaUrl}
-                    alt="Coaching Photo"
-                    className="w-full h-full object-cover"
-                    fallbackLabel="Advice Coaching"
-                  />
+                  <div className="w-full h-full rounded-[22.5px] overflow-hidden bg-[var(--acc-card)]">
+                    <ResilientImage
+                      src={photo.mediaUrl}
+                      alt="Coaching Photo"
+                      className="w-full h-full object-cover"
+                      fallbackLabel="Advice Coaching"
+                    />
+                  </div>
                 </div>
               ))}
             </div>

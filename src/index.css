@@ -2,6 +2,12 @@
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant navy (&:where(.navy, .navy *));
 
+@property --acc-beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
 @theme {
   --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-sans: "DM Sans", system-ui, sans-serif;
@@ -140,6 +146,66 @@
   .animate-spin-orbit {
     animation: spin-orbit 1.1s linear infinite;
     will-change: transform;
+  }
+
+  @keyframes border-beam-spin {
+    0% {
+      --acc-beam-angle: 0deg;
+    }
+    100% {
+      --acc-beam-angle: 360deg;
+    }
+  }
+
+  .acc-assistant-beam-border {
+    background: conic-gradient(
+      from var(--acc-beam-angle, 0deg),
+      rgba(56, 189, 248, 0.14) 0deg,
+      rgba(56, 189, 248, 0.14) 220deg,
+      #38bdf8 275deg,
+      #6366f1 315deg,
+      #a855f7 345deg,
+      rgba(56, 189, 248, 0.14) 360deg
+    );
+    animation: border-beam-spin 4.2s linear infinite;
+  }
+
+  .acc-assistant-beam-colorful {
+    background: conic-gradient(
+      from var(--acc-beam-angle, 0deg),
+      #22d3ee 0deg,
+      #3b82f6 72deg,
+      #6366f1 144deg,
+      #a855f7 216deg,
+      #ec4899 288deg,
+      #22d3ee 360deg
+    );
+    animation: border-beam-spin 3.2s linear infinite;
+  }
+
+  .acc-card-beam {
+    position: relative;
+    padding: 1.5px;
+    background: conic-gradient(
+      from var(--acc-beam-angle, 0deg),
+      rgba(56, 189, 248, 0.18) 0deg,
+      rgba(56, 189, 248, 0.18) 205deg,
+      #22d3ee 255deg,
+      #6366f1 295deg,
+      #a855f7 325deg,
+      #ec4899 348deg,
+      rgba(56, 189, 248, 0.18) 360deg
+    );
+    animation: border-beam-spin 5.4s linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .acc-assistant-beam-border,
+    .acc-assistant-beam-colorful,
+    .acc-card-beam {
+      animation: none;
+      background: linear-gradient(120deg, rgba(56, 189, 248, 0.55), rgba(168, 85, 247, 0.5), rgba(236, 72, 153, 0.4));
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
