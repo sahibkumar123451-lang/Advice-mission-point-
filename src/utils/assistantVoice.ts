@@ -8,11 +8,22 @@ export interface SpeakCallbacks {
   onError?: (code: SpeakErrorCode) => void;
 }
 
+// Tiny silent WAV used purely to unlock HTMLAudioElement inside a user gesture
+const SILENT_UNLOCK_WAV =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
 let cachedVoices: SpeechSynthesisVoice[] = [];
 let listenersBound = false;
 let activeSpeechToken = 0;
 let activeKeepAliveTimer: number | null = null;
 let pendingStartTimer: number | null = null;
+let activeWatchdogTimer: number | null = null;
+let sharedAudioEl: HTMLAudioElement | null = null;
+let audioUnlocked = false;
+let activeObjectUrl: string | null = null;
+let activeAbortController: AbortController | null = null;
+// Remember if server /api/tts is unavailable on static hosts so we skip repeated 404 waits
+let serverTtsDisabledUntil = 0;
 
 function isBrowserSpeechAvailable(): boolean {
   return (
@@ -20,6 +31,30 @@ function isBrowserSpeechAvailable(): boolean {
     'speechSynthesis' in window &&
     typeof SpeechSynthesisUtterance !== 'undefined'
   );
+}
+
+function isHtmlAudioAvailable(): boolean {
+  return typeof window !== 'undefined' && typeof Audio !== 'undefined';
+}
+
+function getSharedAudio(): HTMLAudioElement | null {
+  if (!isHtmlAudioAvailable()) return null;
+  if (!sharedAudioEl) {
+    sharedAudioEl = new Audio();
+    sharedAudioEl.preload = 'auto';
+  }
+  return sharedAudioEl;
+}
+
+function revokeActiveObjectUrl(): void {
+  if (activeObjectUrl && typeof URL !== 'undefined') {
+    try {
+      URL.revokeObjectURL(activeObjectUrl);
+    } catch {
+      // ignore
+    }
+    activeObjectUrl = null;
+  }
 }
 
 function refreshCachedVoices(): SpeechSynthesisVoice[] {
@@ -44,7 +79,6 @@ function bindVoiceListener(): void {
       refreshCachedVoices();
     });
   } catch {
-    // older browsers fallback
     try {
       window.speechSynthesis.onvoiceschanged = () => {
         refreshCachedVoices();
@@ -56,19 +90,49 @@ function bindVoiceListener(): void {
 }
 
 /**
- * Call early (on mount) and inside user gestures (Send / Click) to ensure
- * voices are cached and mobile browsers unlock Web Speech playback.
+ * Call early (on mount) and inside user gestures (Send / Click) to ensure:
+ * 1. Browser voices are loaded/cached.
+ * 2. The shared HTMLAudioElement is unlocked for autoplay after async replies.
  */
 export function primeSpeechEngine(): void {
-  if (!isBrowserSpeechAvailable()) return;
-  bindVoiceListener();
-  refreshCachedVoices();
-  try {
-    if (window.speechSynthesis.paused) {
-      window.speechSynthesis.resume();
+  if (isBrowserSpeechAvailable()) {
+    bindVoiceListener();
+    refreshCachedVoices();
+    try {
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
+  }
+
+  // Unlock HTMLAudioElement during user gesture so subsequent MP3 chunks always play
+  const audio = getSharedAudio();
+  if (audio && !audioUnlocked) {
+    audioUnlocked = true;
+    try {
+      const prevMuted = audio.muted;
+      audio.muted = true;
+      audio.src = SILENT_UNLOCK_WAV;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            audio.pause();
+            audio.currentTime = 0;
+            audio.muted = prevMuted;
+          })
+          .catch(() => {
+            audio.muted = prevMuted;
+            audioUnlocked = false;
+          });
+      } else {
+        audio.muted = prevMuted;
+      }
+    } catch {
+      audioUnlocked = false;
+    }
   }
 }
 
@@ -170,8 +234,7 @@ export function prepareTextForSpeech(rawText: string, lang: AssistantLang): stri
 }
 
 /**
- * Split long responses into short sentence chunks so browsers (especially Chrome)
- * never cut off speech after ~15 seconds.
+ * Split long responses into short sentence chunks so playback stays smooth and fast.
  */
 export function splitTextIntoSpeechChunks(text: string, maxLen = 175): string[] {
   const cleaned = text.trim();
@@ -196,7 +259,6 @@ export function splitTextIntoSpeechChunks(text: string, maxLen = 175): string[] 
       if (trimmed.length <= maxLen) {
         current = trimmed;
       } else {
-        // Hard-wrap oversized sentences on commas/spaces
         const words = trimmed.split(/\s+/);
         let piece = '';
         for (const w of words) {
@@ -269,9 +331,6 @@ export function rankVoicesForLang(
     .map((x) => x.v);
 }
 
-/**
- * Pick the most natural available browser speech voice for Hindi or English.
- */
 export function selectBestVoice(
   voices: SpeechSynthesisVoice[],
   lang: AssistantLang,
@@ -289,58 +348,67 @@ function clearTimers(): void {
     window.clearTimeout(pendingStartTimer);
     pendingStartTimer = null;
   }
+  if (activeWatchdogTimer !== null) {
+    window.clearTimeout(activeWatchdogTimer);
+    activeWatchdogTimer = null;
+  }
 }
 
 export function stopAssistantSpeech(): void {
   activeSpeechToken += 1;
   clearTimers();
-  if (!isBrowserSpeechAvailable()) return;
-  try {
-    window.speechSynthesis.cancel();
-  } catch {
-    // ignore
+
+  if (activeAbortController) {
+    try {
+      activeAbortController.abort();
+    } catch {
+      // ignore
+    }
+    activeAbortController = null;
+  }
+
+  if (sharedAudioEl) {
+    try {
+      sharedAudioEl.onended = null;
+      sharedAudioEl.onerror = null;
+      sharedAudioEl.onplay = null;
+      sharedAudioEl.pause();
+      sharedAudioEl.currentTime = 0;
+    } catch {
+      // ignore
+    }
+  }
+  revokeActiveObjectUrl();
+
+  if (isBrowserSpeechAvailable()) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
   }
 }
 
 export function isSpeechSupported(): boolean {
-  return isBrowserSpeechAvailable();
+  return isHtmlAudioAvailable() || isBrowserSpeechAvailable();
 }
 
 /**
- * Speak assistant text reliably without breaking browser user-gesture activation.
- * - Starts synchronously when the queue is idle so mobile Chrome/Safari never drop it.
- * - Automatically splits long messages into chunks (fixes Chrome 15s cutoff).
- * - Automatically retries with fallback local/system voice if the preferred voice fails.
+ * Fallback Engine: Web Speech API with aggressive voice fallback & silent-hang watchdog.
  */
-export function speakAssistantText(
-  rawText: string,
+function speakViaWebSpeechFallback(
+  chunks: string[],
   lang: AssistantLang,
-  callbacks: SpeakCallbacks = {},
-): boolean {
+  myToken: number,
+  callbacks: SpeakCallbacks,
+): void {
   if (!isBrowserSpeechAvailable()) {
     callbacks.onError?.('unsupported');
-    return false;
+    return;
   }
 
   bindVoiceListener();
   const synth = window.speechSynthesis;
-  const cleanText = prepareTextForSpeech(rawText, lang);
-  if (!cleanText) {
-    callbacks.onEnd?.();
-    return false;
-  }
-
-  const chunks = splitTextIntoSpeechChunks(cleanText, 175);
-  if (chunks.length === 0) {
-    callbacks.onEnd?.();
-    return false;
-  }
-
-  // Cancel any prior speech and bump token so stale callbacks are ignored
-  activeSpeechToken += 1;
-  const myToken = activeSpeechToken;
-  clearTimers();
-
   const wasBusy = synth.speaking || synth.pending;
   if (wasBusy) {
     try {
@@ -353,23 +421,24 @@ export function speakAssistantText(
   const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
   const allVoices = refreshCachedVoices();
   const rankedLangVoices = rankVoicesForLang(allVoices, lang, isOffline);
-  // Build ordered fallback attempts: ranked matching voices -> null (browser default) -> any Indian/English voice
-  const attempts: Array<SpeechSynthesisVoice | null> = [...rankedLangVoices];
-  attempts.push(null);
+  const attempts: Array<{ voice: SpeechSynthesisVoice | null; forceLang: boolean }> = [
+    ...rankedLangVoices.map((v) => ({ voice: v, forceLang: true })),
+    { voice: null, forceLang: true },
+    { voice: null, forceLang: false },
+  ];
 
   let attemptIndex = 0;
   let startedNotified = false;
   let chunkIndex = 0;
 
   const startKeepAlive = () => {
-    clearTimers();
+    if (activeKeepAliveTimer !== null) window.clearInterval(activeKeepAliveTimer);
     activeKeepAliveTimer = window.setInterval(() => {
-      if (myToken !== activeSpeechToken) {
-        clearTimers();
-        return;
-      }
-      if (!synth.speaking) {
-        clearTimers();
+      if (myToken !== activeSpeechToken || !synth.speaking) {
+        if (activeKeepAliveTimer !== null) {
+          window.clearInterval(activeKeepAliveTimer);
+          activeKeepAliveTimer = null;
+        }
         return;
       }
       if (synth.paused) {
@@ -391,20 +460,17 @@ export function speakAssistantText(
     }
 
     try {
-      if (synth.paused) {
-        synth.resume();
-      }
+      if (synth.paused) synth.resume();
     } catch {
       // ignore
     }
 
+    const attempt = attempts[attemptIndex] || { voice: null, forceLang: false };
     const utterance = new SpeechSynthesisUtterance(chunks[chunkIndex]);
-    const voice = attempts[attemptIndex] ?? null;
-
-    if (voice) {
-      utterance.voice = voice;
-      utterance.lang = voice.lang || (lang === 'hi' ? 'hi-IN' : 'en-IN');
-    } else {
+    if (attempt.voice) {
+      utterance.voice = attempt.voice;
+      utterance.lang = attempt.voice.lang || (lang === 'hi' ? 'hi-IN' : 'en-IN');
+    } else if (attempt.forceLang) {
       utterance.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
     }
     utterance.rate = lang === 'hi' ? 0.92 : 0.96;
@@ -412,8 +478,54 @@ export function speakAssistantText(
     utterance.volume = 1.0;
 
     let handled = false;
+    let chunkStarted = false;
+
+    const clearWatchdog = () => {
+      if (activeWatchdogTimer !== null) {
+        window.clearTimeout(activeWatchdogTimer);
+        activeWatchdogTimer = null;
+      }
+    };
+
+    const advanceOrFail = (errCode?: string) => {
+      clearWatchdog();
+      if (myToken !== activeSpeechToken || handled) return;
+      handled = true;
+
+      if (errCode === 'canceled' || errCode === 'interrupted') {
+        clearTimers();
+        return;
+      }
+      if (errCode === 'not-allowed') {
+        clearTimers();
+        callbacks.onError?.('blocked');
+        return;
+      }
+      if (attemptIndex + 1 < attempts.length) {
+        attemptIndex += 1;
+        try {
+          synth.cancel();
+        } catch {
+          // ignore
+        }
+        pendingStartTimer = window.setTimeout(() => {
+          pendingStartTimer = null;
+          speakCurrentChunk();
+        }, 40);
+        return;
+      }
+      clearTimers();
+      if (errCode === 'language-unavailable' || errCode === 'voice-unavailable') {
+        callbacks.onError?.('no-voice');
+      } else {
+        callbacks.onError?.('failed');
+      }
+    };
+
     utterance.onstart = () => {
       if (myToken !== activeSpeechToken) return;
+      chunkStarted = true;
+      clearWatchdog();
       if (!startedNotified) {
         startedNotified = true;
         callbacks.onStart?.();
@@ -422,6 +534,7 @@ export function speakAssistantText(
     };
 
     utterance.onend = () => {
+      clearWatchdog();
       if (myToken !== activeSpeechToken || handled) return;
       handled = true;
       chunkIndex += 1;
@@ -434,52 +547,26 @@ export function speakAssistantText(
     };
 
     utterance.onerror = (event) => {
-      if (myToken !== activeSpeechToken || handled) return;
-      handled = true;
       const errCode = (event as SpeechSynthesisErrorEvent)?.error || '';
-
-      // If canceled intentionally by a new speak/stop call, exit silently
-      if (errCode === 'canceled' || errCode === 'interrupted') {
-        clearTimers();
-        return;
-      }
-
-      // If autoplay/user gesture blocked it, let UI know so Listen button can replay
-      if (errCode === 'not-allowed') {
-        clearTimers();
-        callbacks.onError?.('blocked');
-        return;
-      }
-
-      // Retry with next fallback voice if available
-      if (attemptIndex + 1 < attempts.length) {
-        attemptIndex += 1;
-        speakCurrentChunk();
-        return;
-      }
-
-      clearTimers();
-      if (errCode === 'language-unavailable' || errCode === 'voice-unavailable') {
-        callbacks.onError?.('no-voice');
-      } else {
-        callbacks.onError?.('failed');
-      }
+      advanceOrFail(errCode);
     };
 
     try {
       synth.speak(utterance);
-      // Kick-start paused mobile engines right after queuing
-      if (synth.paused) {
-        synth.resume();
-      }
+      if (synth.paused) synth.resume();
+
+      // Watchdog: if voice never triggers onstart within 1800ms, try next fallback voice
+      clearWatchdog();
+      activeWatchdogTimer = window.setTimeout(() => {
+        if (!chunkStarted && !synth.speaking && myToken === activeSpeechToken && !handled) {
+          advanceOrFail('silent-hang');
+        }
+      }, 1800);
     } catch {
-      clearTimers();
-      callbacks.onError?.('failed');
+      advanceOrFail('failed');
     }
   };
 
-  // Start immediately if idle (preserves user gesture activation on mobile),
-  // or after a tiny 45ms settle if we just called cancel() so Chrome doesn't drop the new utterance.
   if (wasBusy) {
     pendingStartTimer = window.setTimeout(() => {
       pendingStartTimer = null;
@@ -488,6 +575,184 @@ export function speakAssistantText(
   } else {
     speakCurrentChunk();
   }
+}
 
+/**
+ * Primary Engine: Server-proxied MP3 audio (/api/tts) played through a gesture-unlocked
+ * HTMLAudioElement, with seamless automatic fallback to browser Web Speech API when offline
+ * or when /api/tts is unavailable.
+ */
+async function playViaServerTtsThenFallback(
+  chunks: string[],
+  lang: AssistantLang,
+  myToken: number,
+  callbacks: SpeakCallbacks,
+): Promise<void> {
+  const audio = getSharedAudio();
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine;
+
+  if (!audio || !isOnline || Date.now() < serverTtsDisabledUntil) {
+    speakViaWebSpeechFallback(chunks, lang, myToken, callbacks);
+    return;
+  }
+
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  const fetchChunkBlob = async (chunkText: string): Promise<Blob | null> => {
+    try {
+      const url = `/api/tts?lang=${encodeURIComponent(lang)}&q=${encodeURIComponent(chunkText)}`;
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) {
+        if (res.status === 404 || res.status === 405) {
+          // Static deploy without /api/tts — skip server TTS for 5 minutes
+          serverTtsDisabledUntil = Date.now() + 5 * 60 * 1000;
+        }
+        return null;
+      }
+      const ctype = (res.headers.get('content-type') || '').toLowerCase();
+      if (!ctype.includes('audio')) return null;
+      const blob = await res.blob();
+      return blob.size > 100 ? blob : null;
+    } catch {
+      return null;
+    }
+  };
+
+  let startedNotified = false;
+  let nextBlobPromise: Promise<Blob | null> | null = fetchChunkBlob(chunks[0]);
+
+  for (let i = 0; i < chunks.length; i += 1) {
+    if (myToken !== activeSpeechToken) return;
+
+    const blob = await nextBlobPromise;
+    if (myToken !== activeSpeechToken) return;
+
+    if (!blob) {
+      // Seamless fallback to Web Speech API for remaining chunks
+      activeAbortController = null;
+      speakViaWebSpeechFallback(chunks.slice(i), lang, myToken, {
+        onStart: () => {
+          if (!startedNotified) {
+            startedNotified = true;
+            callbacks.onStart?.();
+          }
+        },
+        onEnd: callbacks.onEnd,
+        onError: callbacks.onError,
+      });
+      return;
+    }
+
+    // Prefetch next chunk in background while current chunk plays
+    nextBlobPromise = i + 1 < chunks.length ? fetchChunkBlob(chunks[i + 1]) : null;
+
+    const playedOk = await new Promise<'ok' | 'blocked' | 'error' | 'aborted'>((resolve) => {
+      if (myToken !== activeSpeechToken) {
+        resolve('aborted');
+        return;
+      }
+
+      revokeActiveObjectUrl();
+      const objUrl = URL.createObjectURL(blob);
+      activeObjectUrl = objUrl;
+
+      audio.muted = false;
+      audio.volume = 1.0;
+      audio.src = objUrl;
+      audio.onplay = () => {
+        if (myToken !== activeSpeechToken) return;
+        if (!startedNotified) {
+          startedNotified = true;
+          callbacks.onStart?.();
+        }
+      };
+      audio.onended = () => {
+        resolve(myToken === activeSpeechToken ? 'ok' : 'aborted');
+      };
+      audio.onerror = () => {
+        resolve(myToken === activeSpeechToken ? 'error' : 'aborted');
+      };
+
+      const p = audio.play();
+      if (p && typeof p.then === 'function') {
+        p.catch((err: unknown) => {
+          const name = err && typeof err === 'object' && 'name' in err ? String((err as { name: string }).name) : '';
+          if (myToken !== activeSpeechToken) {
+            resolve('aborted');
+          } else if (name === 'NotAllowedError') {
+            resolve('blocked');
+          } else {
+            resolve('error');
+          }
+        });
+      }
+    });
+
+    if (playedOk === 'aborted' || myToken !== activeSpeechToken) {
+      return;
+    }
+    if (playedOk === 'blocked') {
+      activeAbortController = null;
+      revokeActiveObjectUrl();
+      // Autoplay blocked on audio element -> try synchronous speechSynthesis or show gentle Listen prompt
+      speakViaWebSpeechFallback(chunks.slice(i), lang, myToken, {
+        onStart: callbacks.onStart,
+        onEnd: callbacks.onEnd,
+        onError: callbacks.onError,
+      });
+      return;
+    }
+    if (playedOk === 'error') {
+      activeAbortController = null;
+      revokeActiveObjectUrl();
+      speakViaWebSpeechFallback(chunks.slice(i), lang, myToken, {
+        onStart: callbacks.onStart,
+        onEnd: callbacks.onEnd,
+        onError: callbacks.onError,
+      });
+      return;
+    }
+  }
+
+  activeAbortController = null;
+  revokeActiveObjectUrl();
+  if (myToken === activeSpeechToken) {
+    callbacks.onEnd?.();
+  }
+}
+
+/**
+ * Speak assistant text reliably across Android, iOS, Desktop browsers, and iframes.
+ * Uses real Hindi/English MP3 audio via /api/tts first, and seamlessly falls back
+ * to browser Web Speech API when offline or on static hosts.
+ */
+export function speakAssistantText(
+  rawText: string,
+  lang: AssistantLang,
+  callbacks: SpeakCallbacks = {},
+): boolean {
+  if (!isSpeechSupported()) {
+    callbacks.onError?.('unsupported');
+    return false;
+  }
+
+  const cleanText = prepareTextForSpeech(rawText, lang);
+  if (!cleanText) {
+    callbacks.onEnd?.();
+    return false;
+  }
+
+  const chunks = splitTextIntoSpeechChunks(cleanText, 175);
+  if (chunks.length === 0) {
+    callbacks.onEnd?.();
+    return false;
+  }
+
+  // Stop any prior playback and claim a fresh token
+  stopAssistantSpeech();
+  const myToken = activeSpeechToken;
+
+  void playViaServerTtsThenFallback(chunks, lang, myToken, callbacks);
   return true;
 }

@@ -127,6 +127,7 @@ export default function App() {
   });
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('dashboard');
   const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
+  const [adminProofHash, setAdminProofHash] = useState<string | null>(null);
 
   const t = useMemo(
     () => getTranslations(settings.language),
@@ -730,6 +731,7 @@ export default function App() {
                 onCreateNewSelfNote={() => void handleCreateSelfNote()}
                 onExportSelfNotes={handleExportSelfNotes}
                 isAdminUnlocked={isAdminUnlocked}
+                adminProofHash={adminProofHash}
                 onOpenAdmin={(tab) => openAdminTab(tab || 'dashboard')}
               />
             )}
@@ -781,7 +783,10 @@ export default function App() {
             initialTab={adminInitialTab}
             onClose={() => setAdminOpen(false)}
             onSiteUpdated={loadSiteData}
-            onAdminSessionChange={setIsAdminUnlocked}
+            onAdminSessionChange={(unlocked, proofHash) => {
+              setIsAdminUnlocked(unlocked);
+              setAdminProofHash(unlocked ? proofHash || null : null);
+            }}
           />
 
           {isResumeSplashVisible ? (

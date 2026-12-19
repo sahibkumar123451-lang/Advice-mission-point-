@@ -10,7 +10,7 @@ const STORAGE_KEY = 'acc_assistant_learned_facts_v1';
 
 // Cross-script synonym groups so Hindi/Hinglish/English questions match learned facts seamlessly
 const SYNONYM_GROUPS: string[][] = [
-  ['सुरेंद्र', 'सुरेन्द्र', 'surendra', 'surinder', 'surendar'],
+  ['सुरेंद्र', 'सुरेन्द्र', 'surendra', 'surinder', 'surendar', 'surndra'],
   ['सर', 'sir'],
   ['हरिओम', 'hariom', 'hari'],
   ['पापा', 'पिता', 'पिताजी', 'बाबूजी', 'फादर', 'papa', 'pita', 'pitaji', 'father', 'dad', 'bapu'],
@@ -27,16 +27,34 @@ const SYNONYM_GROUPS: string[][] = [
   ['दरभंगा', 'darbhanga'],
   ['बिहार', 'bihar'],
   ['जन्मदिन', 'बर्थडे', 'जन्म', 'janmdin', 'birthday', 'born', 'janm'],
-  ['समय', 'टाइमिंग', 'टाइम', 'खुलने', 'खुलता', 'खुलती', 'बंद', 'time', 'timing', 'open', 'close', 'samay'],
-  ['फीस', 'शुल्क', 'पैसा', 'रुपये', 'fee', 'fees', 'shulk', 'paisa', 'rupees'],
-  ['फोन', 'मोबाइल', 'नंबर', 'कॉल', 'phone', 'mobile', 'number', 'call', 'whatsapp'],
-  ['छुट्टी', 'अवकाश', 'बंद', 'रविवार', 'holiday', 'chhutti', 'sunday'],
-  ['बैच', 'batch', 'class', 'कक्षा'],
+  ['समय', 'टाइमिंग', 'टाइम', 'खुलने', 'खुलता', 'खुलती', 'बंद', 'time', 'timing', 'timng', 'open', 'close', 'samay', 'kholne', 'band'],
+  ['सुबह', 'सवेरे', 'morning', 'subah', 'savere'],
+  ['शाम', 'संध्या', 'evening', 'shaam', 'sham'],
+  ['दोपहर', 'afternoon', 'dopahar'],
+  ['फीस', 'शुल्क', 'पैसा', 'रुपये', 'fee', 'fees', 'fess', 'shulk', 'paisa', 'rupees'],
+  ['फोन', 'मोबाइल', 'नंबर', 'कॉल', 'phone', 'mobile', 'number', 'call', 'whatsapp', 'sampark', 'संपर्क'],
+  ['छुट्टी', 'अवकाश', 'बंद', 'रविवार', 'holiday', 'chhutti', 'chuti', 'sunday', 'ravivar'],
+  ['सोमवार', 'monday', 'somwar'],
+  ['मंगलवार', 'tuesday', 'mangalwar'],
+  ['बुधवार', 'wednesday', 'budhwar'],
+  ['गुरुवार', 'बृहस्पतिवार', 'thursday', 'guruwar'],
+  ['शुक्रवार', 'friday', 'shukrawar'],
+  ['शनिवार', 'saturday', 'shaniwar'],
+  ['बैच', 'batch', 'class', 'कक्षा', 'kaksha'],
   ['नाम', 'naam', 'name'],
   ['उम्र', 'साल', 'उमर', 'age', 'umr', 'umar'],
   ['स्कूल', 'विद्यालय', 'school'],
   ['कॉलेज', 'महाविद्यालय', 'college'],
   ['विषय', 'subject', 'vishay'],
+  ['अंग्रेजी', 'अंग्रेज़ी', 'इंग्लिश', 'english', 'angrezi'],
+  ['गणित', 'मैथ', 'math', 'maths', 'ganit'],
+  ['विज्ञान', 'साइंस', 'science', 'vigyan'],
+  ['हिंदी', 'हिन्दी', 'hindi'],
+  ['परीक्षा', 'एग्जाम', 'टेस्ट', 'exam', 'test', 'pariksha'],
+  ['रिजल्ट', 'परिणाम', 'अंक', 'नंबर', 'result', 'marks', 'number', 'parinam'],
+  ['किताब', 'पुस्तक', 'बुक', 'book', 'kitab'],
+  ['होमवर्क', 'गृहकार्य', 'homework', 'task'],
+  ['एडमिशन', 'प्रवेश', 'नामांकन', 'admission', 'pravesh', 'join'],
   ['कोचिंग', 'संस्थान', 'coaching', 'advice', 'एडवाइस'],
   ['नोट्स', 'notes', 'note'],
   ['प्रधानमंत्री', 'पीएम', 'pradhanmantri', 'pm', 'prime'],
@@ -54,6 +72,7 @@ const STOP_WORDS = new Set([
   'kaha', 'kahan', 'kaise', 'kitna', 'kitne', 'kyu', 'kyon', 'batao', 'bataiye', 'naam', 'name', 'what', 'who',
   'where', 'when', 'how', 'why', 'tell', 'please', 'pls', 'ji', 'shri', 'mr', 'mrs', 'his', 'her', 'their',
   'are', 'was', 'were', 'the', 'for', 'and', 'with', 'about', 'from', 'that', 'this', 'dot', 'save', 'advice',
+  'hota', 'hoti', 'hote', 'lagta', 'milega', 'milegi',
 ]);
 
 function normalizeForMemory(input: string): string {
@@ -61,12 +80,30 @@ function normalizeForMemory(input: string): string {
     .toLowerCase()
     .replace(/[?!.,।;:'"()[\]{}]/g, ' ')
     .replace(/\bramouli\b|\bramoli\b|\bramaulii\b/g, 'ramauli')
-    .replace(/\bsurinder\b|\bsurendr\b|\bsurandra\b|\bsurendar\b/g, 'surendra')
+    .replace(/\bsurinder\b|\bsurendr\b|\bsurandra\b|\bsurendar\b|\bsurndra\b/g, 'surendra')
     .replace(/\bsurendra\b/g, 'सुरेंद्र')
     .replace(/सुरेन्द्र/g, 'सुरेंद्र')
     .replace(/\bhari\s+om\b/g, 'hariom')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function editDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const dp: number[] = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = i - 1;
+    dp[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return dp[b.length];
 }
 
 function expandTokenSynonyms(token: string): string[] {
@@ -96,7 +133,7 @@ export function extractMemoryKeywords(text: string): string[] {
     }
   }
 
-  return Array.from(out).slice(0, 32);
+  return Array.from(out).slice(0, 36);
 }
 
 /**
@@ -125,7 +162,6 @@ export function parseSaveCommand(rawText: string): {
     pat.lastIndex = 0;
   }
 
-  // Remove stray punctuation left around inline facts
   remaining = remaining.replace(/^[,.\-–—:|।]+|[,.\-–—:|।]+$/g, '').trim();
 
   return {
@@ -141,7 +177,6 @@ export function isTeachableFactStatement(rawText: string): boolean {
   const text = rawText.trim();
   if (text.length < 10 || text.length > 500) return false;
 
-  // Reject questions right away
   if (/[?？]/.test(text)) return false;
   if (
     /(?:^|\s)(क्या|कौन|कब|कहाँ|कहा|कैसे|कितना|कितने|कितनी|क्यों|बताओ|बताइए|बताएं|batao|bataiye|what|who|where|when|how|why|kya|kaun|kon|kab|kaha|kahan|kaise|kitna|kitne|kyu|kyon)(?:\s|$)/i.test(
@@ -154,7 +189,6 @@ export function isTeachableFactStatement(rawText: string): boolean {
   const words = text.split(/\s+/).filter(Boolean);
   if (words.length < 3) return false;
 
-  // Must look like a declarative statement ("... है", "... हैं", "... नाम ... है", "... is ...", "... खुलता है")
   return /(?:है|हैं|होता|होती|होते|रहता|रहती|रहे|नाम|खुलता|खुलती|मिलता|मिलती|\bis\b|\bare\b|\bname\b|\bwas\b|\blives\b|\bopens\b|\bcloses\b)/i.test(
     text,
   );
@@ -164,8 +198,6 @@ export function buildLearnedFactRecord(factText: string): LearnedFact {
   const cleanFact = factText.trim().slice(0, 600);
   const keywords = extractMemoryKeywords(cleanFact);
   const id = `fact_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-  // Extract a friendly short hint (first ~7 words)
   const hint = cleanFact.split(/\s+/).slice(0, 7).join(' ').slice(0, 240);
 
   return {
@@ -175,6 +207,51 @@ export function buildLearnedFactRecord(factText: string): LearnedFact {
     keywordsText: keywords.join(' ').slice(0, 400),
     createdAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Build a Q&A training record from the Admin-only AI trainer in Settings.
+ * Keywords combine BOTH the question and answer so natural variations match easily.
+ */
+export function buildQaLearnedFactRecord(questionHint: string, answerText: string): LearnedFact {
+  const cleanAnswer = answerText.trim().slice(0, 600);
+  const cleanQuestion = questionHint.trim().slice(0, 240);
+  const keywords = extractMemoryKeywords(`${cleanQuestion} ${cleanAnswer}`);
+  const id = `fact_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  return {
+    id,
+    factText: cleanAnswer,
+    questionHint: cleanQuestion || cleanAnswer.split(/\s+/).slice(0, 7).join(' ').slice(0, 240),
+    keywordsText: keywords.join(' ').slice(0, 400),
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Parse bulk lines for the Admin AI trainer.
+ * Supports either `सवाल = जवाब`, `सवाल -> जवाब`, `सवाल => जवाब`, or plain single-line facts.
+ */
+export function parseBulkTrainingLines(rawText: string): LearnedFact[] {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length >= 4);
+
+  const records: LearnedFact[] = [];
+  for (const line of lines.slice(0, 40)) {
+    const sepMatch = line.match(/^(.+?)\s*(?:=>|->|=)\s*(.+)$/);
+    if (sepMatch) {
+      const q = sepMatch[1].trim();
+      const a = sepMatch[2].trim();
+      if (a.length >= 4) {
+        records.push(buildQaLearnedFactRecord(q, a));
+        continue;
+      }
+    }
+    records.push(buildLearnedFactRecord(line));
+  }
+  return records;
 }
 
 export function loadLocalLearnedFacts(): LearnedFact[] {
@@ -204,12 +281,12 @@ export function saveLocalLearnedFacts(facts: LearnedFact[]): void {
 
 export function mergeLearnedFacts(localFacts: LearnedFact[], cloudFacts: LearnedFact[]): LearnedFact[] {
   const map = new Map<string, LearnedFact>();
-  const seenText = new Set<string>();
+  const seenKey = new Set<string>();
 
   for (const item of [...cloudFacts, ...localFacts]) {
-    const normKey = normalizeForMemory(item.factText);
-    if (!normKey || seenText.has(normKey)) continue;
-    seenText.add(normKey);
+    const normKey = `${normalizeForMemory(item.questionHint)}::${normalizeForMemory(item.factText)}`;
+    if (!item.factText.trim() || seenKey.has(normKey)) continue;
+    seenKey.add(normKey);
     map.set(item.id, item);
   }
 
@@ -232,7 +309,8 @@ export function removeLocalLearnedFact(id: string): LearnedFact[] {
 }
 
 /**
- * Search saved learned facts using synonym-aware token overlap.
+ * Search saved learned facts using cross-script synonyms, questionHint boost,
+ * and typo-tolerant fuzzy edit-distance matching.
  */
 export function matchLearnedFact(
   rawQuery: string,
@@ -246,52 +324,71 @@ export function matchLearnedFact(
 
   if (qRawTokens.length === 0) return null;
 
-  // Build expanded token set per query word so e.g. "pita" matches "पापा"
   const qGroups = qRawTokens.map((tok) => new Set(expandTokenSynonyms(tok)));
 
   let bestFact: LearnedFact | null = null;
   let bestScore = 0;
 
   for (const fact of facts) {
+    const fHintNorm = normalizeForMemory(fact.questionHint || '');
     const fTextNorm = normalizeForMemory(fact.factText);
-    const fKeySet = new Set(
-      `${fact.keywordsText} ${normalizeForMemory(fact.factText)}`
-        .split(/\s+/)
-        .filter((w) => w.length >= 2),
-    );
+    const fTokens = `${fact.keywordsText} ${fHintNorm} ${fTextNorm}`
+      .split(/\s+/)
+      .filter((w) => w.length >= 2);
+    const fKeySet = new Set(fTokens);
 
-    // Exact substring match gets top boost
     let score = 0;
     let matchedConcepts = 0;
 
+    // Exact phrase match against admin-taught questionHint gets big boost
+    if (fHintNorm.length >= 5 && (qNorm === fHintNorm || qNorm.includes(fHintNorm) || fHintNorm.includes(qNorm))) {
+      score += 30;
+    }
+
     for (const group of qGroups) {
       let groupMatched = false;
+      let isFuzzy = false;
       for (const word of group) {
-        if (fKeySet.has(word) || (word.length >= 3 && fTextNorm.includes(word))) {
+        if (fKeySet.has(word) || (word.length >= 3 && (fHintNorm.includes(word) || fTextNorm.includes(word)))) {
           groupMatched = true;
           break;
+        }
+        // Typo-tolerant fuzzy match for words >= 4 chars
+        if (word.length >= 4) {
+          for (const fTok of fTokens) {
+            if (fTok.length < 4) continue;
+            const maxDist = Math.max(word.length, fTok.length) >= 7 ? 2 : 1;
+            if (Math.abs(word.length - fTok.length) <= maxDist && editDistance(word, fTok) <= maxDist) {
+              groupMatched = true;
+              isFuzzy = true;
+              break;
+            }
+          }
+          if (groupMatched) break;
         }
       }
       if (groupMatched) {
         matchedConcepts += 1;
-        score += 10;
+        score += isFuzzy ? 7 : 10;
       }
     }
 
     const ratio = matchedConcepts / qGroups.length;
-    // Require strong concept match so unrelated questions never hit a wrong learned fact
-    if (matchedConcepts >= 2 && ratio >= 0.55) {
+    if (matchedConcepts >= 2 && ratio >= 0.5) {
       const totalScore = score + ratio * 12;
       if (totalScore > bestScore) {
         bestScore = totalScore;
         bestFact = fact;
       }
     } else if (qGroups.length === 1 && matchedConcepts === 1 && qRawTokens[0].length >= 4) {
-      const singleScore = 10;
+      const singleScore = score >= 10 ? score : 9;
       if (singleScore > bestScore) {
         bestScore = singleScore;
         bestFact = fact;
       }
+    } else if (score >= 30 && score > bestScore) {
+      bestScore = score;
+      bestFact = fact;
     }
   }
 

@@ -244,8 +244,8 @@ export function AssistantScreen({
       } else {
         setVoiceNotice(
           lang === 'en'
-            ? 'Could not play audio right now. Tap "Listen" to try again.'
-            : 'अभी आवाज़ नहीं चली। कृपया "सुनें" बटन पर दोबारा क्लिक करें।',
+            ? 'Voice could not play on this device right now.'
+            : 'अभी इस फ़ोन में आवाज़ नहीं चल सकी, कृपया "सुनें" दबाकर प्रयास करें।',
         );
       }
       window.setTimeout(() => {
@@ -423,9 +423,7 @@ export function AssistantScreen({
 
         // 2. Automatically speak the answer aloud right after text appears (user can stop anytime)
         if (autoSpeak && isSpeechSupported()) {
-          window.requestAnimationFrame(() => {
-            startSpeakingMessage(assistantMessage);
-          });
+          startSpeakingMessage(assistantMessage);
         }
       } catch {
         const fallbackText =
@@ -441,9 +439,7 @@ export function AssistantScreen({
         };
         setMessages((prev) => [...prev, errMsg]);
         if (autoSpeak && isSpeechSupported()) {
-          window.requestAnimationFrame(() => {
-            startSpeakingMessage(errMsg);
-          });
+          startSpeakingMessage(errMsg);
         }
       } finally {
         setIsGenerating(false);

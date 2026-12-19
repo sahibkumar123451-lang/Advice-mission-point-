@@ -27,7 +27,7 @@ export default defineConfig(() => {
         manifest: {
           id: '/',
           name: 'Advice Coaching Classes',
-          short_name: 'Advice Class',
+          short_name: 'Advice Coaching Classes',
           description:
             'Official coaching PWA for Advice Coaching Classes in Ramauli, Darbhanga, Bihar — TO STRUGGLE, TAKE SUCCESS.',
           theme_color: '#071426',
@@ -81,7 +81,7 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webp,jpg}'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/uploads\//],
+          navigateFallbackDenylist: [/^\/uploads\//, /^\/api\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

@@ -14,7 +14,7 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
 export const TRANSLATIONS = {
   en: {
     brandName: 'Advice Coaching Classes',
-    brandShort: 'Advice Class',
+    brandShort: 'Advice Coaching Classes',
     tagline: 'To Struggle, Take Success',
     nav: {
       home: 'Home',
@@ -214,7 +214,7 @@ export const TRANSLATIONS = {
   },
   hi: {
     brandName: 'एडवाइस कोचिंग क्लासेस',
-    brandShort: 'एडवाइस क्लास',
+    brandShort: 'एडवाइस कोचिंग क्लासेस',
     tagline: 'To Struggle, Take Success',
     nav: {
       home: 'होम',

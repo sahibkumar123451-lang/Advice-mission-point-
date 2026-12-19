@@ -41,6 +41,7 @@ import { formatDisplayDate } from '../../utils/coachingLogic';
 import { getAvatarPreset } from '../../utils/studentProfile';
 import type { AdminTab } from '../AdminPanel';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { AdminAiTrainerCard } from '../settings/AdminAiTrainerCard';
 import { GreyMovingLineLoader } from '../ui/MotionPrimitives';
 
 interface SettingsScreenProps {
@@ -61,6 +62,7 @@ interface SettingsScreenProps {
   onCreateNewSelfNote: () => void;
   onExportSelfNotes: () => void;
   isAdminUnlocked: boolean;
+  adminProofHash?: string | null;
   onOpenAdmin: (tab?: AdminTab) => void;
 }
 
@@ -84,6 +86,7 @@ export function SettingsScreen({
   onCreateNewSelfNote,
   onExportSelfNotes,
   isAdminUnlocked,
+  adminProofHash = null,
   onOpenAdmin,
 }: SettingsScreenProps) {
   const isHindi = settings.language === 'hi';
@@ -984,6 +987,11 @@ export function SettingsScreen({
         </div>
         </section>
       </div>
+
+      {/* Admin-only AI Training section — completely hidden from regular users */}
+      {isAdminUnlocked ? (
+        <AdminAiTrainerCard isHindi={isHindi} adminProofHash={adminProofHash} />
+      ) : null}
 
       {/* Attribution Footer */}
       <footer className="pt-4 pb-2 text-center border-t border-[var(--acc-border)]">

@@ -1548,3 +1548,32 @@ export async function loadAssistantLearnedFactsFromCloud(): Promise<CloudAssista
     return [];
   }
 }
+
+export async function deleteAssistantLearnedFactFromCloud(
+  id: string,
+  adminProofHash: string,
+): Promise<boolean> {
+  if (!adminProofHash || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return false;
+  }
+  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeId) return false;
+  try {
+    await retryWithExponentialBackoff(
+      async () => {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'adminDeleteTickets', 'assistantLearnedFacts', 'items', safeId), {
+          proofHash: adminProofHash,
+          createdAt: serverTimestamp(),
+        });
+        batch.delete(doc(db, 'assistantLearnedFacts', safeId));
+        await batch.commit();
+      },
+      { maxRetries: 1, baseDelayMs: 350, maxDelayMs: 1000 },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+

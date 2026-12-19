@@ -9,7 +9,9 @@ import {
 } from './chatbotKnowledgeBase';
 import {
   buildLearnedFactRecord,
+  buildQaLearnedFactRecord,
   matchLearnedFact,
+  parseBulkTrainingLines,
   parseSaveCommand,
 } from './assistantMemory';
 import {
@@ -284,5 +286,21 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
 
     const offlineRanked = rankVoicesForLang(fakeVoices, 'hi', true);
     assert.equal(offlineRanked[0]?.name, 'Local Hindi');
+  });
+
+  it('parses bulk admin training lines and matches typo-tolerant Q&A pairs', () => {
+    const bulk = parseBulkTrainingLines(
+      'कोचिंग कब खुलती है = सुबह 6 बजे से शाम 6 बजे तक\nरविवार को साप्ताहिक टेस्ट होता है',
+    );
+    assert.equal(bulk.length, 2);
+    assert.equal(bulk[0].questionHint, 'कोचिंग कब खुलती है');
+    assert.equal(bulk[0].factText, 'सुबह 6 बजे से शाम 6 बजे तक');
+
+    const qa = buildQaLearnedFactRecord('कोचिंग की फीस कितनी है?', 'कक्षा अनुसार अलग-अलग है।');
+    const hit1 = matchLearnedFact('coaching ki timng kya hai', bulk);
+    assert.ok(hit1 && hit1.factText.includes('6 बजे'));
+
+    const hit2 = matchLearnedFact('coaching ki fess kitni hai', [qa]);
+    assert.ok(hit2 && hit2.factText.includes('कक्षा अनुसार'));
   });
 });

@@ -149,7 +149,7 @@ interface AdminPanelProps {
   initialTab?: AdminTab;
   onClose: () => void;
   onSiteUpdated: () => Promise<void>;
-  onAdminSessionChange?: (unlocked: boolean) => void;
+  onAdminSessionChange?: (unlocked: boolean, proofHash?: string | null) => void;
 }
 
 const INPUT_CLASS =
@@ -274,7 +274,7 @@ export function AdminPanel({
   const [inlineHubPublished, setInlineHubPublished] = useState(true);
 
   useEffect(() => {
-    onAdminSessionChange?.(Boolean(adminProofHash));
+    onAdminSessionChange?.(Boolean(adminProofHash), adminProofHash);
   }, [adminProofHash, onAdminSessionChange]);
 
   useEffect(() => {
