@@ -66,6 +66,24 @@ const SYNONYM_GROUPS: string[][] = [
   ['जनसंख्या', 'आबादी', 'population', 'jansankhya', 'aabadi'],
   ['क्षेत्रफल', 'area', 'kshetrafal'],
   ['राजपाल', 'राज्यपाल', 'गवर्नर', 'governor', 'rajyapal'],
+  ['वेबसाइट', 'वेब', 'साइट', 'website', 'web', 'site', 'webpage'],
+  ['इंटरनेट', 'नेट', 'internet', 'net', 'online', 'ऑनलाइन'],
+  ['कंप्यूटर', 'लैपटॉप', 'पीसी', 'computer', 'laptop', 'pc'],
+  ['ऐप', 'एप्लीकेशन', 'सॉफ्टवेयर', 'app', 'application', 'software'],
+  ['आज', 'today', 'aaj'],
+  ['कल', 'बीता', 'आगामी', 'tomorrow', 'yesterday', 'kal'],
+  ['साप्ताहिक', 'सप्ताह', 'हफ्ता', 'weekly', 'week', 'saptahik', 'hafta'],
+  ['नियम', 'कानून', 'शर्तें', 'rule', 'rules', 'niyam', 'regulation'],
+  ['शुरू', 'प्रारंभ', 'स्टार्ट', 'start', 'begin', 'shuru'],
+  ['खाना', 'भोजन', 'नाश्ता', 'food', 'meal', 'lunch', 'dinner', 'khana'],
+  ['पानी', 'जल', 'water', 'pani', 'jal'],
+  ['बिजली', 'विद्युत', 'करंट', 'electricity', 'power', 'current', 'bijli'],
+  ['संचालक', 'मालिक', 'अध्यक्ष', 'प्रिंसिपल', 'डायरेक्टर', 'owner', 'director', 'founder', 'principal', 'head', 'sanchalak'],
+  ['कार्यक्रम', 'समारोह', 'उत्सव', 'पर्व', 'मेला', 'event', 'program', 'function', 'celebration', 'karyakram'],
+  ['तारीख', 'दिनांक', 'तिथि', 'date', 'tarikh', 'dinank'],
+  ['योजना', 'स्कीम', 'सुविधा', 'scheme', 'facility', 'plan', 'yojana', 'suvidha'],
+  ['लाइब्रेरी', 'पुस्तकालय', 'library'],
+  ['प्रयोगशाला', 'लैब', 'lab', 'laboratory'],
 ];
 
 const STOP_WORDS = new Set([
@@ -73,12 +91,14 @@ const STOP_WORDS = new Set([
   'तो', 'ही', 'ने', 'कि', 'यह', 'वह', 'ये', 'वे', 'इस', 'उस', 'इन', 'उन', 'एक', 'जो', 'कर', 'किया', 'करते',
   'क्या', 'कौन', 'कब', 'कहाँ', 'कहा', 'कैसे', 'कितना', 'कितने', 'कितनी', 'क्यों', 'बताओ', 'बताइए', 'बताएं', 'बताएँ',
   'नाम', 'वाला', 'वाले', 'वाली', 'अपना', 'अपने', 'उसका', 'उनका', 'मेरा', 'मेरी', 'तुम', 'आप', 'हम', 'हमारे', 'श्री',
+  'होने', 'होगा', 'होगी', 'होंगे', 'रहा', 'रही', 'रहे', 'गया', 'गयी', 'गई', 'करना', 'चाहिए', 'लिए', 'बारे',
   'hai', 'hain', 'tha', 'the', 'thi', 'hun', 'ho', 'ka', 'ki', 'ke', 'ko', 'se', 'me', 'mein', 'main', 'par',
   'aur', 'ya', 'bhi', 'to', 'hi', 'ne', 'ye', 'wo', 'woh', 'is', 'us', 'ek', 'jo', 'kya', 'kaun', 'kon', 'kab',
   'kaha', 'kahan', 'kaise', 'kitna', 'kitne', 'kyu', 'kyon', 'batao', 'bataiye', 'naam', 'name', 'what', 'who',
   'where', 'when', 'how', 'why', 'tell', 'please', 'pls', 'ji', 'shri', 'mr', 'mrs', 'his', 'her', 'their', 'our',
   'are', 'was', 'were', 'the', 'for', 'and', 'with', 'about', 'from', 'that', 'this', 'dot', 'save', 'advice',
-  'hota', 'hoti', 'hote', 'lagta', 'milega', 'milegi',
+  'hota', 'hoti', 'hote', 'lagta', 'milega', 'milegi', 'hone', 'wala', 'wale', 'wali', 'hoga', 'hogi', 'honge',
+  'raha', 'rahi', 'rahe', 'gaya', 'gayi', 'karna', 'karte', 'karti', 'karo', 'bare', 'baare', 'liye', 'chahiye',
 ]);
 
 function normalizeForMemory(input: string): string {
@@ -144,15 +164,69 @@ export function extractMemoryKeywords(text: string): string[] {
   return Array.from(out).slice(0, 36);
 }
 
+function stemMemoryToken(tok: string): string {
+  const t = tok.trim().toLowerCase();
+  if (t.length <= 3) return t;
+  if (/^[a-z]+$/.test(t)) {
+    if (t.endsWith('ing') && t.length > 6) return t.slice(0, -3);
+    if (t.endsWith('ies') && t.length > 5) return `${t.slice(0, -3)}y`;
+    if (t.endsWith('ed') && t.length > 5) return t.slice(0, -2);
+    if (t.endsWith('s') && !t.endsWith('ss') && t.length > 4) return t.slice(0, -1);
+    return t;
+  }
+  if (/[\u0900-\u097F]/.test(t) && t.length >= 4) {
+    if (/(?:ियों|ाओं)$/.test(t)) return t.slice(0, -3);
+    if (/(?:ता|ती|ते|ना|नी|ने|गा|गी|गे|ों|ें|याँ)$/.test(t)) return t.slice(0, -2);
+  }
+  return t;
+}
+
 /**
- * Detects `advice.ai.save` and common voice-typed variants like
- * `advice.ay dot sev`, `advice ai save`, `advice dot ai dot save`, `इसे सेव करो`.
+ * Detects `advice.ai.save`, voice-typed variants (`advice.ay dot sev`, `इसे सेव करो`),
+ * AND natural explicit teaching phrases like `याद रखो कि ...`, `सीख लो: ...`,
+ * `अगर कोई पूछे ... तो बताना ...`, `remember that ...`.
  */
 export function parseSaveCommand(rawText: string): {
   isSaveCommand: boolean;
   inlineFact: string;
+  questionHint?: string;
 } {
   const cleaned = rawText.trim();
+
+  // Pattern A: Explicit Q&A teaching: "अगर कोई पूछे X तो बताना Y" / "if anyone asks X say Y"
+  const conditionalQaMatch =
+    cleaned.match(
+      /^(?:अगर|यदि)\s+(?:कोई|कोइ)?\s*(?:तुमसे|आपसे)?\s*पूछे\s*(?:कि)?\s*[:\-–—]?\s*(.+?)\s*(?:तो|तो\s+उसे|तो\s+जवाब\s+देना|तो\s+बताना|तो\s+कहना)\s*(?:बताना|कहना|जवाब\s+देना)?\s*(?:कि)?\s*[:\-–—]?\s*(.+)$/i,
+    ) ||
+    cleaned.match(
+      /^if\s+(?:anyone|someone)\s+asks?\s+(.+?)\s*(?:,|then)?\s*(?:tell|say|answer|reply)\s*(?:that)?\s*[:\-–—]?\s*(.+)$/i,
+    );
+  if (conditionalQaMatch) {
+    const qHint = conditionalQaMatch[1].replace(/^["'“‘]+|["'”’]+$/g, '').trim();
+    const ans = conditionalQaMatch[2].replace(/^["'“‘]+|["'”’]+$/g, '').trim();
+    if (qHint.length >= 4 && ans.length >= 4) {
+      return {
+        isSaveCommand: true,
+        inlineFact: ans,
+        questionHint: qHint,
+      };
+    }
+  }
+
+  // Pattern B: Direct explicit teaching prefix ("याद रखो कि ...", "सीख लो: ...", "remember that ...")
+  const explicitPrefixMatch = cleaned.match(
+    /^(?:यह\s+बात\s+|ये\s+बात\s+|मेरी\s+बात\s+|कृपया\s+)?(?:याद\s+रखो|याद\s+रखना|याद\s+कर\s+लो|सीख\s+लो|सेव\s+करो|सेव\s+कर\s+लो|नोट\s+कर\s+लो|remember(?:\s+this)?|learn\s+this)\s*(?:कि|that)?\s*[:\-–—,]?\s*(.+)$/i,
+  );
+  if (explicitPrefixMatch) {
+    const body = explicitPrefixMatch[1].replace(/^[,.\-–—:|।]+|[,.\-–—:|।]+$/g, '').trim();
+    if (body.length >= 6) {
+      return {
+        isSaveCommand: true,
+        inlineFact: body,
+      };
+    }
+  }
+
   const patterns: RegExp[] = [
     /(?:advice\s*(?:\.|dot)?\s*(?:ai|ay|a\.?i\.?)\s*(?:\.|dot)?\s*(?:save|sev|सेव))/gi,
     /(?:सेव|save)\s*(?:करो|कर दो|कर लीजिए|कर लो)?\s*(?:advice\s*(?:\.|dot)?\s*(?:ai|ay))/gi,
@@ -341,7 +415,12 @@ export function matchLearnedFact(
 
   if (qRawTokens.length === 0) return null;
 
-  const qGroups = qRawTokens.map((tok) => new Set(expandTokenSynonyms(tok)));
+  const qGroups = qRawTokens.map((tok) => {
+    const syms = expandTokenSynonyms(tok);
+    const stem = stemMemoryToken(tok);
+    if (stem.length >= 3) syms.push(stem);
+    return new Set(syms);
+  });
 
   let bestFact: LearnedFact | null = null;
   let bestScore = 0;
@@ -349,13 +428,20 @@ export function matchLearnedFact(
   for (const fact of facts) {
     const fHintNorm = normalizeForMemory(fact.questionHint || '');
     const fTextNorm = normalizeForMemory(fact.factText);
-    const fTokens = `${fact.keywordsText} ${fHintNorm} ${fTextNorm}`
+    const fRawTokens = `${fact.keywordsText} ${fHintNorm} ${fTextNorm}`
       .split(/\s+/)
       .filter((w) => w.length >= 2);
+    const fTokens = Array.from(
+      new Set([
+        ...fRawTokens,
+        ...fRawTokens.map((w) => stemMemoryToken(w)).filter((w) => w.length >= 3),
+      ]),
+    );
     const fKeySet = new Set(fTokens);
 
     let score = 0;
     let matchedConcepts = 0;
+    let maxMatchedTokenLen = 0;
 
     // Exact phrase match against admin-taught questionHint gets big boost
     if (fHintNorm.length >= 5 && (qNorm === fHintNorm || qNorm.includes(fHintNorm) || fHintNorm.includes(qNorm))) {
@@ -365,9 +451,11 @@ export function matchLearnedFact(
     for (const group of qGroups) {
       let groupMatched = false;
       let isFuzzy = false;
+      let longest = 0;
       for (const word of group) {
         if (fKeySet.has(word) || (word.length >= 3 && (fHintNorm.includes(word) || fTextNorm.includes(word)))) {
           groupMatched = true;
+          longest = Math.max(longest, word.length);
           break;
         }
         // Typo-tolerant fuzzy match for words >= 4 chars
@@ -378,6 +466,7 @@ export function matchLearnedFact(
             if (Math.abs(word.length - fTok.length) <= maxDist && editDistance(word, fTok) <= maxDist) {
               groupMatched = true;
               isFuzzy = true;
+              longest = Math.max(longest, word.length);
               break;
             }
           }
@@ -386,6 +475,7 @@ export function matchLearnedFact(
       }
       if (groupMatched) {
         matchedConcepts += 1;
+        maxMatchedTokenLen = Math.max(maxMatchedTokenLen, longest);
         score += isFuzzy ? 7 : 10;
       }
     }
@@ -401,6 +491,17 @@ export function matchLearnedFact(
       const singleScore = score >= 10 ? score : 9;
       if (singleScore > bestScore) {
         bestScore = singleScore;
+        bestFact = fact;
+      }
+    } else if (
+      qGroups.length === 2 &&
+      matchedConcepts === 1 &&
+      maxMatchedTokenLen >= 5 &&
+      score >= 10
+    ) {
+      // Allow high-specificity entity match when second token is a question context word
+      if (score > bestScore) {
+        bestScore = score;
         bestFact = fact;
       }
     } else if (score >= 30 && score > bestScore) {

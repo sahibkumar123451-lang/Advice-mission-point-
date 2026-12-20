@@ -8,7 +8,7 @@ function cleanKnowledgeQuery(raw: string): string {
   return raw
     .replace(/[?!।,;:()"'“”‘’]+/g, ' ')
     .replace(
-      /(के बारे में बताओ|के बारे में बताइए|के बारे में|क्या होता है|क्या होती है|क्या होते हैं|क्या है|किसे कहते हैं|कौन थे|कौन थी|कौन हैं|कौन है|कहाँ है|कहाँ स्थित है|कब हुआ था|कब हुई थी|कैसे होता है|का मतलब|का अर्थ|की परिभाषा|समझाओ|समझाइए|बताओ|बताइए|tell me about|what is the|what is a|what is an|what is|who was the|who was|who is the|who is|where is|define|explain|meaning of)/gi,
+      /(के बारे में बताओ|के बारे में बताइए|के बारे में|क्या होता है|क्या होती है|क्या होते हैं|क्या है|किसे कहते हैं|कौन थे|कौन थी|कौन हैं|कौन है|कहाँ है|कहाँ स्थित है|कब हुआ था|कब हुई थी|कैसे होता है|का मतलब|का अर्थ|की परिभाषा|समझाओ|समझाइए|बताओ|बताइए|tell me about|what is the|what is a|what is an|what is|who was the|who was|who is the|who is|where is|define|explain|meaning of|\b(?:kya|kaun|kon|kab|kaha|kahan|kaise|kisne|kisko|ke|ki|ka|ko|se|me|mein|hai|hain|tha|the|thi|hota|hoti|batao|bataiye|samjhao|matlab|arth|baare|bare)\b)/gi,
       ' ',
     )
     .replace(/\s+/g, ' ')
@@ -69,7 +69,7 @@ export default async function handler(
     };
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4500);
+    const timeout = setTimeout(() => controller.abort(), 2200);
     try {
       const searchUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleaned)}&format=json&utf8=1&srlimit=1`;
       const searchRes = await fetch(searchUrl, { headers, signal: controller.signal });

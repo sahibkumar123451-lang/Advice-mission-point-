@@ -54,9 +54,11 @@ import {
   loadAiKnowledgeBaseFromCloud,
   loadAssistantLearnedFactsFromCloud,
   queryAiKnowledgeCloudByTokens,
+  saveAiKnowledgeItemToCloud,
   submitAiLearningCandidateToCloud,
 } from '../../utils/firebaseClient';
 import {
+  buildKnowledgeItem,
   buildKnowledgeSearchIndex,
   computeLatestKnowledgeTimestamp,
   loadAiKnowledgeLastSyncIso,
@@ -314,42 +316,52 @@ export function AssistantScreen({
   }, []);
 
   // Load permanent AI Knowledge Base (IndexedDB instant cache + incremental delta Firestore sync)
+  // and gently refresh on window focus (throttled to >= 45s) so newly taught answers sync across phones
   useEffect(() => {
     let active = true;
-    void (async () => {
+    let lastDeltaSyncAt = 0;
+
+    const syncKnowledgeAndMemory = async (isInitial = false) => {
+      const now = Date.now();
+      if (!isInitial && now - lastDeltaSyncAt < 45000) return;
+      lastDeltaSyncAt = now;
+
       const cached = await loadCachedAiKnowledge();
-      if (active && cached.length > 0) {
+      if (isInitial && active && cached.length > 0) {
         buildKnowledgeSearchIndex(cached);
         setKnowledgeBase(cached);
       }
+
       const lastSyncIso = cached.length > 0 ? loadAiKnowledgeLastSyncIso() : undefined;
       const cloud = await loadAiKnowledgeBaseFromCloud(15000, lastSyncIso);
-      if (!active || cloud.length === 0) return;
-      const merged = mergeKnowledgeLists(cloud, cached);
-      buildKnowledgeSearchIndex(merged);
-      setKnowledgeBase(merged);
-      void saveCachedAiKnowledgeBulk(cloud);
-      const latest = computeLatestKnowledgeTimestamp(merged);
-      if (latest) saveAiKnowledgeLastSyncIso(latest);
-    })();
-    return () => {
-      active = false;
-    };
-  }, []);
+      if (active && cloud.length > 0) {
+        const merged = mergeKnowledgeLists(cloud, cached);
+        buildKnowledgeSearchIndex(merged);
+        setKnowledgeBase(merged);
+        void saveCachedAiKnowledgeBulk(cloud);
+        const latest = computeLatestKnowledgeTimestamp(merged);
+        if (latest) saveAiKnowledgeLastSyncIso(latest);
+      }
 
-  // Load shared learned facts from Firestore once on mount (gracefully keeps local facts offline)
-  useEffect(() => {
-    let active = true;
-    void loadAssistantLearnedFactsFromCloud().then((cloudFacts) => {
-      if (!active || cloudFacts.length === 0) return;
-      setLearnedFacts((prev) => {
-        const merged = mergeLearnedFacts(prev, cloudFacts);
-        saveLocalLearnedFacts(merged);
-        return merged;
-      });
-    });
+      const cloudFacts = await loadAssistantLearnedFactsFromCloud();
+      if (active && cloudFacts.length > 0) {
+        setLearnedFacts((prev) => {
+          const merged = mergeLearnedFacts(prev, cloudFacts);
+          saveLocalLearnedFacts(merged);
+          return merged;
+        });
+      }
+    };
+
+    void syncKnowledgeAndMemory(true);
+    const handleFocus = () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      void syncKnowledgeAndMemory(false);
+    };
+    window.addEventListener('focus', handleFocus);
     return () => {
       active = false;
+      window.removeEventListener('focus', handleFocus);
     };
   }, []);
 
@@ -650,27 +662,63 @@ export function AssistantScreen({
     }
   }, []);
 
+  const persistConfirmedTeachingAcrossUsers = useCallback(
+    (
+      queryText: string,
+      fact: NonNullable<Awaited<ReturnType<typeof processAssistantQuery>>['factToPersist']>,
+    ) => {
+      // 1. Always store locally on this device immediately
+      const updatedFacts = addLocalLearnedFact(fact);
+      setLearnedFacts(updatedFacts);
+
+      // 2. If Admin is unlocked, ALSO publish straight to shared Cloud Knowledge Base so every user gets it instantly
+      if (effectiveAdminProofHash) {
+        const cloudItem = buildKnowledgeItem({
+          questionText: fact.questionHint || queryText,
+          answerText: fact.factText,
+          category: 'Trained Memory',
+          keywordsText: fact.keywordsText,
+          sourceName: 'Chat Teaching',
+          contentType: 'qa',
+        });
+        setKnowledgeBase((prev) => {
+          const merged = mergeKnowledgeLists([cloudItem], prev);
+          buildKnowledgeSearchIndex(merged);
+          return merged;
+        });
+        void saveCachedAiKnowledgeBulk([cloudItem]);
+        void saveAiKnowledgeItemToCloud(cloudItem, effectiveAdminProofHash, true);
+        return;
+      }
+
+      // 3. For students/visitors who explicitly invoked save/remember, submit sanitized anonymized candidate for everyone
+      const sanitized = buildSafeLearningCandidate({
+        questionText: fact.questionHint || queryText,
+        answerText: fact.factText,
+        learningType: 'general_fact',
+        consentGranted: true,
+      });
+      if (sanitized.accepted) {
+        const { isNew, entry } = upsertLocalLearningQueueItem(sanitized.item);
+        if (isNew) {
+          void submitAiLearningCandidateToCloud(entry);
+        }
+      }
+    },
+    [effectiveAdminProofHash],
+  );
+
   const queueLearningCandidateSafely = useCallback(
     (
       queryText: string,
       result: Awaited<ReturnType<typeof processAssistantQuery>>,
     ) => {
-      if (!learningConsent) return;
       if (result.factToPersist) {
-        const sanitized = buildSafeLearningCandidate({
-          questionText: result.factToPersist.questionHint || queryText,
-          answerText: result.factToPersist.factText,
-          learningType: 'general_fact',
-          consentGranted: true,
-        });
-        if (sanitized.accepted) {
-          const { isNew, entry } = upsertLocalLearningQueueItem(sanitized.item);
-          if (isNew) {
-            void submitAiLearningCandidateToCloud(entry);
-          }
-        }
+        persistConfirmedTeachingAcrossUsers(queryText, result.factToPersist);
         return;
       }
+
+      if (!learningConsent) return;
 
       if (result.kind === 'unknown') {
         const sanitized = buildSafeLearningCandidate({
@@ -703,7 +751,7 @@ export function AssistantScreen({
         }
       }
     },
-    [learningConsent],
+    [learningConsent, persistConfirmedTeachingAcrossUsers],
   );
 
   const sendMessage = useCallback(
@@ -776,11 +824,7 @@ export function AssistantScreen({
           setResponseLang(result.responseLanguage);
         }
 
-        // Save taught fact locally for this user; queue anonymized copy for Admin review (never auto-publish globally!)
-        if (result.factToPersist) {
-          const updatedFacts = addLocalLearnedFact(result.factToPersist);
-          setLearnedFacts(updatedFacts);
-        }
+        // Persist taught fact locally + share across users (live Cloud KB if Admin, sanitized queue otherwise)
         queueLearningCandidateSafely(query, result);
 
         contextRef.current = {
@@ -882,9 +926,6 @@ export function AssistantScreen({
         });
         if (targetSessionId !== activeSessionIdRef.current) return;
 
-        if (result.factToPersist) {
-          setLearnedFacts(addLocalLearnedFact(result.factToPersist));
-        }
         queueLearningCandidateSafely(userMsg.text, result);
 
         const assistantMessage: AssistantMessage = {

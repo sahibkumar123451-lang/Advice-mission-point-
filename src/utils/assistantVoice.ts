@@ -34,7 +34,7 @@ let activeAbortController: AbortController | null = null;
 const clientTtsCache = new Map<string, ArrayBuffer>();
 const CLIENT_CACHE_MAX = 40;
 
-// Short backoff only when /api/tts returns 404/405 (static host without backend)
+// Short backoff when /api/tts returns 404/405/502/503 or times out
 let serverTtsDisabledUntil = 0;
 
 function isBrowserSpeechAvailable(): boolean {
@@ -125,10 +125,10 @@ function bindVoiceListener(): void {
 
 /**
  * Unlock BOTH Web Audio API (AudioContext) AND HTMLAudioElement AND Web Speech API
- * right inside the user's tap/click/Enter gesture so audio plays smoothly on every phone.
+ * right inside the user's tap/click/Enter gesture so audio plays immediately on every phone.
  */
 export function primeSpeechEngine(): void {
-  // 1. Unlock persistent AudioContext (best cross-mobile unlock mechanism!)
+  // 1. Unlock persistent AudioContext (best cross-mobile unlock mechanism)
   const ctx = getOrCreateAudioContext();
   if (ctx) {
     try {
@@ -174,13 +174,20 @@ export function primeSpeechEngine(): void {
     }
   }
 
-  // 3. Prime Web Speech voices cache
+  // 3. Prime Web Speech voices & unlock mobile speech synthesis gate cleanly when idle
   if (isBrowserSpeechAvailable()) {
     bindVoiceListener();
     refreshCachedVoices();
     try {
-      if (window.speechSynthesis.paused) {
-        window.speechSynthesis.resume();
+      const synth = window.speechSynthesis;
+      if (synth.paused) {
+        synth.resume();
+      }
+      if (!synth.speaking && !synth.pending) {
+        const silentWarmup = new SpeechSynthesisUtterance('');
+        silentWarmup.volume = 0;
+        silentWarmup.rate = 1;
+        synth.speak(silentWarmup);
       }
     } catch {
       // ignore
@@ -189,8 +196,8 @@ export function primeSpeechEngine(): void {
 }
 
 /**
- * Clean markdown and convert common English acronyms/ordinals into natural Hindi
- * spoken equivalents when speaking in Hindi.
+ * Clean markdown and convert common English acronyms/ordinals/web/daily terms into natural Hindi
+ * spoken equivalents when speaking in Hindi so pronunciation sounds human and effortless.
  */
 export function prepareTextForSpeech(rawText: string, lang: AssistantLang): string {
   let text = rawText
@@ -208,7 +215,7 @@ export function prepareTextForSpeech(rawText: string, lang: AssistantLang): stri
     .replace(/\n/g, lang === 'hi' ? ', ' : ', ')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
     .replace(/[()[\]{}"'“”‘’]/g, ' ')
-    .replace(/\s*[—–|]+\s*/g, lang === 'hi' ? ' ' : ', ');
+    .replace(/\s*[—–|]+\s*/g, lang === 'hi' ? ', ' : ', ');
 
   if (lang === 'hi') {
     const replacements: Array<[RegExp, string]> = [
@@ -222,6 +229,33 @@ export function prepareTextForSpeech(rawText: string, lang: AssistantLang): stri
       [/\bP\.?\s*W\.?\s*A\.?\b/gi, 'पी डब्ल्यू ए'],
       [/advice\.ai\.save/gi, 'एडवाइस ए आई सेव'],
       [/\bA\.?\s*I\.?\b/gi, 'ए आई'],
+      [/\bH\.?\s*T\.?\s*T\.?\s*P\.?\s*S\b/gi, 'एच टी टी पी एस'],
+      [/\bH\.?\s*T\.?\s*T\.?\s*P\b/gi, 'एच टी टी पी'],
+      [/\bH\.?\s*T\.?\s*M\.?\s*L\b/gi, 'एच टी एम एल'],
+      [/\bC\.?\s*S\.?\s*S\b/gi, 'सी एस एस'],
+      [/\bU\.?\s*R\.?\s*L\b/gi, 'यू आर एल'],
+      [/\bD\.?\s*N\.?\s*S\b/gi, 'डी एन एस'],
+      [/\bI\.?\s*P\.?\b/gi, 'आई पी'],
+      [/\bU\.?\s*P\.?\s*I\b/gi, 'यू पी आई'],
+      [/\bO\.?\s*T\.?\s*P\b/gi, 'ओ टी पी'],
+      [/\bA\.?\s*T\.?\s*M\b/gi, 'ए टी एम'],
+      [/\bG\.?\s*S\.?\s*T\b/gi, 'जी एस टी'],
+      [/\bP\.?\s*A\.?\s*N\b/gi, 'पैन'],
+      [/\bS\.?\s*I\.?\s*M\b/gi, 'सिम'],
+      [/\bQ\.?\s*R\.?\b/gi, 'क्यू आर'],
+      [/\bG\.?\s*P\.?\s*S\b/gi, 'जी पी एस'],
+      [/\bC\.?\s*P\.?\s*U\b/gi, 'सी पी यू'],
+      [/\bR\.?\s*A\.?\s*M\b/gi, 'रैम'],
+      [/\bR\.?\s*O\.?\s*M\b/gi, 'रोम'],
+      [/\bI\.?\s*S\.?\s*R\.?\s*O\b/gi, 'इसरो'],
+      [/\bWi-?Fi\b/gi, 'वाई फाई'],
+      [/\b4G\b/gi, 'फोर जी'],
+      [/\b5G\b/gi, 'फाइव जी'],
+      [/\bGB\b/g, 'जी बी'],
+      [/\bMB\b/g, 'एम बी'],
+      [/°C/gi, ' डिग्री सेल्सियस'],
+      [/°F/gi, ' डिग्री फ़ारेनहाइट'],
+      [/(\d+(?:\.\d+)?)\s*%/g, '$1 प्रतिशत'],
       [/\bWhatsApp\b/gi, 'व्हाट्सएप'],
       [/\bGoogle Maps\b/gi, 'गूगल मैप्स'],
       [/\bTO STRUGGLE,\s*TAKE SUCCESS\.?/gi, 'टू स्ट्रगल, टेक सक्सेस'],
@@ -286,9 +320,9 @@ export function prepareTextForSpeech(rawText: string, lang: AssistantLang): stri
 }
 
 /**
- * Split long responses into short sentence chunks so playback stays crisp and fast.
+ * Split responses into short conversational breath chunks so playback starts fast and sounds natural.
  */
-export function splitTextIntoSpeechChunks(text: string, maxLen = 175): string[] {
+export function splitTextIntoSpeechChunks(text: string, maxLen = 115): string[] {
   const cleaned = text.trim();
   if (!cleaned) return [];
   if (cleaned.length <= maxLen) return [cleaned];
@@ -311,14 +345,30 @@ export function splitTextIntoSpeechChunks(text: string, maxLen = 175): string[] 
       if (trimmed.length <= maxLen) {
         current = trimmed;
       } else {
-        const words = trimmed.split(/\s+/);
+        // Prefer splitting on natural comma/clause pauses before falling back to arbitrary words
+        const subClauses = trimmed.split(/(?<=,)\s+/);
         let piece = '';
-        for (const w of words) {
-          if ((piece + ' ' + w).trim().length <= maxLen) {
-            piece = (piece + ' ' + w).trim();
+        for (const clause of subClauses) {
+          if ((piece + ' ' + clause).trim().length <= maxLen) {
+            piece = (piece + ' ' + clause).trim();
           } else {
-            if (piece) chunks.push(piece);
-            piece = w;
+            if (piece) {
+              chunks.push(piece);
+              piece = '';
+            }
+            if (clause.length <= maxLen) {
+              piece = clause;
+            } else {
+              const words = clause.split(/\s+/);
+              for (const w of words) {
+                if ((piece + ' ' + w).trim().length <= maxLen) {
+                  piece = (piece + ' ' + w).trim();
+                } else {
+                  if (piece) chunks.push(piece);
+                  piece = w;
+                }
+              }
+            }
           }
         }
         if (piece) current = piece;
@@ -337,6 +387,9 @@ export function rankVoicesForLang(
 ): SpeechSynthesisVoice[] {
   if (!voices || voices.length === 0) return [];
 
+  const isRoboticVoice = (vn: string): boolean =>
+    /(espeak|compact|eloquence|festival|pico|klatt)/i.test(vn);
+
   if (lang === 'hi') {
     const scoreHindi = (v: SpeechSynthesisVoice): number => {
       const vl = (v.lang || '').toLowerCase();
@@ -344,12 +397,16 @@ export function rankVoicesForLang(
       let score = 0;
       if (vl === 'hi-in') score += 100;
       else if (vl.startsWith('hi')) score += 80;
+      if (score === 0) return 0;
+
       if (vn.includes('google') && (vn.includes('hindi') || vn.includes('हिन्दी'))) score += 35;
+      if (vn.includes('natural') || vn.includes('neural') || vn.includes('wavenet')) score += 34;
       if (vn.includes('swara') || vn.includes('madhur') || vn.includes('lekha')) score += 30;
       if (vn.includes('hindi') || vn.includes('हिन्दी')) score += 25;
       if (vn.includes('microsoft') && vl.startsWith('hi')) score += 20;
-      if (score > 0 && preferOffline && v.localService) score += 45;
-      return score;
+      if (isRoboticVoice(vn)) score -= 60;
+      if (preferOffline && v.localService) score += 45;
+      return Math.max(score, 1);
     };
 
     return voices
@@ -367,10 +424,13 @@ export function rankVoicesForLang(
     else if (vl === 'en-gb') score += 80;
     else if (vl === 'en-us') score += 75;
     else if (vl.startsWith('en')) score += 60;
+    if (score === 0) return 0;
+
     if (vn.includes('google') && vl.startsWith('en')) score += 20;
-    if (vn.includes('natural') || vn.includes('neerja') || vn.includes('prabhat')) score += 25;
-    if (score > 0 && preferOffline && v.localService) score += 40;
-    return score;
+    if (vn.includes('natural') || vn.includes('neural') || vn.includes('neerja') || vn.includes('prabhat')) score += 28;
+    if (isRoboticVoice(vn)) score -= 55;
+    if (preferOffline && v.localService) score += 40;
+    return Math.max(score, 1);
   };
 
   return voices
@@ -442,7 +502,10 @@ export function stopAssistantSpeech(): void {
 
   if (isBrowserSpeechAvailable()) {
     try {
-      window.speechSynthesis.cancel();
+      const synth = window.speechSynthesis;
+      if (synth.speaking || synth.pending) {
+        synth.cancel();
+      }
     } catch {
       // ignore
     }
@@ -454,16 +517,47 @@ export function isSpeechSupported(): boolean {
 }
 
 /**
- * Last-resort offline fallback: browser Web Speech API with multi-voice retry + silent-hang watchdog.
+ * Shape subtle human pitch & conversational cadence per clause so replies sound warm & alive.
+ */
+function getHumanProsody(
+  chunkText: string,
+  chunkIdx: number,
+  lang: AssistantLang,
+): { rate: number; pitch: number } {
+  const t = chunkText.trim();
+  const isQuestion = /[?？]$/.test(t) || /^(?:क्या|कैसे|कौन|कब|कहाँ|क्यों)\s/u.test(t);
+  const isExclaim = /[!！]$/.test(t);
+
+  if (lang === 'en') {
+    return {
+      rate: isQuestion ? 1.03 : 1.05,
+      pitch: isQuestion ? 1.05 : isExclaim ? 1.04 : chunkIdx % 2 === 0 ? 1.0 : 0.98,
+    };
+  }
+
+  return {
+    rate: isQuestion ? 1.04 : isExclaim ? 1.06 : 1.05,
+    pitch: isQuestion ? 1.05 : isExclaim ? 1.04 : chunkIdx % 2 === 0 ? 1.01 : 0.98,
+  };
+}
+
+/**
+ * Synchronous-start Web Speech API engine with expressive human prosody,
+ * fast silent-hang watchdog, and seamless handoff to server MP3 if needed.
  */
 function speakViaWebSpeechFallback(
   chunks: string[],
   lang: AssistantLang,
   myToken: number,
   callbacks: SpeakCallbacks,
+  allowServerFallback = false,
 ): void {
   if (!isBrowserSpeechAvailable()) {
-    callbacks.onError?.('unsupported');
+    if (allowServerFallback) {
+      void playChunksMultiEngine(chunks, lang, myToken, callbacks);
+    } else {
+      callbacks.onError?.('unsupported');
+    }
     return;
   }
 
@@ -482,7 +576,7 @@ function speakViaWebSpeechFallback(
   const allVoices = refreshCachedVoices();
   const rankedLangVoices = rankVoicesForLang(allVoices, lang, isOffline);
   const attempts: Array<{ voice: SpeechSynthesisVoice | null; forceLang: boolean }> = [
-    ...rankedLangVoices.map((v) => ({ voice: v, forceLang: true })),
+    ...rankedLangVoices.slice(0, 2).map((v) => ({ voice: v, forceLang: true })),
     { voice: null, forceLang: true },
     { voice: null, forceLang: false },
   ];
@@ -511,6 +605,27 @@ function speakViaWebSpeechFallback(
     }, 5000);
   };
 
+  const tryServerFallbackOrReport = (errCode?: string) => {
+    const canUseServer =
+      allowServerFallback &&
+      !startedNotified &&
+      (typeof navigator === 'undefined' || navigator.onLine) &&
+      Date.now() >= serverTtsDisabledUntil;
+
+    if (canUseServer) {
+      void playChunksMultiEngine(chunks.slice(chunkIndex), lang, myToken, callbacks, false);
+      return;
+    }
+
+    if (errCode === 'not-allowed') {
+      callbacks.onError?.('blocked');
+    } else if (errCode === 'language-unavailable' || errCode === 'voice-unavailable') {
+      callbacks.onError?.('no-voice');
+    } else {
+      callbacks.onError?.('failed');
+    }
+  };
+
   const speakCurrentChunk = () => {
     if (myToken !== activeSpeechToken) return;
     if (chunkIndex >= chunks.length) {
@@ -526,15 +641,17 @@ function speakViaWebSpeechFallback(
     }
 
     const attempt = attempts[attemptIndex] || { voice: null, forceLang: false };
-    const utterance = new SpeechSynthesisUtterance(chunks[chunkIndex]);
+    const chunkText = chunks[chunkIndex];
+    const prosody = getHumanProsody(chunkText, chunkIndex, lang);
+    const utterance = new SpeechSynthesisUtterance(chunkText);
     if (attempt.voice) {
       utterance.voice = attempt.voice;
       utterance.lang = attempt.voice.lang || (lang === 'hi' ? 'hi-IN' : 'en-IN');
     } else if (attempt.forceLang) {
       utterance.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
     }
-    utterance.rate = lang === 'hi' ? 1.14 : 1.08;
-    utterance.pitch = 1.0;
+    utterance.rate = prosody.rate;
+    utterance.pitch = prosody.pitch;
     utterance.volume = 1.0;
 
     let handled = false;
@@ -556,27 +673,34 @@ function speakViaWebSpeechFallback(
         clearTimers();
         return;
       }
+
+      // If Web Speech is blocked by autoplay policy or silent-hanging, jump fast to AudioContext/MP3 if allowed
+      if (
+        !startedNotified &&
+        allowServerFallback &&
+        (errCode === 'not-allowed' || errCode === 'silent-hang') &&
+        attemptIndex >= 1
+      ) {
+        clearTimers();
+        tryServerFallbackOrReport(errCode);
+        return;
+      }
+
       if (attemptIndex + 1 < attempts.length) {
         attemptIndex += 1;
         try {
-          synth.cancel();
+          if (synth.speaking || synth.pending) synth.cancel();
         } catch {
           // ignore
         }
         pendingStartTimer = window.setTimeout(() => {
           pendingStartTimer = null;
           speakCurrentChunk();
-        }, 45);
+        }, 35);
         return;
       }
       clearTimers();
-      if (errCode === 'not-allowed') {
-        callbacks.onError?.('blocked');
-      } else if (errCode === 'language-unavailable' || errCode === 'voice-unavailable') {
-        callbacks.onError?.('no-voice');
-      } else {
-        callbacks.onError?.('failed');
-      }
+      tryServerFallbackOrReport(errCode);
     };
 
     utterance.onstart = () => {
@@ -596,7 +720,11 @@ function speakViaWebSpeechFallback(
       handled = true;
       chunkIndex += 1;
       if (chunkIndex < chunks.length) {
-        speakCurrentChunk();
+        // Subtle 55ms natural breath gap between sentences
+        pendingStartTimer = window.setTimeout(() => {
+          pendingStartTimer = null;
+          speakCurrentChunk();
+        }, 55);
       } else {
         clearTimers();
         callbacks.onEnd?.();
@@ -617,7 +745,7 @@ function speakViaWebSpeechFallback(
         if (!chunkStarted && !synth.speaking && myToken === activeSpeechToken && !handled) {
           advanceOrFail('silent-hang');
         }
-      }, 1700);
+      }, 950);
     } catch {
       advanceOrFail('failed');
     }
@@ -627,7 +755,7 @@ function speakViaWebSpeechFallback(
     pendingStartTimer = window.setTimeout(() => {
       pendingStartTimer = null;
       speakCurrentChunk();
-    }, 45);
+    }, 35);
   } else {
     speakCurrentChunk();
   }
@@ -644,23 +772,31 @@ async function fetchTtsArrayBuffer(
     return cached.slice(0); // copy because decodeAudioData detaches buffer
   }
 
+  const localController = new AbortController();
+  const onParentAbort = () => localController.abort();
+  signal.addEventListener('abort', onParentAbort, { once: true });
+  const timeoutTimer =
+    typeof window !== 'undefined'
+      ? window.setTimeout(() => localController.abort(), 2000)
+      : null;
+
   try {
     const url = `/api/tts?lang=${encodeURIComponent(lang)}&q=${encodeURIComponent(chunkText)}`;
     const res = await fetch(url, {
-      signal,
+      signal: localController.signal,
       cache: 'no-store',
       headers: { Accept: 'audio/mpeg,*/*' },
     });
     if (!res.ok) {
-      if (res.status === 404 || res.status === 405) {
-        serverTtsDisabledUntil = Date.now() + 2 * 60 * 1000;
+      if (res.status === 404 || res.status === 405 || res.status === 502 || res.status === 503) {
+        serverTtsDisabledUntil = Date.now() + 3 * 60 * 1000;
       }
       return null;
     }
     const ctype = (res.headers.get('content-type') || '').toLowerCase();
     // Guard against SPA index.html fallback being returned with 200 OK
     if (!ctype.includes('audio') && !ctype.includes('octet-stream')) {
-      serverTtsDisabledUntil = Date.now() + 2 * 60 * 1000;
+      serverTtsDisabledUntil = Date.now() + 3 * 60 * 1000;
       return null;
     }
     const ab = await res.arrayBuffer();
@@ -673,7 +809,15 @@ async function fetchTtsArrayBuffer(
     clientTtsCache.set(key, ab.slice(0));
     return ab;
   } catch {
+    if (!signal.aborted) {
+      serverTtsDisabledUntil = Date.now() + 2 * 60 * 1000;
+    }
     return null;
+  } finally {
+    if (timeoutTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(timeoutTimer);
+    }
+    signal.removeEventListener('abort', onParentAbort);
   }
 }
 
@@ -681,7 +825,7 @@ async function fetchTtsArrayBuffer(
  * Enable browser pitch preservation so faster playback stays natural instead of high-pitched.
  */
 function applyNaturalPlaybackRate(audio: HTMLAudioElement, lang: AssistantLang): void {
-  const rate = lang === 'hi' ? 1.18 : 1.12;
+  const rate = lang === 'hi' ? 1.12 : 1.08;
   const el = audio as HTMLAudioElement & {
     preservesPitch?: boolean;
     mozPreservesPitch?: boolean;
@@ -726,8 +870,8 @@ async function playViaAudioContext(
       }
       const source = ctx.createBufferSource();
       source.buffer = decoded;
-      // Keep AudioContext speed gentle so pitch remains natural (no chipmunk shift)
-      source.playbackRate.value = lang === 'hi' ? 1.09 : 1.06;
+      // Keep AudioContext speed gentle so pitch remains warm and human
+      source.playbackRate.value = lang === 'hi' ? 1.05 : 1.04;
       source.connect(ctx.destination);
       activeBufferSource = source;
       source.onended = () => {
@@ -811,12 +955,17 @@ async function playChunksMultiEngine(
   lang: AssistantLang,
   myToken: number,
   callbacks: SpeakCallbacks,
+  allowWebSpeechFallback = true,
 ): Promise<void> {
   const isOnline = typeof navigator === 'undefined' || navigator.onLine;
   const canUseServer = isOnline && Date.now() >= serverTtsDisabledUntil;
 
   if (!canUseServer) {
-    speakViaWebSpeechFallback(chunks, lang, myToken, callbacks);
+    if (allowWebSpeechFallback) {
+      speakViaWebSpeechFallback(chunks, lang, myToken, callbacks, false);
+    } else {
+      callbacks.onError?.('failed');
+    }
     return;
   }
 
@@ -847,7 +996,12 @@ async function playChunksMultiEngine(
       nextBufferPromise =
         i + 1 < chunks.length ? fetchTtsArrayBuffer(lang, chunks[i + 1], controller.signal) : null;
 
-      // Engine 1: HTMLAudioElement Blob with preservesPitch=true (natural faster Hindi voice!)
+      // Engine 1: Web Audio API (plays reliably even after async fetch on strict Android/iOS!)
+      const ctxResult = await playViaAudioContext(ab, lang, myToken, notifyStart);
+      if (ctxResult === 'aborted' || myToken !== activeSpeechToken) return;
+      if (ctxResult === 'ok') continue;
+
+      // Engine 2: HTMLAudioElement Blob with preservesPitch=true
       revokeActiveObjectUrl();
       const objUrl = URL.createObjectURL(new Blob([ab], { type: 'audio/mpeg' }));
       activeObjectUrl = objUrl;
@@ -855,30 +1009,25 @@ async function playChunksMultiEngine(
       revokeActiveObjectUrl();
       if (elResult === 'aborted' || myToken !== activeSpeechToken) return;
       if (elResult === 'ok') continue;
-
-      // Engine 2: Web Audio API fallback (strict Android WebViews / iOS autoplay fallback)
-      const ctxResult = await playViaAudioContext(ab, lang, myToken, notifyStart);
-      if (ctxResult === 'aborted' || myToken !== activeSpeechToken) return;
-      if (ctxResult === 'ok') continue;
     }
 
-    // Engine 3: Direct streaming URL via HTMLAudioElement (zero blob / zero fetch CORS issues)
-    const directUrl = `/api/tts?lang=${encodeURIComponent(lang)}&q=${encodeURIComponent(chunks[i])}`;
-    const directResult = await playViaHtmlAudioUrl(directUrl, lang, myToken, notifyStart);
-    if (directResult === 'aborted' || myToken !== activeSpeechToken) return;
-    if (directResult === 'ok') {
-      nextBufferPromise =
-        i + 1 < chunks.length ? fetchTtsArrayBuffer(lang, chunks[i + 1], controller.signal) : null;
-      continue;
-    }
-
-    // Engine 4: Offline / device Web Speech API fallback for remaining chunks
+    // Fallback to device Web Speech API when server TTS cannot play
     activeAbortController = null;
-    speakViaWebSpeechFallback(chunks.slice(i), lang, myToken, {
-      onStart: notifyStart,
-      onEnd: callbacks.onEnd,
-      onError: callbacks.onError,
-    });
+    if (allowWebSpeechFallback) {
+      speakViaWebSpeechFallback(
+        chunks.slice(i),
+        lang,
+        myToken,
+        {
+          onStart: notifyStart,
+          onEnd: callbacks.onEnd,
+          onError: callbacks.onError,
+        },
+        false,
+      );
+    } else if (myToken === activeSpeechToken) {
+      callbacks.onError?.(startedNotified ? 'failed' : 'blocked');
+    }
     return;
   }
 
@@ -890,11 +1039,11 @@ async function playChunksMultiEngine(
 }
 
 /**
- * Multi-layer natural & fast Hindi/English TTS player:
- * 1. HTMLAudioElement Blob playback with preservesPitch=true at 1.18x (hi) / 1.12x (en)
- * 2. Unlocked Web Audio API (AudioContext) fallback at 1.09x / 1.06x
- * 3. Direct streaming /api/tts URL fallback
- * 4. Offline browser Web Speech API fallback (1.14x / 1.08x, pitch 1.0)
+ * Instant, human-sounding Hindi/English TTS player:
+ * 1. Synchronous Web Speech API when device voices are available/pending (~50ms start inside tap gesture)
+ *    with natural pitch contours, short breath chunks, and neural/Google/Microsoft voice ranking.
+ * 2. Automatic handoff to unlocked AudioContext / HTMLAudioElement MP3 engine if Web Speech has
+ *    no matching language voice or fails to start within 950ms.
  */
 export function speakAssistantText(
   rawText: string,
@@ -912,7 +1061,7 @@ export function speakAssistantText(
     return false;
   }
 
-  const chunks = splitTextIntoSpeechChunks(cleanText, 175);
+  const chunks = splitTextIntoSpeechChunks(cleanText, 115);
   if (chunks.length === 0) {
     callbacks.onEnd?.();
     return false;
@@ -921,14 +1070,24 @@ export function speakAssistantText(
   stopAssistantSpeech();
   const myToken = activeSpeechToken;
 
-  // If offline or server TTS recently failed, jump straight into synchronous Web Speech API
-  // so Android preserves the click gesture activation immediately!
   const isOnline = typeof navigator === 'undefined' || navigator.onLine;
-  if (!isOnline || Date.now() < serverTtsDisabledUntil) {
-    speakViaWebSpeechFallback(chunks, lang, myToken, callbacks);
-    return true;
+  const serverAllowed = isOnline && Date.now() >= serverTtsDisabledUntil;
+
+  // Check if Web Speech can run immediately inside the tap gesture
+  if (isBrowserSpeechAvailable()) {
+    bindVoiceListener();
+    const allVoices = refreshCachedVoices();
+    const matchingVoices = rankVoicesForLang(allVoices, lang, !isOnline);
+
+    // If voices are not enumerated yet (common on first Android/iOS load) OR matching voice exists:
+    // speak synchronously right now (~50ms) so mobile gesture lock NEVER expires!
+    if (allVoices.length === 0 || matchingVoices.length > 0 || !serverAllowed) {
+      speakViaWebSpeechFallback(chunks, lang, myToken, callbacks, serverAllowed);
+      return true;
+    }
   }
 
-  void playChunksMultiEngine(chunks, lang, myToken, callbacks);
+  // Only reached when browser voices are loaded and explicitly lack the requested language
+  void playChunksMultiEngine(chunks, lang, myToken, callbacks, isBrowserSpeechAvailable());
   return true;
 }

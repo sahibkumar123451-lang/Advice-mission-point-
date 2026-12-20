@@ -526,4 +526,115 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
       'सुरेंद्र सर के बारे में बताइए',
     );
   });
+
+  it('answers Web, Internet, Cyber Safety, and Duniya-dari practical world questions intelligently', async () => {
+    const internet = await processAssistantQuery('इंटरनेट कैसे काम करता है?');
+    assert.ok(internet.text.includes('नेटवर्क') && internet.text.includes('डेटा'));
+
+    const httpsQ = await processAssistantQuery('website par HTTPS aur tala kyu hota hai');
+    assert.ok(httpsQ.text.includes('ताला') && httpsQ.text.includes('सुरक्षित'));
+
+    const cyber = await processAssistantQuery('OTP online thagi se kaise bache');
+    assert.ok(cyber.text.includes('1930') && cyber.text.includes('ओटीपी'));
+
+    const upi = await processAssistantQuery('UPI se paise kaise bheje aur kya dhyan rakhe');
+    assert.ok(upi.text.includes('यूपीआई') && upi.text.includes('पिन'));
+
+    const docs = await processAssistantQuery('Aadhaar PAN aur Passport me kya antar hai');
+    assert.ok(docs.text.includes('आधार कार्ड') && docs.text.includes('पैन कार्ड'));
+
+    const career = await processAssistantQuery('10th ke baad kya kare kaun sa stream chune', {
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.ok(career.text.includes('कॉमर्स') && career.text.includes('आईटीआई'));
+
+    const isro = await processAssistantQuery('ISRO और चंद्रयान 3 के बारे में बताइए');
+    assert.ok(isro.text.includes('चंद्रयान-3') && isro.text.includes('बेंगलुरु'));
+  });
+
+  it('solves practical daily-life calculators (marks percentage, simple interest, units, age)', async () => {
+    const marks = await processAssistantQuery('500 me se 387 kitne percent hue');
+    assert.ok(marks.text.includes('77.4%') && marks.text.includes('प्रथम श्रेणी'));
+
+    const interest = await processAssistantQuery('10000 पर 5% से 2 साल का ब्याज कितना होगा');
+    assert.ok(interest.text.includes('1000') && interest.text.includes('11000'));
+
+    const units = await processAssistantQuery('5 km me kitne meter hote hai');
+    assert.ok(units.text.includes('5000'));
+
+    const age = await processAssistantQuery('मेरा जन्म 2008 में हुआ मेरी उम्र कितनी है');
+    const expectedAge = String(new Date().getFullYear() - 2008);
+    assert.ok(age.text.includes(expectedAge));
+  });
+
+  it('understands natural teaching commands, resolves follow-up pronouns, and answers other users in rephrased words', async () => {
+    const directTeach = await processAssistantQuery(
+      'अगर कोई पूछे रविवार को क्या होगा तो बताना सुबह 7 बजे साप्ताहिक टेस्ट होगा',
+    );
+    assert.equal(directTeach.kind, 'save_confirmed');
+    assert.ok(directTeach.factToPersist);
+    assert.equal(directTeach.factToPersist?.questionHint, 'रविवार को क्या होगा');
+
+    // Second user asks differently using Hinglish/rephrased phrasing
+    const otherUserAsk = await processAssistantQuery('is Sunday ko kya hone wala hai?', {
+      context: {
+        responseLanguage: 'hi',
+        learnedFacts: [directTeach.factToPersist!],
+      },
+    });
+    assert.equal(otherUserAsk.kind, 'learned_memory');
+    assert.ok(otherUserAsk.text.includes('सुबह 7 बजे साप्ताहिक टेस्ट होगा'));
+
+    // Also test direct "याद रखो कि ..." teaching phrasing + cross-user match
+    const rememberCmd = await processAssistantQuery(
+      'याद रखो कि कोचिंग की लाइब्रेरी दोपहर 2 बजे खुलती है',
+    );
+    assert.equal(rememberCmd.kind, 'save_confirmed');
+    assert.ok(rememberCmd.factToPersist);
+
+    const askedByStudent = await processAssistantQuery('library kab open hoti hai?', {
+      context: {
+        responseLanguage: 'hi',
+        learnedFacts: [rememberCmd.factToPersist!],
+      },
+    });
+    assert.equal(askedByStudent.kind, 'learned_memory');
+    assert.ok(askedByStudent.text.includes('दोपहर 2 बजे'));
+
+    // Pronoun follow-up uses conversation context
+    const kbItems = [
+      buildKnowledgeItem({
+        questionText: 'विज्ञान प्रयोगशाला की समय-सारणी क्या है?',
+        answerText: 'विज्ञान प्रयोगशाला प्रतिदिन सुबह 8 बजे से दोपहर 1 बजे तक खुली रहती है।',
+        category: 'Coaching',
+      }),
+    ];
+    const followUp = await processAssistantQuery('उसका समय क्या है?', {
+      knowledgeBase: kbItems,
+      context: {
+        responseLanguage: 'hi',
+        recentTurns: [{ role: 'user', text: 'विज्ञान प्रयोगशाला के बारे में बताइए' }],
+      },
+    });
+    assert.equal(followUp.kind, 'learned_memory');
+    assert.ok(followUp.text.includes('सुबह 8 बजे से दोपहर 1 बजे तक'));
+  });
+
+  it('prepares natural Hindi speech for Web/Tech terms and avoids robotic eSpeak voices when natural voices exist', () => {
+    const spoken = prepareTextForSpeech('HTTPS, UPI, OTP, QR, ISRO और Wi-Fi से 75% काम आसान है।', 'hi');
+    assert.ok(spoken.includes('एच टी टी पी एस'));
+    assert.ok(spoken.includes('यू पी आई'));
+    assert.ok(spoken.includes('ओ टी पी'));
+    assert.ok(spoken.includes('क्यू आर'));
+    assert.ok(spoken.includes('इसरो'));
+    assert.ok(spoken.includes('वाई फाई'));
+    assert.ok(spoken.includes('75 प्रतिशत'));
+
+    const voicesWithRobotic = [
+      { name: 'eSpeak Hindi', lang: 'hi-IN', localService: true },
+      { name: 'Microsoft Swara Online (Natural)', lang: 'hi-IN', localService: false },
+    ] as unknown as SpeechSynthesisVoice[];
+    const ranked = rankVoicesForLang(voicesWithRobotic, 'hi', false);
+    assert.equal(ranked[0]?.name, 'Microsoft Swara Online (Natural)');
+  });
 });

@@ -2,11 +2,16 @@ import type { SiteData } from '../types/coaching';
 import type { AssistantLang } from './assistantVoice';
 import {
   buildLearnedFactRecord,
+  buildQaLearnedFactRecord,
   isTeachableFactStatement,
   matchLearnedFact,
   parseSaveCommand,
 } from './assistantMemory';
 import { matchReasoningAndConcepts, matchWebsiteFeature } from './chatbotExtras';
+import {
+  matchPracticalCalculators,
+  matchWorldAndWebKnowledge,
+} from './worldAndWebKnowledge';
 import {
   extractSearchTokensForCloud,
   searchAiKnowledgeBaseMulti,
@@ -150,13 +155,59 @@ export interface UpgradedQueryResult extends ProcessedQueryResult {
 }
 
 const CONTEXT_FOLLOWUP_RE =
-  /(?:उनका|उनकी|उनके|उसका|उसकी|उसके|इसका|इसकी|इसके|वहाँ|वहां|उसी|उसमें|इसमें|unka|unki|unke|uska|uski|uske|iska|iski|iske|wahan|their|there|his|her|its)\b/i;
+  /(?:उनका|उनकी|उनके|उन्हें|उनको|उसका|उसकी|उसके|उसे|उसको|इसका|इसकी|इसके|इसे|इसको|वहाँ|वहां|उसी|उसमें|इसमें|और\s+बता|आगे\s+बता|unka|unki|unke|unhe|uska|uski|uske|use|iska|iski|iske|ise|wahan|wahin|their|there|his|her|its|more\s+about\s+it|tell\s+me\s+more)\b/i;
+
+const TOPIC_ANCHOR_HINT: Record<string, string> = {
+  teacher_surendra_sir: 'सुरेंद्र सर',
+  developer_hariom_kumar: 'हरिओम कुमार',
+  classes_and_curriculum: 'कक्षा 6 से 12 विषय',
+  fees_and_admission: 'फीस बैच एडमिशन',
+  contact_and_location: 'रामौली दरभंगा पता संपर्क',
+  notes_and_pdfs: 'नोट्स पीडीएफ',
+  app_and_offline_pwa: 'वेब ऐप ऑफलाइन',
+};
+
+const CONTEXT_EXTRACT_STOPWORDS = new Set([
+  'है', 'हैं', 'था', 'थे', 'थी', 'हूँ', 'हो', 'का', 'की', 'के', 'को', 'से', 'में', 'पर', 'और', 'या', 'भी',
+  'तो', 'ही', 'ने', 'कि', 'यह', 'वह', 'ये', 'वे', 'इस', 'उस', 'क्या', 'कौन', 'कब', 'कहाँ', 'कैसे', 'कितना',
+  'बताओ', 'बताइए', 'समझाओ', 'समझाइए', 'होता', 'होती', 'कहते', 'मतलब', 'बारे', 'जी',
+  'kya', 'kaun', 'kab', 'kaha', 'kaise', 'hai', 'hain', 'ka', 'ke', 'ki', 'ko', 'se', 'me', 'mein',
+  'what', 'who', 'where', 'when', 'how', 'why', 'is', 'are', 'the', 'of', 'in', 'on', 'and', 'tell', 'about',
+]);
 
 function enrichQueryWithConversationContext(
   query: string,
-  _recentTurns?: Array<{ role: 'user' | 'assistant'; text: string }>,
+  recentTurns?: Array<{ role: 'user' | 'assistant'; text: string }>,
+  lastTopicId?: string,
 ): string {
-  return query;
+  const words = query.trim().split(/\s+/).filter(Boolean);
+  const needsContext = CONTEXT_FOLLOWUP_RE.test(query) || words.length <= 3;
+  if (!needsContext) return query;
+
+  const extraTerms: string[] = [];
+  if (lastTopicId && TOPIC_ANCHOR_HINT[lastTopicId]) {
+    extraTerms.push(TOPIC_ANCHOR_HINT[lastTopicId]);
+  }
+
+  if (recentTurns && recentTurns.length > 0) {
+    const prevUserTurns = recentTurns.filter((t) => t.role === 'user').slice(-2).reverse();
+    for (const turn of prevUserTurns) {
+      const tokens = turn.text
+        .toLowerCase()
+        .replace(/[?!.,।;:'"()[\]{}]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 3 && !CONTEXT_EXTRACT_STOPWORDS.has(w));
+      for (const t of tokens.slice(0, 4)) {
+        if (!query.toLowerCase().includes(t) && !extraTerms.includes(t)) {
+          extraTerms.push(t);
+        }
+      }
+      if (extraTerms.length >= 5) break;
+    }
+  }
+
+  if (extraTerms.length === 0) return query;
+  return `${query} ${extraTerms.slice(0, 5).join(' ')}`.trim();
 }
 
 function formatSingleKnowledgeReply(hit: KnowledgeMatchResult): string {
@@ -216,7 +267,7 @@ async function fetchLiveKnowledge(
 
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 4500);
+    const timer = window.setTimeout(() => controller.abort(), 2000);
     const url = `/api/knowledge?lang=${encodeURIComponent(lang)}&q=${encodeURIComponent(cleaned)}`;
     const res = await fetch(url, {
       signal: controller.signal,
@@ -290,12 +341,14 @@ async function processAssistantQueryInternal(
       };
     }
 
-    const record = buildLearnedFactRecord(candidateFact);
+    const record = saveCmd.questionHint
+      ? buildQaLearnedFactRecord(saveCmd.questionHint, candidateFact)
+      : buildLearnedFactRecord(candidateFact);
     return {
       text:
         baseLang === 'en'
-          ? `Got it! I have saved this in my memory: "${record.factText}". Whenever anyone asks about it, I will share this answer.`
-          : `जी, मैंने यह जानकारी याद रख ली है: "${record.factText}"। अब आगे से जब भी कोई इस बारे में पूछेगा, मैं यही जवाब बता दूँगा।`,
+          ? `Got it! I have understood and remembered this: "${record.factText}". Whenever anyone asks about it in any way, I will share this answer.`
+          : `मैंने यह बात अच्छी तरह समझकर याद रख ली है: "${record.factText}"। अब आगे से कोई भी इस बारे में किसी भी तरह पूछेगा, तो मैं समझकर सही जवाब दे दूँगा।`,
       responseLanguage: baseLang,
       kind: 'save_confirmed',
       suggestedActions: [],
@@ -360,13 +413,14 @@ async function processAssistantQueryInternal(
   }
 
   // 5. Recall admin-trained permanent AI Knowledge Base FIRST (highest curated pure-JS authority!)
+  const enrichedQuery = enrichQueryWithConversationContext(
+    effectiveQuery,
+    options.context?.recentTurns,
+    options.context?.lastTopicId,
+  );
   const hasKb = Boolean(options.knowledgeBase && options.knowledgeBase.length > 0);
   if ((hasKb || options.cloudTokenSearchFn) && !isTeachableFactStatement(effectiveQuery)) {
     const kbContextHint = options.context?.lastTopicId || undefined;
-    const enrichedQuery = enrichQueryWithConversationContext(
-      effectiveQuery,
-      options.context?.recentTurns,
-    );
     let hits = hasKb
       ? searchAiKnowledgeBaseMulti(enrichedQuery, options.knowledgeBase!, {
           limit: 3,
@@ -410,15 +464,16 @@ async function processAssistantQueryInternal(
     }
   }
 
-  // 5b. Recall user-taught learned facts (cross-user shared memory via advice.ai.save!)
+  // 5b. Recall user-taught learned facts (cross-user shared memory via advice.ai.save / याद रखो!)
   if (options.context?.learnedFacts && options.context.learnedFacts.length > 0 && !isTeachableFactStatement(effectiveQuery)) {
-    const matchedFact = matchLearnedFact(effectiveQuery, options.context.learnedFacts);
+    const matchedFact =
+      matchLearnedFact(effectiveQuery, options.context.learnedFacts) ||
+      (enrichedQuery !== effectiveQuery
+        ? matchLearnedFact(enrichedQuery, options.context.learnedFacts)
+        : null);
     if (matchedFact) {
       return {
-        text:
-          activeLang === 'en'
-            ? `${matchedFact.factText}`
-            : `${matchedFact.factText}`,
+        text: `${matchedFact.factText}`,
         responseLanguage: activeLang,
         kind: 'learned_memory',
         matchedSource: 'Shared Memory (advice.ai.save)',
@@ -427,11 +482,21 @@ async function processAssistantQueryInternal(
     }
   }
 
-  // 6. Basic offline arithmetic (e.g., "12 + 8", "500 का 20%")
+  // 6. Basic offline arithmetic & practical calculators (percentages, marks division, interest, units, age)
   const mathReply = matchBasicMath(effectiveQuery, activeLang);
   if (mathReply) {
     return {
       text: mathReply,
+      responseLanguage: activeLang,
+      kind: 'general_knowledge',
+      suggestedActions: [],
+    };
+  }
+
+  const calcReply = matchPracticalCalculators(effectiveQuery, queryNorm, activeLang);
+  if (calcReply) {
+    return {
+      text: calcReply,
       responseLanguage: activeLang,
       kind: 'general_knowledge',
       suggestedActions: [],
@@ -489,11 +554,32 @@ async function processAssistantQueryInternal(
     };
   }
 
+  const worldHit = matchWorldAndWebKnowledge(effectiveQuery, queryNorm, activeLang);
+
   // 9. Fast hybrid keyword + fuzzy + context coaching knowledge base search
-  const fastResult = searchKnowledgeBaseFast(effectiveQuery, {
+  const fastResult = searchKnowledgeBaseFast(enrichedQuery, {
     ...options.context,
     responseLanguage: activeLang,
   });
+
+  const isCoachingMentioned =
+    /(advice|एडवाइस|coaching|कोचिंग|surendra|सुरेंद्र|hariom|हरिओम|ramauli|रामौली|fee|fees|फीस|शुल्क|batch|बैच|admission|एडमिशन|classes\s+are\s+taught|कौन.?कौन.?सी\s+कक्षा|this\s+website|यह\s+वेबसाइट|यह\s+ऐप|pdf|नोट्स|notes)/i.test(
+      effectiveQuery,
+    );
+
+  if (isCoachingMentioned && fastResult.item && fastResult.score >= 12) {
+    return buildResultFromItem(fastResult.item, activeLang, queryNorm, 'exact_kb', options.siteData);
+  }
+
+  // 9b. Rich Web, Internet, Cyber Safety, Financial/Duniya-dari, Bihar/World GK & Practical Life Wisdom
+  if (worldHit) {
+    return {
+      text: worldHit,
+      responseLanguage: activeLang,
+      kind: 'general_knowledge',
+      suggestedActions: [],
+    };
+  }
 
   if (fastResult.item && fastResult.score >= 12) {
     return buildResultFromItem(fastResult.item, activeLang, queryNorm, 'exact_kb', options.siteData);

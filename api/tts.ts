@@ -42,7 +42,7 @@ export default async function handler(
       `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(lang)}&q=${encodeURIComponent(text)}`;
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 7000);
+    const timeout = setTimeout(() => controller.abort(), 2200);
     const upstream = await fetch(upstreamUrl, {
       headers: {
         'User-Agent':
