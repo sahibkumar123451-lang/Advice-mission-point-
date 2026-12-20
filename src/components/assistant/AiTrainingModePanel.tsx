@@ -1,20 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowUp,
   CheckCircle2,
   Database,
   Download,
   Edit3,
-  FileText,
   FlaskConical,
   Inbox,
   Loader2,
   Lock,
   LogOut,
-  Plus,
+  Paperclip,
+  Pause,
+  Play,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -27,22 +31,35 @@ import type { LearnedFact } from '../../utils/assistantMemory';
 import {
   KNOWLEDGE_CATEGORIES,
   buildKnowledgeItem,
-  chunkKnowledgeText,
+  buildKnowledgeSearchIndex,
+  computeLatestKnowledgeTimestamp,
   deduplicateKnowledgeItems,
   deleteCachedAiKnowledge,
   exportKnowledgeAsCsv,
   exportKnowledgeAsJson,
+  extractDocxTextFromFile,
   extractPdfTextFromFile,
   findDuplicateKnowledgeIds,
+  getKnowledgeIndexStats,
+  mergeKnowledgeLists,
   parseBackupRestoreDataset,
   parseCsvDataset,
   parseDirectBulkText,
   parseJsonDataset,
   parseJsonlDataset,
+  parseSmartTextDataset,
+  saveAiKnowledgeLastSyncIso,
   saveCachedAiKnowledgeBulk,
-  type AiKnowledgeContentType,
   type CloudAiKnowledgeItem,
 } from '../../utils/aiKnowledgeStore';
+import {
+  clearImportCheckpoint,
+  createResumableImportCheckpoint,
+  loadPendingImportCheckpoint,
+  runResumableAiKnowledgeImport,
+  type ImportProgressSnapshot,
+  type ResumableImportCheckpoint,
+} from '../../utils/aiKnowledgeImportJob';
 import {
   formatLockoutCountdown,
   loginAdminWithGoogle,
@@ -51,13 +68,13 @@ import {
 import {
   approveLearningCandidateToKnowledgeCloud,
   batchDeleteAiKnowledgeToCloud,
-  batchSaveAiKnowledgeToCloud,
   batchUpdateCategoryAiKnowledgeToCloud,
   deleteAiKnowledgeItemFromCloud,
   deleteAiLearningQueueItemFromCloud,
   getSignedInAdminQueueEmail,
   loadAiKnowledgeBaseFromCloud,
   loadAiLearningQueueFromCloud,
+  queryAiKnowledgeCloudByTokens,
   saveAiKnowledgeItemToCloud,
   signInAdminWithGoogleForQueue,
   updateAiLearningQueueItemInCloud,
@@ -71,7 +88,28 @@ import {
   type LearningQueueStatus,
 } from '../../utils/aiLearningQueue';
 
-type TrainerTab = 'add' | 'queue' | 'import' | 'manage' | 'test';
+type ComposerMode = 'train' | 'test';
+type ActiveDrawer = 'none' | 'manage' | 'queue';
+
+interface ChatStagingBatch {
+  id: string;
+  sourceName: string;
+  category: string;
+  unique: CloudAiKnowledgeItem[];
+  duplicates: number;
+  status: 'pending_confirm' | 'cancelled' | 'done';
+}
+
+interface TrainingChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: string;
+  staging?: ChatStagingBatch;
+  progress?: ImportProgressSnapshot;
+  meta?: string;
+  isError?: boolean;
+}
 
 interface AiTrainingModePanelProps {
   isHindi: boolean;
@@ -96,6 +134,19 @@ function downloadTextFile(filename: string, content: string, mime: string): void
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function makeChatId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+const SAMPLE_QA_PASTE = `प्रश्न: भारत के प्रधानमंत्री कौन हैं?
+उत्तर: नरेंद्र मोदी।
+
+प्रश्न: भारत की राजधानी क्या है?
+उत्तर: नई दिल्ली।
+
+प्रश्न: बिहार की राजधानी क्या है?
+उत्तर: पटना।`;
+
 export function AiTrainingModePanel({
   isHindi,
   siteData,
@@ -106,38 +157,43 @@ export function AiTrainingModePanel({
   onAdminAuthenticated,
   onExit,
 }: AiTrainingModePanelProps) {
+  // Auth / Passcode gate state
   const [passcode, setPasscode] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [lockUntil, setLockUntil] = useState<number | null>(null);
   const [lockSecondsLeft, setLockSecondsLeft] = useState(0);
 
-  const [tab, setTab] = useState<TrainerTab>('add');
-  const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  // ChatGPT-style Training Chat state
+  const [composerMode, setComposerMode] = useState<ComposerMode>('train');
+  const [composerText, setComposerText] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('Coaching');
+  const [chatMessages, setChatMessages] = useState<TrainingChatMessage[]>(() => [
+    {
+      id: 'welcome_train',
+      role: 'assistant',
+      createdAt: new Date().toISOString(),
+      text: isHindi
+        ? 'AI प्रशिक्षण चैट तैयार है।\n\n• यहाँ एक साथ हजारों "प्रश्न: ... / उत्तर: ..." पेस्ट करें या नीचे + बटन से JSON, JSONL, CSV, TXT, PDF या DOCX फ़ाइल अपलोड करें।\n• नया डेटा हमेशा पुराने डेटा में जुड़ेगा और डुप्लिकेट अपने आप हट जाएंगे।\n• उत्तर जाँचने के लिए नीचे "AI जाँचें" मोड चुनें।'
+        : 'AI Training Chat is ready.\n\n• Paste thousands of "प्रश्न: ... / उत्तर: ..." or "Q: ... / A: ..." pairs here, or attach JSON, JSONL, CSV, TXT, PDF, or DOCX files.\n• New entries safely append to existing knowledge with automatic duplicate skipping.\n• Switch to "Test AI" below anytime to test questions live.',
+    },
+  ]);
 
-  // Add / Edit form state
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [entryType, setEntryType] = useState<AiKnowledgeContentType>('qa');
-  const [questionText, setQuestionText] = useState('');
-  const [answerText, setAnswerText] = useState('');
-  const [category, setCategory] = useState<string>('Coaching');
-  const [keywordsText, setKeywordsText] = useState('');
-  const [savingOne, setSavingOne] = useState(false);
-
-  // Import state
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
-  const [importCategory, setImportCategory] = useState<string>('Document');
-  const [bulkDirectText, setBulkDirectText] = useState('');
-  const [importBusy, setImportBusy] = useState(false);
-  const [importProgress, setImportProgress] = useState<string>('');
-  const [importPreview, setImportPreview] = useState<{
-    fileName: string;
-    unique: CloudAiKnowledgeItem[];
-    duplicates: number;
-  } | null>(null);
 
-  // Manage / Search / Bulk state
+  // Chunked Import Job + Pause/Resume state
+  const [pendingCheckpoint, setPendingCheckpoint] = useState<ResumableImportCheckpoint | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const pauseRequestedRef = useRef(false);
+  const activeProgressMsgIdRef = useRef<string | null>(null);
+
+  // Drawers inside Training Mode
+  const [activeDrawer, setActiveDrawer] = useState<ActiveDrawer>('none');
+  const [drawerNotice, setDrawerNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Manage Records Drawer state
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -145,22 +201,19 @@ export function AiTrainingModePanel({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkCategory, setBulkCategory] = useState<string>('Coaching');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [editingRecord, setEditingRecord] = useState<{
+    id: string;
+    questionText: string;
+    answerText: string;
+    category: string;
+    keywordsText: string;
+  } | null>(null);
 
-  // Test AI state
-  const [testQuestion, setTestQuestion] = useState('');
-  const [testLang, setTestLang] = useState<AssistantLang>('hi');
-  const [testLoading, setTestLoading] = useState(false);
-  const [testResult, setTestResult] = useState<{ text: string; source: string } | null>(null);
-
-  // Learning Queue review state
-  const [queueItems, setQueueItems] = useState<AiLearningQueueItem[]>(() =>
-    loadLocalLearningQueue(),
-  );
+  // Learning Queue Drawer state
+  const [queueItems, setQueueItems] = useState<AiLearningQueueItem[]>(() => loadLocalLearningQueue());
   const [queueFilter, setQueueFilter] = useState<LearningQueueStatus>('pending');
   const [queueLoading, setQueueLoading] = useState(false);
-  const [queueNeedsGoogle, setQueueNeedsGoogle] = useState(
-    () => !getSignedInAdminQueueEmail(),
-  );
+  const [queueNeedsGoogle, setQueueNeedsGoogle] = useState(() => !getSignedInAdminQueueEmail());
   const [queueAdminEmail, setQueueAdminEmail] = useState<string | null>(() =>
     getSignedInAdminQueueEmail(),
   );
@@ -171,6 +224,8 @@ export function AiTrainingModePanel({
   const [editAText, setEditAText] = useState('');
   const [editQCat, setEditQCat] = useState('General');
 
+  const indexStats = useMemo(() => getKnowledgeIndexStats(knowledgeBase), [knowledgeBase]);
+
   const pendingQueueCount = useMemo(
     () => queueItems.filter((x) => x.status === 'pending').length,
     [queueItems],
@@ -180,25 +235,6 @@ export function AiTrainingModePanel({
     () => queueItems.filter((x) => x.status === queueFilter),
     [queueFilter, queueItems],
   );
-
-  const refreshQueue = useCallback(async () => {
-    setQueueLoading(true);
-    try {
-      const local = loadLocalLearningQueue();
-      const cloudRes = await loadAiLearningQueueFromCloud(150);
-      setQueueNeedsGoogle(cloudRes.requiresGoogleAuth);
-      setQueueAdminEmail(getSignedInAdminQueueEmail());
-      setQueueItems(mergeLearningQueueLists(cloudRes.items, local));
-    } finally {
-      setQueueLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (adminProofHash) {
-      void refreshQueue();
-    }
-  }, [adminProofHash, refreshQueue]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -215,6 +251,32 @@ export function AiTrainingModePanel({
     });
   }, [filterCategory, knowledgeBase, searchQuery]);
 
+  // Check interrupted import checkpoints & queue when unlocked
+  const refreshQueue = useCallback(async () => {
+    setQueueLoading(true);
+    try {
+      const local = loadLocalLearningQueue();
+      const cloudRes = await loadAiLearningQueueFromCloud(150);
+      setQueueNeedsGoogle(cloudRes.requiresGoogleAuth);
+      setQueueAdminEmail(getSignedInAdminQueueEmail());
+      setQueueItems(mergeLearningQueueLists(cloudRes.items, local));
+    } finally {
+      setQueueLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!adminProofHash) return;
+    void refreshQueue();
+    void loadPendingImportCheckpoint().then((cp) => {
+      if (cp) setPendingCheckpoint(cp);
+    });
+  }, [adminProofHash, refreshQueue]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [chatMessages]);
+
   useEffect(() => {
     if (!lockUntil) {
       setLockSecondsLeft(0);
@@ -223,15 +285,14 @@ export function AiTrainingModePanel({
     const tick = () => {
       const rem = Math.max(0, Math.ceil((lockUntil - Date.now()) / 1000));
       setLockSecondsLeft(rem);
-      if (rem === 0) {
-        setLockUntil(null);
-      }
+      if (rem === 0) setLockUntil(null);
     };
     tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
   }, [lockUntil]);
 
+  // Auth Handlers (Backend-enforced passcode + Google Admin)
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = passcode.trim();
@@ -289,133 +350,468 @@ export function AiTrainingModePanel({
     }
   };
 
-  const resetForm = () => {
-    setEditingId(null);
-    setQuestionText('');
-    setAnswerText('');
-    setKeywordsText('');
-    setEntryType('qa');
+  // Run or resume chunked batch save to Firebase + Read-Back Verify + Index Rebuild
+  const executeCheckpointSave = useCallback(
+    async (checkpoint: ResumableImportCheckpoint) => {
+      if (!adminProofHash || isImporting) return;
+      pauseRequestedRef.current = false;
+      setIsImporting(true);
+      setPendingCheckpoint(null);
+
+      const progMsgId = makeChatId('prog');
+      activeProgressMsgIdRef.current = progMsgId;
+
+      const initialSnap: ImportProgressSnapshot = {
+        jobId: checkpoint.jobId,
+        sourceName: checkpoint.sourceName,
+        status: 'running',
+        totalUnique: checkpoint.totalUnique,
+        skippedDuplicates: checkpoint.skippedDuplicates,
+        committedCount: checkpoint.committedCount,
+        failedCount: checkpoint.failedCount,
+        percent:
+          checkpoint.totalUnique > 0
+            ? Math.round((checkpoint.committedCount / checkpoint.totalUnique) * 100)
+            : 0,
+        currentBatch: Math.floor(checkpoint.nextOffset / checkpoint.chunkSize) + 1,
+        totalBatches: Math.max(1, Math.ceil(checkpoint.pendingItems.length / checkpoint.chunkSize)),
+        verifiedCount: checkpoint.verifiedCount,
+        checkedCount: checkpoint.checkedCount,
+      };
+
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: progMsgId,
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
+          text: isHindi
+            ? `${checkpoint.sourceName} को Firebase डेटाबेस में सेव किया जा रहा है...`
+            : `Saving ${checkpoint.sourceName} to Cloud Firestore...`,
+          progress: initialSnap,
+        },
+      ]);
+
+      try {
+        const result = await runResumableAiKnowledgeImport({
+          checkpoint,
+          adminProofHash,
+          existingKnowledgeBase: knowledgeBase,
+          shouldPause: () => pauseRequestedRef.current,
+          onProgress: (snap) => {
+            setChatMessages((prev) =>
+              prev.map((m) => (m.id === progMsgId ? { ...m, progress: snap } : m)),
+            );
+          },
+        });
+
+        onKnowledgeChange(result.updatedKnowledgeBase);
+        const latestIso = computeLatestKnowledgeTimestamp(result.updatedKnowledgeBase);
+        if (latestIso) saveAiKnowledgeLastSyncIso(latestIso);
+
+        const finalSnap = result.snapshot;
+        let summaryText = '';
+        if (finalSnap.status === 'completed') {
+          summaryText = isHindi
+            ? `${finalSnap.committedCount} रिकॉर्ड सफलतापूर्वक Firebase में सेव हो गए (${finalSnap.skippedDuplicates} डुप्लिकेट छोड़े गए)। रीड-बैक सत्यापन: ${finalSnap.verifiedCount}/${finalSnap.checkedCount} सैंपल कन्फ़र्म • सर्च इंडेक्स तैयार (${finalSnap.indexStats?.docCount || result.updatedKnowledgeBase.length} रिकॉर्ड, ${finalSnap.indexStats?.vocabSize || 0} शब्द)।`
+            : `Saved ${finalSnap.committedCount} records to Cloud Firestore (${finalSnap.skippedDuplicates} duplicates skipped). Server verification: ${finalSnap.verifiedCount}/${finalSnap.checkedCount} sampled • Search index rebuilt (${finalSnap.indexStats?.docCount || result.updatedKnowledgeBase.length} docs, ${finalSnap.indexStats?.vocabSize || 0} tokens).`;
+        } else if (finalSnap.status === 'paused') {
+          setPendingCheckpoint(result.checkpoint);
+          summaryText = isHindi
+            ? `इम्पोर्ट अभी रोका गया: ${finalSnap.committedCount}/${finalSnap.totalUnique} सेव हो चुके हैं। आप ऊपर या नीचे से कभी भी Resume कर सकते हैं।`
+            : `Import paused at ${finalSnap.committedCount}/${finalSnap.totalUnique}. You can resume anytime.`;
+        } else {
+          setPendingCheckpoint(result.checkpoint);
+          summaryText = isHindi
+            ? `अधूरा सेव (${finalSnap.committedCount}/${finalSnap.totalUnique}): ${finalSnap.error || 'त्रुटि'}। डेटा सुरक्षित चेकपॉइंट पर है—Resume दबाकर बाकी हिस्से सेव करें।`
+            : `Interrupted at ${finalSnap.committedCount}/${finalSnap.totalUnique}: ${finalSnap.error || 'Error'}. Progress checkpoint saved — click Resume to finish remaining chunks.`;
+        }
+
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === progMsgId
+              ? {
+                  ...m,
+                  text: summaryText,
+                  progress: finalSnap,
+                  isError: finalSnap.status === 'failed',
+                }
+              : m,
+          ),
+        );
+      } finally {
+        setIsImporting(false);
+        activeProgressMsgIdRef.current = null;
+      }
+    },
+    [adminProofHash, isHindi, isImporting, knowledgeBase, onKnowledgeChange],
+  );
+
+  // Confirm a staged batch card inside chat
+  const handleConfirmStagingBatch = useCallback(
+    (msgId: string, staging: ChatStagingBatch) => {
+      if (!adminProofHash || isImporting) return;
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId && m.staging
+            ? { ...m, staging: { ...m.staging, status: 'done' } }
+            : m,
+        ),
+      );
+      const tagged = staging.unique.map((item) => ({
+        ...item,
+        category: staging.category || item.category,
+      }));
+      const cp = createResumableImportCheckpoint({
+        incomingItems: tagged,
+        existingKnowledgeBase: knowledgeBase,
+        sourceName: staging.sourceName,
+        category: staging.category,
+      });
+      if (cp.pendingItems.length === 0) {
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: makeChatId('a'),
+            role: 'assistant',
+            createdAt: new Date().toISOString(),
+            text: isHindi
+              ? 'ये सभी रिकॉर्ड पहले से ही डेटाबेस में मौजूद हैं (डुप्लिकेट छोड़े गए)।'
+              : 'All parsed items already exist in the database (skipped duplicates).',
+          },
+        ]);
+        return;
+      }
+      void executeCheckpointSave(cp);
+    },
+    [adminProofHash, executeCheckpointSave, isHindi, isImporting, knowledgeBase],
+  );
+
+  const handleUpdateStagingCategory = (msgId: string, nextCat: string) => {
+    setChatMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId && m.staging
+          ? { ...m, staging: { ...m.staging, category: nextCat } }
+          : m,
+      ),
+    );
   };
 
-  const handleSaveEntry = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!adminProofHash || savingOne) return;
-    setStatusMsg(null);
+  const handleCancelStagingBatch = (msgId: string) => {
+    setChatMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId && m.staging
+          ? { ...m, staging: { ...m.staging, status: 'cancelled' } }
+          : m,
+      ),
+    );
+  };
 
-    const ans = answerText.trim();
-    const q = questionText.trim();
-    if (ans.length < 2) {
-      setStatusMsg({
-        type: 'err',
-        text: isHindi ? 'कृपया उत्तर या जानकारी कम से कम 2 अक्षर लिखें।' : 'Please enter at least 2 characters for the answer/knowledge.',
+  // Handle sending text in ChatGPT-style composer (Train paste vs Test AI query)
+  const handleSendComposer = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const raw = composerText.trim();
+    if (!raw || isImporting) return;
+
+    setComposerText('');
+    const userMsg: TrainingChatMessage = {
+      id: makeChatId('u'),
+      role: 'user',
+      createdAt: new Date().toISOString(),
+      text:
+        raw.length > 900
+          ? `${raw.slice(0, 650)}\n\n... (${raw.split('\n').length} पंक्तियाँ / ${raw.length} अक्षर पेस्ट किए गए)`
+          : raw,
+    };
+
+    const looksLikeTestCommand = composerMode === 'test' || raw.toLowerCase().startsWith('/test ');
+    const looksLikeQaBulk =
+      /(?:प्रश्न|सवाल|q\d*|question)\s*[:：\-–.]/i.test(raw) ||
+      /(?:उत्तर|जवाब|a\d*|ans|answer)\s*[:：\-–.]/i.test(raw) ||
+      /(?:=>|->)/.test(raw) ||
+      raw.includes('\n');
+
+    if (looksLikeTestCommand && !looksLikeQaBulk) {
+      const testQuery = raw.replace(/^\/test\s+/i, '').trim();
+      setChatMessages((prev) => [...prev, userMsg]);
+      const recentTurns = chatMessages
+        .filter((m) => !m.staging && !m.progress)
+        .slice(-6)
+        .map((m) => ({ role: m.role, text: m.text }));
+
+      const res = await processAssistantQuery(testQuery, {
+        siteData,
+        knowledgeBase,
+        cloudTokenSearchFn: queryAiKnowledgeCloudByTokens,
+        context: {
+          responseLanguage: isHindi ? 'hi' : 'en',
+          learnedFacts,
+          recentTurns,
+        },
+        enableSemanticModel: false,
       });
+
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: makeChatId('a'),
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
+          text: res.text,
+          meta: `${res.matchedSource || res.topicId || res.kind}${
+            typeof res.matchedScore === 'number' ? ` • Score ${res.matchedScore}` : ''
+          }${
+            res.matchedRecordsCount && res.matchedRecordsCount > 1
+              ? ` • ${res.matchedRecordsCount} रिकॉर्ड संयोजित`
+              : ''
+          }`,
+        },
+      ]);
       return;
     }
 
-    const candidate = buildKnowledgeItem({
-      id: editingId || undefined,
-      questionText: q || ans.split(/\s+/).slice(0, 8).join(' '),
-      answerText: ans,
-      category,
-      keywordsText,
-      sourceName: editingId ? 'Edited (Admin)' : 'Manual',
-      contentType: entryType,
-    });
-
-    // Duplicate detection on new records only
-    if (!editingId) {
-      const { duplicates } = deduplicateKnowledgeItems([candidate], knowledgeBase);
-      if (duplicates > 0) {
-        setStatusMsg({
-          type: 'err',
+    // Parse direct paste as structured Q&As or chunked knowledge
+    const parsed = parseDirectBulkText(raw, 'Chat Training Paste', selectedCategory, 'qa');
+    if (parsed.length === 0) {
+      setChatMessages((prev) => [
+        ...prev,
+        userMsg,
+        {
+          id: makeChatId('a'),
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
+          isError: true,
           text: isHindi
-            ? 'यह जानकारी पहले से ही डेटाबेस में मौजूद है (डुप्लिकेट)।'
-            : 'This entry already exists in the database (duplicate detected).',
-        });
-        return;
-      }
+            ? 'इस टेक्स्ट से कोई वैध प्रश्न/उत्तर नहीं बन सका। कृपया "प्रश्न: ...\nउत्तर: ..." या "सवाल = जवाब" फॉर्मेट में लिखें, या सवाल पूछने के लिए "AI जाँचें" मोड चुनें।'
+            : 'No valid Q&A entries found. Use "प्रश्न: ...\nउत्तर: ...", "Question = Answer", or switch to "Test AI" mode.',
+        },
+      ]);
+      return;
     }
 
-    setSavingOne(true);
+    const { unique, duplicates } = deduplicateKnowledgeItems(parsed, knowledgeBase);
+    if (unique.length === 0) {
+      setChatMessages((prev) => [
+        ...prev,
+        userMsg,
+        {
+          id: makeChatId('a'),
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
+          text: isHindi
+            ? `सभी ${duplicates} प्रश्न/उत्तर पहले से ही डेटाबेस में सेव हैं (डुप्लिकेट छोड़े गए)।`
+            : `All ${duplicates} entries already exist in Cloud Database (skipped duplicates).`,
+        },
+      ]);
+      return;
+    }
+
+    const staging: ChatStagingBatch = {
+      id: makeChatId('stg'),
+      sourceName: isHindi ? 'चैट पेस्ट डेटासेट' : 'Chat Paste Dataset',
+      category: selectedCategory,
+      unique,
+      duplicates,
+      status: 'pending_confirm',
+    };
+
+    setChatMessages((prev) => [
+      ...prev,
+      userMsg,
+      {
+        id: makeChatId('a'),
+        role: 'assistant',
+        createdAt: new Date().toISOString(),
+        text: isHindi
+          ? `कुल ${unique.length} नए प्रश्न/उत्तर तैयार हैं${duplicates > 0 ? ` (${duplicates} डुप्लिकेट पहले ही अलग किए गए)` : ''}। नीचे सैंपल देखकर Firebase में सेव करें:`
+          : `Parsed ${unique.length} new unique records${duplicates > 0 ? ` (${duplicates} duplicates skipped)` : ''}. Review sample below and confirm save:`,
+        staging,
+      },
+    ]);
+  };
+
+  // Handle uploading JSON, JSONL, CSV, TXT, MD, PDF, DOCX in chat composer
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || isImporting) return;
+
+    const userMsg: TrainingChatMessage = {
+      id: makeChatId('u'),
+      role: 'user',
+      createdAt: new Date().toISOString(),
+      text: isHindi
+        ? `फ़ाइल अपलोड: ${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`
+        : `Uploaded file: ${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`,
+    };
+    const parsingMsgId = makeChatId('parse');
+    setChatMessages((prev) => [
+      ...prev,
+      userMsg,
+      {
+        id: parsingMsgId,
+        role: 'assistant',
+        createdAt: new Date().toISOString(),
+        text: isHindi ? `${file.name} पढ़ी जा रही है...` : `Parsing ${file.name}...`,
+      },
+    ]);
+
     try {
-      const res = await saveAiKnowledgeItemToCloud(candidate, adminProofHash, Boolean(editingId));
-      if (!res.ok || !res.item) {
-        setStatusMsg({
-          type: 'err',
-          text: res.error || (isHindi ? 'डेटाबेस में सेव नहीं हो सका।' : 'Could not save to database.'),
-        });
+      const lower = file.name.toLowerCase();
+      let parsed: CloudAiKnowledgeItem[] = [];
+
+      if (lower.endsWith('.pdf')) {
+        const text = await extractPdfTextFromFile(file);
+        if (!text || text.trim().length < 8) {
+          setChatMessages((prev) =>
+            prev.map((m) =>
+              m.id === parsingMsgId
+                ? {
+                    ...m,
+                    isError: true,
+                    text: isHindi
+                      ? 'इस PDF में पढ़ा जाने वाला टेक्स्ट नहीं मिला (शायद यह स्कैन की हुई इमेज PDF है)।'
+                      : 'No readable text extracted from this PDF.',
+                  }
+                : m,
+            ),
+          );
+          return;
+        }
+        parsed = parseSmartTextDataset(text, file.name, selectedCategory, 'pdf');
+      } else if (lower.endsWith('.docx')) {
+        const text = await extractDocxTextFromFile(file);
+        if (!text || text.trim().length < 8) {
+          setChatMessages((prev) =>
+            prev.map((m) =>
+              m.id === parsingMsgId
+                ? {
+                    ...m,
+                    isError: true,
+                    text: isHindi
+                      ? 'इस DOCX फ़ाइल में वैध टेक्स्ट नहीं मिला।'
+                      : 'No readable text found inside this DOCX file.',
+                  }
+                : m,
+            ),
+          );
+          return;
+        }
+        parsed = parseSmartTextDataset(text, file.name, selectedCategory, 'knowledge');
+      } else if (lower.endsWith('.json')) {
+        parsed = parseJsonDataset(await file.text(), file.name, selectedCategory);
+      } else if (lower.endsWith('.jsonl') || lower.endsWith('.ndjson')) {
+        parsed = parseJsonlDataset(await file.text(), file.name, selectedCategory);
+      } else if (lower.endsWith('.csv')) {
+        parsed = parseCsvDataset(await file.text(), file.name, selectedCategory);
+      } else if (lower.endsWith('.txt') || lower.endsWith('.md')) {
+        parsed = parseSmartTextDataset(await file.text(), file.name, selectedCategory, 'knowledge');
+      } else {
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === parsingMsgId
+              ? {
+                  ...m,
+                  isError: true,
+                  text: isHindi
+                    ? 'समर्थित फ़ॉर्मेट: JSON, JSONL, CSV, TXT, MD, PDF या DOCX।'
+                    : 'Unsupported format. Please select JSON, JSONL, CSV, TXT, MD, PDF, or DOCX.',
+                }
+              : m,
+          ),
+        );
         return;
       }
 
-      // Confirmed saved in Firestore -> update IndexedDB cache & React state!
-      const savedItem = res.item;
-      await saveCachedAiKnowledgeBulk([savedItem]);
-      const nextList = [savedItem, ...knowledgeBase.filter((x) => x.id !== savedItem.id)];
-      onKnowledgeChange(nextList);
-
-      setStatusMsg({
-        type: 'ok',
-        text: editingId
-          ? isHindi
-            ? 'डेटाबेस में बदलाव सुरक्षित रूप से अपडेट हो गया।'
-            : 'Record updated in the Cloud Database.'
-          : isHindi
-            ? 'जानकारी सफलतापूर्वक डेटाबेस में स्थायी रूप से सेव हो गई।'
-            : 'Knowledge saved permanently to the Cloud Database.',
-      });
-      resetForm();
-    } finally {
-      setSavingOne(false);
-    }
-  };
-
-  const handleStartEdit = (item: CloudAiKnowledgeItem) => {
-    setEditingId(item.id);
-    setEntryType(item.contentType);
-    setQuestionText(item.questionText);
-    setAnswerText(item.answerText);
-    setCategory(item.category || 'Coaching');
-    setKeywordsText(item.keywordsText || '');
-    setStatusMsg(null);
-    setTab('add');
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!adminProofHash || busyId) return;
-    setBusyId(id);
-    setStatusMsg(null);
-    try {
-      const res = await deleteAiKnowledgeItemFromCloud(id, adminProofHash);
-      if (!res.ok) {
-        setStatusMsg({
-          type: 'err',
-          text: res.error || (isHindi ? 'डेटाबेस से हटाया नहीं जा सका।' : 'Could not delete from database.'),
-        });
+      if (parsed.length === 0) {
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === parsingMsgId
+              ? {
+                  ...m,
+                  isError: true,
+                  text: isHindi ? 'फ़ाइल में कोई वैध प्रश्न/ज्ञान नहीं मिला।' : 'No valid entries found in file.',
+                }
+              : m,
+          ),
+        );
         return;
       }
-      await deleteCachedAiKnowledge(id);
-      onKnowledgeChange(knowledgeBase.filter((x) => x.id !== id));
-      setStatusMsg({
-        type: 'ok',
-        text: isHindi ? 'जानकारी डेटाबेस से स्थायी रूप से हटा दी गई।' : 'Record permanently deleted from the database.',
-      });
-    } finally {
-      setBusyId(null);
+
+      const { unique, duplicates } = deduplicateKnowledgeItems(parsed, knowledgeBase);
+      if (unique.length === 0) {
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === parsingMsgId
+              ? {
+                  ...m,
+                  text: isHindi
+                    ? `${file.name} के सभी ${duplicates} रिकॉर्ड पहले से ही डेटाबेस में मौजूद हैं।`
+                    : `All ${duplicates} entries in ${file.name} already exist in the database.`,
+                }
+              : m,
+          ),
+        );
+        return;
+      }
+
+      const staging: ChatStagingBatch = {
+        id: makeChatId('stg'),
+        sourceName: file.name,
+        category: selectedCategory,
+        unique,
+        duplicates,
+        status: 'pending_confirm',
+      };
+
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          m.id === parsingMsgId
+            ? {
+                ...m,
+                text: isHindi
+                  ? `${file.name} से ${unique.length} नए रिकॉर्ड मिले${duplicates > 0 ? ` (${duplicates} डुप्लिकेट छोड़े गए)` : ''}। सेव शुरू करने के लिए पुष्टि करें:`
+                  : `Extracted ${unique.length} new records from ${file.name}${duplicates > 0 ? ` (${duplicates} duplicates skipped)` : ''}. Confirm below to save:`,
+                staging,
+              }
+            : m,
+        ),
+      );
+    } catch {
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          m.id === parsingMsgId
+            ? {
+                ...m,
+                isError: true,
+                text: isHindi
+                  ? 'फ़ाइल पढ़ने में त्रुटि आई। कृपया फ़ाइल फ़ॉर्मेट जाँचें।'
+                  : 'Error reading file. Please verify its structure.',
+              }
+            : m,
+        ),
+      );
     }
   };
 
+  // Manage Drawer actions
   const handleRefreshCloud = async () => {
     if (refreshing) return;
     setRefreshing(true);
+    setDrawerNotice(null);
     try {
-      const rows = await loadAiKnowledgeBaseFromCloud(5000);
+      const rows = await loadAiKnowledgeBaseFromCloud(15000);
       if (rows.length > 0) {
-        await saveCachedAiKnowledgeBulk(rows);
-        onKnowledgeChange(rows);
+        const merged = mergeKnowledgeLists(rows, []);
+        buildKnowledgeSearchIndex(merged);
+        await saveCachedAiKnowledgeBulk(merged);
+        onKnowledgeChange(merged);
+        const latest = computeLatestKnowledgeTimestamp(merged);
+        if (latest) saveAiKnowledgeLastSyncIso(latest);
         setSelectedIds([]);
-        setStatusMsg({
+        setDrawerNotice({
           type: 'ok',
-          text: isHindi ? `${rows.length} रिकॉर्ड डेटाबेस से लोड हो गए।` : `Synced ${rows.length} records from Cloud Database.`,
+          text: isHindi ? `${merged.length} रिकॉर्ड क्लाउड से सिंक हो गए।` : `Synced ${merged.length} records from Firestore.`,
         });
       }
     } finally {
@@ -423,23 +819,76 @@ export function AiTrainingModePanel({
     }
   };
 
-  const toggleSelectId = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
+  const handleSaveEditedRecord = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminProofHash || !editingRecord || busyId) return;
+    const ans = editingRecord.answerText.trim();
+    if (ans.length < 2) return;
+    setBusyId(editingRecord.id);
+    setDrawerNotice(null);
+    try {
+      const rebuilt = buildKnowledgeItem({
+        id: editingRecord.id,
+        questionText: editingRecord.questionText || ans.split(/\s+/).slice(0, 8).join(' '),
+        answerText: ans,
+        category: editingRecord.category,
+        keywordsText: editingRecord.keywordsText,
+        sourceName: 'Edited (Admin)',
+        contentType: 'qa',
+      });
+      const res = await saveAiKnowledgeItemToCloud(rebuilt, adminProofHash, true);
+      if (!res.ok || !res.item) {
+        setDrawerNotice({
+          type: 'err',
+          text: res.error || (isHindi ? 'अपडेट विफल रहा।' : 'Update failed.'),
+        });
+        return;
+      }
+      await saveCachedAiKnowledgeBulk([res.item]);
+      const updated = [res.item, ...knowledgeBase.filter((x) => x.id !== res.item!.id)];
+      buildKnowledgeSearchIndex(updated);
+      onKnowledgeChange(updated);
+      setEditingRecord(null);
+      setDrawerNotice({
+        type: 'ok',
+        text: isHindi ? 'रिकॉर्ड सफलतापूर्वक अपडेट हो गया।' : 'Record updated successfully.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!adminProofHash || busyId) return;
+    setBusyId(id);
+    setDrawerNotice(null);
+    try {
+      const res = await deleteAiKnowledgeItemFromCloud(id, adminProofHash);
+      if (!res.ok) {
+        setDrawerNotice({ type: 'err', text: res.error || 'Delete failed.' });
+        return;
+      }
+      await deleteCachedAiKnowledge(id);
+      const next = knowledgeBase.filter((x) => x.id !== id);
+      buildKnowledgeSearchIndex(next);
+      onKnowledgeChange(next);
+      setDrawerNotice({
+        type: 'ok',
+        text: isHindi ? 'रिकॉर्ड डेटाबेस से हटाया गया।' : 'Record deleted permanently.',
+      });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleBulkCategoryApply = async () => {
     if (!adminProofHash || selectedIds.length === 0 || bulkBusy) return;
     setBulkBusy(true);
-    setStatusMsg(null);
+    setDrawerNotice(null);
     try {
       const res = await batchUpdateCategoryAiKnowledgeToCloud(selectedIds, bulkCategory, adminProofHash);
       if (res.updated === 0) {
-        setStatusMsg({
-          type: 'err',
-          text: res.error || (isHindi ? 'श्रेणी अपडेट नहीं हो सकी।' : 'Could not update category.'),
-        });
+        setDrawerNotice({ type: 'err', text: res.error || 'Update failed.' });
         return;
       }
       const idSet = new Set(selectedIds);
@@ -448,13 +897,14 @@ export function AiTrainingModePanel({
         idSet.has(item.id) ? { ...item, category: bulkCategory, updatedAt: nowIso } : item,
       );
       await saveCachedAiKnowledgeBulk(updatedItems.filter((item) => idSet.has(item.id)));
+      buildKnowledgeSearchIndex(updatedItems);
       onKnowledgeChange(updatedItems);
       setSelectedIds([]);
-      setStatusMsg({
+      setDrawerNotice({
         type: 'ok',
         text: isHindi
-          ? `${res.updated} रिकॉर्ड की श्रेणी "${bulkCategory}" कर दी गई।`
-          : `Updated category to "${bulkCategory}" for ${res.updated} records.`,
+          ? `${res.updated} रिकॉर्ड की श्रेणी बदली गई।`
+          : `Updated category for ${res.updated} records.`,
       });
     } finally {
       setBulkBusy(false);
@@ -464,27 +914,22 @@ export function AiTrainingModePanel({
   const handleBulkDelete = async () => {
     if (!adminProofHash || selectedIds.length === 0 || bulkBusy) return;
     setBulkBusy(true);
-    setStatusMsg(null);
+    setDrawerNotice(null);
     try {
       const res = await batchDeleteAiKnowledgeToCloud(selectedIds, adminProofHash);
       if (res.deleted === 0) {
-        setStatusMsg({
-          type: 'err',
-          text: res.error || (isHindi ? 'चयनित रिकॉर्ड हटाए नहीं जा सके।' : 'Could not delete selected records.'),
-        });
+        setDrawerNotice({ type: 'err', text: res.error || 'Bulk delete failed.' });
         return;
       }
       const idSet = new Set(selectedIds);
-      for (const id of selectedIds) {
-        await deleteCachedAiKnowledge(id);
-      }
-      onKnowledgeChange(knowledgeBase.filter((item) => !idSet.has(item.id)));
+      for (const id of selectedIds) await deleteCachedAiKnowledge(id);
+      const next = knowledgeBase.filter((item) => !idSet.has(item.id));
+      buildKnowledgeSearchIndex(next);
+      onKnowledgeChange(next);
       setSelectedIds([]);
-      setStatusMsg({
+      setDrawerNotice({
         type: 'ok',
-        text: isHindi
-          ? `${res.deleted} रिकॉर्ड डेटाबेस से हटा दिए गए।`
-          : `Deleted ${res.deleted} records permanently from database.`,
+        text: isHindi ? `${res.deleted} रिकॉर्ड हटा दिए गए।` : `Deleted ${res.deleted} records.`,
       });
     } finally {
       setBulkBusy(false);
@@ -495,251 +940,101 @@ export function AiTrainingModePanel({
     if (!adminProofHash || bulkBusy) return;
     const dupIds = findDuplicateKnowledgeIds(knowledgeBase);
     if (dupIds.length === 0) {
-      setStatusMsg({
+      setDrawerNotice({
         type: 'ok',
-        text: isHindi ? 'कोई डुप्लिकेट रिकॉर्ड नहीं मिला।' : 'No duplicate records found.',
+        text: isHindi ? 'डेटाबेस में कोई डुप्लिकेट नहीं मिला।' : 'No duplicate records found.',
       });
       return;
     }
     setBulkBusy(true);
-    setStatusMsg(null);
+    setDrawerNotice(null);
     try {
       const res = await batchDeleteAiKnowledgeToCloud(dupIds, adminProofHash);
       if (res.deleted === 0) {
-        setStatusMsg({
-          type: 'err',
-          text: res.error || (isHindi ? 'डुप्लिकेट हटाए नहीं जा सके।' : 'Could not delete duplicate records.'),
-        });
+        setDrawerNotice({ type: 'err', text: res.error || 'Cleanup failed.' });
         return;
       }
       const dupSet = new Set(dupIds);
-      for (const id of dupIds) {
-        await deleteCachedAiKnowledge(id);
-      }
-      onKnowledgeChange(knowledgeBase.filter((item) => !dupSet.has(item.id)));
+      for (const id of dupIds) await deleteCachedAiKnowledge(id);
+      const next = knowledgeBase.filter((item) => !dupSet.has(item.id));
+      buildKnowledgeSearchIndex(next);
+      onKnowledgeChange(next);
       setSelectedIds((prev) => prev.filter((id) => !dupSet.has(id)));
-      setStatusMsg({
+      setDrawerNotice({
         type: 'ok',
-        text: isHindi
-          ? `${res.deleted} डुप्लिकेट रिकॉर्ड सफलतापूर्वक साफ़ कर दिए गए।`
-          : `Cleaned up ${res.deleted} duplicate records.`,
+        text: isHindi ? `${res.deleted} डुप्लिकेट साफ़ किए गए।` : `Cleaned ${res.deleted} duplicates.`,
       });
     } finally {
       setBulkBusy(false);
     }
   };
 
-  const handleDirectBulkParse = () => {
-    if (!bulkDirectText.trim() || importBusy) return;
-    setStatusMsg(null);
-    const parsed = parseDirectBulkText(bulkDirectText, 'Direct Bulk Text', importCategory);
-    if (parsed.length === 0) {
-      setStatusMsg({
-        type: 'err',
-        text: isHindi
-          ? 'टेक्स्ट से कोई वैध प्रश्न/उत्तर या ज्ञान नहीं मिला।'
-          : 'No valid entries found in the pasted text.',
-      });
-      return;
-    }
-    const { unique, duplicates } = deduplicateKnowledgeItems(parsed, knowledgeBase);
-    setImportPreview({
-      fileName: isHindi ? 'सीधा बल्क टेक्स्ट' : 'Direct Bulk Text',
-      unique,
-      duplicates,
-    });
-  };
-
   const handleBackupRestoreSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setStatusMsg(null);
-    setImportPreview(null);
-    setImportBusy(true);
     try {
-      const text = await file.text();
-      const parsed = parseBackupRestoreDataset(text, file.name, importCategory);
+      const parsed = parseBackupRestoreDataset(await file.text(), file.name, selectedCategory);
       if (parsed.length === 0) {
-        setStatusMsg({
+        setDrawerNotice({
           type: 'err',
-          text: isHindi ? 'बैकअप फ़ाइल में कोई वैध डेटा नहीं मिला।' : 'No valid backup records found in this file.',
+          text: isHindi ? 'बैकअप फ़ाइल में कोई वैध डेटा नहीं मिला।' : 'No valid backup records found.',
         });
         return;
       }
       const { unique, duplicates } = deduplicateKnowledgeItems(parsed, knowledgeBase);
-      setImportPreview({
-        fileName: `${file.name} (Restore)`,
-        unique,
-        duplicates,
-      });
-    } catch {
-      setStatusMsg({
-        type: 'err',
-        text: isHindi ? 'बैकअप फ़ाइल पढ़ने में त्रुटि हुई।' : 'Could not parse backup file.',
-      });
-    } finally {
-      setImportBusy(false);
-    }
-  };
-
-  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    setStatusMsg(null);
-    setImportPreview(null);
-    setImportBusy(true);
-    setImportProgress(isHindi ? 'फ़ाइल पढ़ी जा रही है...' : 'Parsing file...');
-
-    try {
-      const lower = file.name.toLowerCase();
-      let parsed: CloudAiKnowledgeItem[] = [];
-
-      if (lower.endsWith('.pdf')) {
-        const text = await extractPdfTextFromFile(file);
-        if (!text || text.trim().length < 10) {
-          setStatusMsg({
-            type: 'err',
-            text: isHindi
-              ? 'इस PDF में पढ़ा जाने वाला टेक्स्ट नहीं मिला (शायद यह स्कैन की हुई इमेज PDF है)।'
-              : 'No readable text found in this PDF (it may be a scanned image PDF).',
-          });
-          return;
-        }
-        parsed = chunkKnowledgeText(text, file.name, importCategory, 'pdf', 1000);
-      } else if (lower.endsWith('.json')) {
-        const text = await file.text();
-        parsed = parseJsonDataset(text, file.name, importCategory);
-      } else if (lower.endsWith('.jsonl') || lower.endsWith('.ndjson')) {
-        const text = await file.text();
-        parsed = parseJsonlDataset(text, file.name, importCategory);
-      } else if (lower.endsWith('.csv')) {
-        const text = await file.text();
-        parsed = parseCsvDataset(text, file.name, importCategory);
-      } else if (lower.endsWith('.txt') || lower.endsWith('.md')) {
-        const text = await file.text();
-        parsed = chunkKnowledgeText(text, file.name, importCategory, 'knowledge', 1000);
-      } else {
-        setStatusMsg({
-          type: 'err',
+      if (unique.length === 0) {
+        setDrawerNotice({
+          type: 'ok',
+          text: isHindi ? 'बैकअप के सभी रिकॉर्ड पहले से मौजूद हैं।' : 'All backup entries already exist.',
+        });
+        return;
+      }
+      setActiveDrawer('none');
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: makeChatId('a'),
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
           text: isHindi
-            ? 'कृपया केवल PDF, JSON, JSONL, CSV, TXT या MD फ़ाइल चुनें।'
-            : 'Please upload a PDF, JSON, JSONL, CSV, TXT, or MD file.',
-        });
-        return;
-      }
-
-      if (parsed.length === 0) {
-        setStatusMsg({
-          type: 'err',
-          text: isHindi ? 'फ़ाइल में कोई वैध जानकारी नहीं मिली।' : 'No valid entries found in this file.',
-        });
-        return;
-      }
-
-      const { unique, duplicates } = deduplicateKnowledgeItems(parsed, knowledgeBase);
-      setImportPreview({ fileName: file.name, unique, duplicates });
+            ? `बैकअप फ़ाइल "${file.name}" से ${unique.length} नए रिकॉर्ड तैयार हैं (${duplicates} मौजूदा रिकॉर्ड सुरक्षित रहेंगे):`
+            : `Ready to restore ${unique.length} missing records from "${file.name}" (${duplicates} existing kept untouched):`,
+          staging: {
+            id: makeChatId('stg'),
+            sourceName: `${file.name} (Restore)`,
+            category: selectedCategory,
+            unique,
+            duplicates,
+            status: 'pending_confirm',
+          },
+        },
+      ]);
     } catch {
-      setStatusMsg({
+      setDrawerNotice({
         type: 'err',
-        text: isHindi ? 'फ़ाइल पढ़ने में दिक्कत आई। कृपया फ़ॉर्मेट जाँच लें।' : 'Could not parse file. Please verify its format.',
+        text: isHindi ? 'बैकअप फ़ाइल पढ़ी नहीं जा सकी।' : 'Could not parse backup file.',
       });
-    } finally {
-      setImportBusy(false);
-      setImportProgress('');
     }
   };
 
-  const handleConfirmImport = async () => {
-    if (!adminProofHash || !importPreview || importPreview.unique.length === 0 || importBusy) return;
-    setImportBusy(true);
-    setStatusMsg(null);
-    const total = importPreview.unique.length;
-
-    try {
-      const res = await batchSaveAiKnowledgeToCloud(
-        importPreview.unique,
-        adminProofHash,
-        (savedCount, tot) => {
-          setImportProgress(
-            isHindi ? `सेव हो रहा है: ${savedCount}/${tot}...` : `Saving to database: ${savedCount}/${tot}...`,
-          );
-        },
-      );
-
-      if (res.saved === 0) {
-        setStatusMsg({
-          type: 'err',
-          text: res.error || (isHindi ? 'डेटाबेस में सेव नहीं हो सका।' : 'Could not save imported items to database.'),
-        });
-        return;
-      }
-
-      const savedSlice = importPreview.unique.slice(0, res.saved);
-      await saveCachedAiKnowledgeBulk(savedSlice);
-      onKnowledgeChange([...savedSlice, ...knowledgeBase]);
-      setImportPreview(null);
-      setBulkDirectText('');
-      setStatusMsg({
-        type: 'ok',
-        text: isHindi
-          ? `${res.saved} नई जानकारियाँ डेटाबेस में स्थायी रूप से सेव हो गईं${res.failed > 0 ? ` (${res.failed} विफल)` : ''}।`
-          : `Saved ${res.saved} records permanently to Cloud Database${res.failed > 0 ? ` (${res.failed} failed)` : ''}.`,
-      });
-    } finally {
-      setImportBusy(false);
-      setImportProgress('');
-    }
-  };
-
-  const handleTestAi = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = testQuestion.trim();
-    if (!q || testLoading) return;
-    setTestLoading(true);
-    setTestResult(null);
-    try {
-      const res = await processAssistantQuery(q, {
-        siteData,
-        preferredLanguage: testLang,
-        knowledgeBase,
-        context: {
-          responseLanguage: testLang,
-          learnedFacts,
-        },
-      });
-      setTestResult({
-        text: res.text,
-        source: res.matchedSource || res.topicId || res.kind,
-      });
-    } finally {
-      setTestLoading(false);
-    }
-  };
-
+  // Learning Queue actions
   const handleGoogleSignInForQueue = async () => {
     if (googleSigningIn) return;
     setGoogleSigningIn(true);
-    setStatusMsg(null);
+    setDrawerNotice(null);
     try {
       const res = await signInAdminWithGoogleForQueue();
       if (!res.ok) {
-        setStatusMsg({
-          type: 'err',
-          text: res.error || (isHindi ? 'Google साइन-इन नहीं हो सका।' : 'Google sign-in failed.'),
-        });
+        setDrawerNotice({ type: 'err', text: res.error || 'Google sign-in failed.' });
         return;
       }
       setQueueAdminEmail(res.email || null);
       setQueueNeedsGoogle(false);
       await refreshQueue();
-      setStatusMsg({
+      setDrawerNotice({
         type: 'ok',
-        text: isHindi
-          ? 'क्लाउड लर्निंग क्यू सिंक हो गया।'
-          : 'Signed in and synced Cloud Learning Queue.',
+        text: isHindi ? 'क्लाउड लर्निंग क्यू सिंक हो गया।' : 'Synced Cloud Learning Queue.',
       });
     } finally {
       setGoogleSigningIn(false);
@@ -751,7 +1046,7 @@ export function AiTrainingModePanel({
     setEditQText(item.candidateQuestion);
     setEditAText(item.candidateAnswer);
     setEditQCat(item.category || 'General');
-    setStatusMsg(null);
+    setDrawerNotice(null);
   };
 
   const handleApproveQueueItem = async (item: AiLearningQueueItem) => {
@@ -762,43 +1057,40 @@ export function AiTrainingModePanel({
     const finalCat = (isEditing ? editQCat : item.category).trim() || 'General';
 
     if (finalA.length < 2) {
-      setStatusMsg({
+      setDrawerNotice({
         type: 'err',
         text: isHindi
-          ? 'स्वीकृत करने से पहले कृपया कम से कम 2 अक्षरों का सटीक उत्तर लिखें (Edit दबाकर)।'
-          : 'Please click Edit and enter a verified answer (at least 2 characters) before approving.',
+          ? 'स्वीकृत करने से पहले Edit दबाकर कम से कम 2 अक्षरों का सटीक उत्तर लिखें।'
+          : 'Click Edit and enter an answer (at least 2 chars) before approving.',
       });
       startEditQueueItem(item);
       return;
     }
 
     setQueueBusyId(item.id);
-    setStatusMsg(null);
+    setDrawerNotice(null);
     try {
       const knowledgeCandidate = buildKnowledgeItem({
         questionText: finalQ || finalA.split(/\s+/).slice(0, 8).join(' '),
         answerText: finalA,
         category: finalCat,
-        keywordsText: '',
         sourceName: 'Learning Queue (Approved)',
         contentType: 'qa',
       });
-
       const res = await approveLearningCandidateToKnowledgeCloud(
         item,
         knowledgeCandidate,
         adminProofHash,
       );
       if (!res.ok || !res.item) {
-        setStatusMsg({
-          type: 'err',
-          text: res.error || (isHindi ? 'स्वीकृति डेटाबेस में सेव नहीं हो सकी।' : 'Failed to publish approved item.'),
-        });
+        setDrawerNotice({ type: 'err', text: res.error || 'Publish failed.' });
         return;
       }
-
       await saveCachedAiKnowledgeBulk([res.item]);
-      onKnowledgeChange([res.item, ...knowledgeBase.filter((x) => x.id !== res.item!.id)]);
+      const nextKb = [res.item, ...knowledgeBase.filter((x) => x.id !== res.item!.id)];
+      buildKnowledgeSearchIndex(nextKb);
+      onKnowledgeChange(nextKb);
+
       const nextLocal = updateLocalLearningQueueStatus(item.id, 'approved', {
         candidateQuestion: finalQ,
         candidateAnswer: finalA,
@@ -822,11 +1114,9 @@ export function AiTrainingModePanel({
         ),
       );
       setEditingQueueId(null);
-      setStatusMsg({
+      setDrawerNotice({
         type: 'ok',
-        text: isHindi
-          ? 'सत्यापित जानकारी स्थायी Knowledge Base में प्रकाशित हो गई!'
-          : 'Verified candidate published to the permanent Knowledge Base!',
+        text: isHindi ? 'स्थायी डेटाबेस में जोड़ा गया।' : 'Published to Knowledge Base.',
       });
     } finally {
       setQueueBusyId(null);
@@ -836,25 +1126,18 @@ export function AiTrainingModePanel({
   const handleRejectQueueItem = async (item: AiLearningQueueItem) => {
     if (!adminProofHash || queueBusyId) return;
     setQueueBusyId(item.id);
-    setStatusMsg(null);
     try {
       await updateAiLearningQueueItemInCloud(item.id, 'rejected', adminProofHash);
       const nextLocal = updateLocalLearningQueueStatus(item.id, 'rejected');
       setQueueItems((prev) =>
         mergeLearningQueueLists(
           prev.map((x) =>
-            x.id === item.id
-              ? { ...x, status: 'rejected' as const, updatedAt: new Date().toISOString() }
-              : x,
+            x.id === item.id ? { ...x, status: 'rejected' as const, updatedAt: new Date().toISOString() } : x,
           ),
           nextLocal,
         ),
       );
       if (editingQueueId === item.id) setEditingQueueId(null);
-      setStatusMsg({
-        type: 'ok',
-        text: isHindi ? 'सुझाव अस्वीकृत किया गया।' : 'Candidate rejected.',
-      });
     } finally {
       setQueueBusyId(null);
     }
@@ -863,7 +1146,6 @@ export function AiTrainingModePanel({
   const handleDeleteQueueItem = async (item: AiLearningQueueItem) => {
     if (!adminProofHash || queueBusyId) return;
     setQueueBusyId(item.id);
-    setStatusMsg(null);
     try {
       await deleteAiLearningQueueItemFromCloud(item.id, adminProofHash);
       const nextLocal = removeLocalLearningQueueItem(item.id);
@@ -874,16 +1156,12 @@ export function AiTrainingModePanel({
         ),
       );
       if (editingQueueId === item.id) setEditingQueueId(null);
-      setStatusMsg({
-        type: 'ok',
-        text: isHindi ? 'लर्निंग क्यू से हटाया गया।' : 'Removed from Learning Queue.',
-      });
     } finally {
       setQueueBusyId(null);
     }
   };
 
-  // ==================== PASSWORD GATE (BACKEND-ENFORCED) ====================
+  // ==================== PASSWORD GATE (FIRESTORE PASSCODE VERIFICATION) ====================
   if (!adminProofHash) {
     return (
       <div className="fixed inset-0 z-50 bg-[var(--acc-bg)] flex flex-col">
@@ -891,13 +1169,13 @@ export function AiTrainingModePanel({
           <div className="flex items-center gap-2">
             <Lock className="w-4 h-4 text-sky-400" />
             <span className="font-display text-sm font-semibold text-[var(--acc-text)]">
-              {isHindi ? 'AI प्रशिक्षण मोड' : 'AI Training Mode'}
+              Train AI Model
             </span>
           </div>
           <button
             type="button"
             onClick={onExit}
-            className="h-9 px-3 rounded-lg text-xs font-medium text-[var(--acc-muted)] hover:text-[var(--acc-text)] hover:bg-[var(--acc-secondary)]/70 flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[var(--acc-muted)] hover:text-[var(--acc-text)] hover:bg-[var(--acc-secondary)]/70 flex items-center gap-1.5 cursor-pointer"
           >
             <X className="w-4 h-4" />
             <span>{isHindi ? 'बंद करें' : 'Close'}</span>
@@ -914,12 +1192,12 @@ export function AiTrainingModePanel({
                 <ShieldCheck className="w-6 h-6" />
               </div>
               <h2 className="font-display text-lg font-semibold text-[var(--acc-text)]">
-                {isHindi ? 'एडमिन सत्यापन आवश्यक' : 'Admin Verification Required'}
+                Train AI Model
               </h2>
               <p className="text-xs text-[var(--acc-muted)] leading-relaxed">
                 {isHindi
-                  ? 'यह क्षेत्र केवल एडमिन के लिए सुरक्षित है। कृपया अपना मौजूदा एडमिन कोड दर्ज करें।'
-                  : 'This mode is protected by Cloud Database rules. Enter your existing Admin Code to continue.'}
+                  ? 'सिर्फ अपना एडमिन पासवर्ड डालें और AI ट्रेनिंग खोलें।'
+                  : 'Enter your Admin Password to unlock AI training & testing.'}
               </p>
             </div>
 
@@ -929,8 +1207,9 @@ export function AiTrainingModePanel({
                 value={passcode}
                 disabled={lockSecondsLeft > 0}
                 onChange={(e) => setPasscode(e.target.value)}
-                placeholder={isHindi ? 'एडमिन कोड दर्ज करें' : 'Enter Admin Code'}
+                placeholder={isHindi ? 'एडमिन पासवर्ड डालें' : 'Enter Admin Password'}
                 autoComplete="current-password"
+                autoFocus
                 className="w-full h-11 px-3.5 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-sm text-[var(--acc-text)] placeholder:text-[var(--acc-muted)] focus:outline-none focus:border-sky-400 disabled:opacity-50"
               />
               {lockSecondsLeft > 0 && (
@@ -939,7 +1218,7 @@ export function AiTrainingModePanel({
                   <span>
                     {isHindi
                       ? `सुरक्षा लॉक सक्रिय — कृपया ${formatLockoutCountdown(lockSecondsLeft)} बाद प्रयास करें।`
-                      : `Rate limit lockout active — retry in ${formatLockoutCountdown(lockSecondsLeft)}.`}
+                      : `Lockout active — retry in ${formatLockoutCountdown(lockSecondsLeft)}.`}
                   </span>
                 </p>
               )}
@@ -951,34 +1230,36 @@ export function AiTrainingModePanel({
               )}
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={onExit}
-                  className="flex-1 h-11 rounded-xl border border-[var(--acc-border)] text-xs font-medium text-[var(--acc-muted)] hover:text-[var(--acc-text)] cursor-pointer"
+                  className="flex-1 min-h-[44px] rounded-xl border border-[var(--acc-border)] text-xs font-medium text-[var(--acc-muted)] hover:text-[var(--acc-text)] cursor-pointer"
                 >
                   {isHindi ? 'वापस चैट पर जाएँ' : 'Back to Chat'}
                 </button>
                 <button
                   type="submit"
                   disabled={!passcode.trim() || authLoading || lockSecondsLeft > 0}
-                  className="flex-1 h-11 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 min-h-[44px] rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   {authLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
                   <span>{isHindi ? 'खोलें' : 'Unlock'}</span>
                 </button>
               </div>
 
-              <button
-                type="button"
-                disabled={googleSigningIn}
-                onClick={() => void handleGoogleAdminUnlock()}
-                className="w-full h-10 rounded-xl border border-emerald-400/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-45 text-emerald-200 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                {googleSigningIn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-                <span>{isHindi ? 'Google Admin खाते से खोलें' : 'Sign in with Authorized Google Admin'}</span>
-              </button>
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  disabled={googleSigningIn}
+                  onClick={() => void handleGoogleAdminUnlock()}
+                  className="text-[11px] font-medium text-[var(--acc-muted)] hover:text-emerald-300 disabled:opacity-45 inline-flex items-center justify-center gap-1 py-1 cursor-pointer"
+                >
+                  {googleSigningIn ? <Loader2 className="w-3 h-3 animate-spin" /> : <ShieldCheck className="w-3 h-3" />}
+                  <span>{isHindi ? 'या Google Admin से खोलें (रिकवरी)' : 'Or recover via Google Admin'}</span>
+                </button>
+              </div>
             </div>
           </form>
         </main>
@@ -986,374 +1267,883 @@ export function AiTrainingModePanel({
     );
   }
 
-  // ==================== AUTHENTICATED TRAINING MODE ====================
+  // ==================== CHATGPT-STYLE AUTHENTICATED TRAINING INTERFACE ====================
   return (
     <div className="fixed inset-0 z-50 bg-[var(--acc-bg)] text-[var(--acc-text)] flex flex-col overflow-hidden">
-      {/* Header */}
+      {/* Compact Sticky Top Bar */}
       <header className="shrink-0 h-14 px-3 sm:px-5 border-b border-[var(--acc-border)] bg-[var(--acc-card)]/90 backdrop-blur-md flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-300 shrink-0">
-            <Database className="w-4 h-4" />
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-300 shrink-0">
+            <Sparkles className="w-4 h-4" />
           </span>
           <div className="min-w-0">
             <h1 className="font-display text-sm font-semibold truncate">
-              {isHindi ? 'AI प्रशिक्षण मोड' : 'AI Training Mode'}
+              Train AI Model
             </h1>
-            <p className="text-[11px] text-[var(--acc-muted)] truncate">
-              {knowledgeBase.length} {isHindi ? 'स्थायी रिकॉर्ड डेटाबेस में' : 'permanent records'}
+            <p className="text-[11px] text-[var(--acc-muted)] truncate tabular-nums">
+              {indexStats.docCount} {isHindi ? 'रिकॉर्ड' : 'records'} • {indexStats.vocabSize}{' '}
+              {isHindi ? 'इंडेक्स शब्द' : 'indexed terms'}
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onExit}
-          className="h-9 px-3 rounded-xl border border-[var(--acc-border)] hover:bg-[var(--acc-secondary)]/70 text-xs font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>{isHindi ? 'चैट पर लौटें' : 'Exit Training'}</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerNotice(null);
+              setActiveDrawer((d) => (d === 'queue' ? 'none' : 'queue'));
+            }}
+            aria-label={isHindi ? 'लर्निंग क्यू देखें' : 'Learning Queue'}
+            className={`min-h-[44px] px-2.5 sm:px-3 rounded-xl border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+              activeDrawer === 'queue'
+                ? 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                : 'border-[var(--acc-border)] hover:bg-[var(--acc-secondary)]/70'
+            }`}
+          >
+            <Inbox className="w-4 h-4" />
+            <span className="hidden sm:inline">{isHindi ? 'लर्निंग क्यू' : 'Queue'}</span>
+            {pendingQueueCount > 0 && (
+              <span className="text-[11px] font-semibold text-amber-300 tabular-nums">
+                ({pendingQueueCount})
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerNotice(null);
+              setActiveDrawer((d) => (d === 'manage' ? 'none' : 'manage'));
+            }}
+            aria-label={isHindi ? 'डेटाबेस रिकॉर्ड प्रबंधित करें' : 'Manage Database Records'}
+            className={`min-h-[44px] px-2.5 sm:px-3 rounded-xl border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+              activeDrawer === 'manage'
+                ? 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                : 'border-[var(--acc-border)] hover:bg-[var(--acc-secondary)]/70'
+            }`}
+          >
+            <Database className="w-4 h-4" />
+            <span className="hidden sm:inline">{isHindi ? 'रिकॉर्ड्स / बैकअप' : 'Records'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onExit}
+            className="min-h-[44px] px-2.5 sm:px-3 rounded-xl border border-[var(--acc-border)] hover:bg-[var(--acc-secondary)]/70 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span className="hidden sm:inline">{isHindi ? 'चैट पर लौटें' : 'Exit'}</span>
+          </button>
+        </div>
       </header>
 
-      {/* Tabs */}
-      <nav className="shrink-0 px-3 sm:px-5 pt-2.5 border-b border-[var(--acc-border)] bg-[var(--acc-bg)] overflow-x-auto">
-        <div className="max-w-4xl mx-auto flex gap-1.5 min-w-max pb-2.5">
-          {[
-            { id: 'add' as const, icon: Plus, label: isHindi ? (editingId ? 'बदलाव करें' : 'सवाल / ज्ञान जोड़ें') : editingId ? 'Edit Record' : 'Add Q&A / Knowledge' },
-            { id: 'queue' as const, icon: Inbox, label: isHindi ? `लर्निंग क्यू (${pendingQueueCount})` : `Learning Queue (${pendingQueueCount})` },
-            { id: 'import' as const, icon: Upload, label: isHindi ? 'PDF / डेटासेट अपलोड' : 'Upload PDF / Dataset' },
-            { id: 'manage' as const, icon: Search, label: isHindi ? `खोजें / प्रबंधित (${knowledgeBase.length})` : `Manage (${knowledgeBase.length})` },
-            { id: 'test' as const, icon: FlaskConical, label: isHindi ? 'AI उत्तर जाँचें' : 'Test AI Answer' },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
+      {/* Interrupted Bulk Import Resume Strip (if checkpoint saved on device) */}
+      {pendingCheckpoint && !isImporting && (
+        <div className="shrink-0 bg-amber-500/12 border-b border-amber-400/30 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-amber-200 min-w-0">
+            <RotateCcw className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              {isHindi
+                ? `अधूरा इम्पोर्ट मिला (${pendingCheckpoint.sourceName}): ${pendingCheckpoint.committedCount}/${pendingCheckpoint.totalUnique} सेव हुए`
+                : `Incomplete import (${pendingCheckpoint.sourceName}): ${pendingCheckpoint.committedCount}/${pendingCheckpoint.totalUnique} saved`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void executeCheckpointSave(pendingCheckpoint)}
+              className="min-h-[36px] px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{isHindi ? 'यहीं से Resume करें' : 'Resume Save'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void clearImportCheckpoint();
+                setPendingCheckpoint(null);
+              }}
+              className="min-h-[36px] px-2.5 rounded-lg border border-amber-400/30 text-amber-200 hover:bg-amber-500/15 cursor-pointer"
+            >
+              {isHindi ? 'छोड़ें' : 'Discard'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Conversational Chat Stream */}
+      <main className="flex-1 overflow-y-auto px-3 sm:px-6 py-4">
+        <div className="max-w-4xl mx-auto space-y-5">
+          {chatMessages.map((msg) => {
+            if (msg.role === 'user') {
+              return (
+                <div key={msg.id} className="flex justify-end">
+                  <div className="max-w-[88%] sm:max-w-[78%] rounded-2xl rounded-br-sm bg-sky-500/18 border border-sky-400/30 px-4 py-3 text-sm text-[var(--acc-text)] whitespace-pre-wrap break-words leading-relaxed">
+                    {msg.text}
+                  </div>
+                </div>
+              );
+            }
+
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setTab(item.id);
-                  setStatusMsg(null);
-                }}
-                className={`h-9 px-3.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
-                    : 'text-[var(--acc-muted)] hover:text-[var(--acc-text)] hover:bg-[var(--acc-secondary)]/60 border border-transparent'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{item.label}</span>
-              </button>
+              <div key={msg.id} className="flex items-start gap-3">
+                <span className="w-8 h-8 mt-0.5 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-sky-300 shrink-0">
+                  <Sparkles className="w-4 h-4" />
+                </span>
+
+                <div className="flex-1 min-w-0 space-y-3">
+                  <p
+                    className={`text-sm leading-relaxed whitespace-pre-wrap break-words ${
+                      msg.isError ? 'text-rose-300' : 'text-[var(--acc-text)]'
+                    }`}
+                  >
+                    {msg.text}
+                  </p>
+
+                  {msg.meta && (
+                    <p className="text-[11px] text-sky-300/85 font-medium">{msg.meta}</p>
+                  )}
+
+                  {/* Quick Sample Fill on Welcome Card */}
+                  {msg.id === 'welcome_train' && (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setComposerMode('train');
+                          setComposerText(SAMPLE_QA_PASTE);
+                        }}
+                        className="min-h-[40px] px-3 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] text-xs font-medium text-sky-300 cursor-pointer"
+                      >
+                        {isHindi ? 'उदाहरण Q&A भरें (प्रश्न/उत्तर)' : 'Insert Sample Q&A Format'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="min-h-[40px] px-3 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] text-xs font-medium text-emerald-300 flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{isHindi ? 'फ़ाइल अपलोड करें (JSON/CSV/TXT/PDF/DOCX)' : 'Upload File'}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Inline Staging Preview & Confirm Save Card */}
+                  {msg.staging && (
+                    <div className="rounded-2xl border border-indigo-400/35 bg-[var(--acc-card)] p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-sky-200">{msg.staging.sourceName}</p>
+                          <p className="text-[11px] text-[var(--acc-muted)] tabular-nums">
+                            {msg.staging.unique.length} {isHindi ? 'नए रिकॉर्ड' : 'new unique'} •{' '}
+                            {msg.staging.duplicates} {isHindi ? 'डुप्लिकेट छोड़े गए' : 'duplicates skipped'}
+                          </p>
+                        </div>
+
+                        {msg.staging.status === 'pending_confirm' && (
+                          <select
+                            value={msg.staging.category}
+                            onChange={(e) => handleUpdateStagingCategory(msg.id, e.target.value)}
+                            aria-label={isHindi ? 'श्रेणी चुनें' : 'Select category'}
+                            className="h-9 px-2.5 rounded-lg bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)]"
+                          >
+                            {KNOWLEDGE_CATEGORIES.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+
+                      {msg.staging.status === 'pending_confirm' && (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={isImporting}
+                            onClick={() => handleConfirmStagingBatch(msg.id, msg.staging!)}
+                            className="min-h-[44px] flex-1 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>
+                              {isHindi
+                                ? `${msg.staging.unique.length} रिकॉर्ड Firebase में सेव करें`
+                                : `Save ${msg.staging.unique.length} Records to Firebase`}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCancelStagingBatch(msg.id)}
+                            className="min-h-[44px] px-4 rounded-xl border border-[var(--acc-border)] text-xs text-[var(--acc-muted)] hover:text-[var(--acc-text)] cursor-pointer"
+                          >
+                            {isHindi ? 'रद्द करें' : 'Cancel'}
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                        {msg.staging.unique.slice(0, 5).map((item, idx) => (
+                          <div
+                            key={item.id}
+                            className="rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] p-2.5 text-xs space-y-1"
+                          >
+                            <p className="font-semibold text-sky-200">
+                              {idx + 1}. {item.questionText}
+                            </p>
+                            <p className="text-[var(--acc-muted)] line-clamp-2">{item.answerText}</p>
+                          </div>
+                        ))}
+                        {msg.staging.unique.length > 5 && (
+                          <p className="text-[11px] text-[var(--acc-muted)] text-center">
+                            +{msg.staging.unique.length - 5}{' '}
+                            {isHindi ? 'और रिकॉर्ड सेव के लिए तैयार हैं' : 'more records ready'}
+                          </p>
+                        )}
+                      </div>
+
+                      {msg.staging.status !== 'pending_confirm' && (
+                        <p className="text-[11px] text-emerald-300 font-medium">
+                          {msg.staging.status === 'done'
+                            ? isHindi
+                              ? 'पुष्टि की गई — प्रोसेस शुरू हो गया।'
+                              : 'Confirmed — batch processing started.'
+                            : isHindi
+                              ? 'रद्द किया गया।'
+                              : 'Cancelled.'}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Inline Live Chunk Progress + Real Firestore Verification Card */}
+                  {msg.progress && (
+                    <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-4 space-y-2.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[var(--acc-text)]">
+                          {msg.progress.status === 'running'
+                            ? isHindi
+                              ? `बैच ${msg.progress.currentBatch}/${msg.progress.totalBatches} अपलोड हो रहा है...`
+                              : `Uploading batch ${msg.progress.currentBatch}/${msg.progress.totalBatches}...`
+                            : msg.progress.status === 'completed'
+                              ? isHindi
+                                ? 'स्थायी रूप से सेव और सत्यापित'
+                                : 'Saved & Verified in Firestore'
+                              : msg.progress.status === 'paused'
+                                ? isHindi
+                                  ? 'रोका गया (चेकपॉइंट सुरक्षित)'
+                                  : 'Paused (Checkpoint Saved)'
+                                : isHindi
+                                  ? 'त्रुटि पर रुका (Resume उपलब्ध)'
+                                  : 'Stopped on Error (Resume Ready)'}
+                        </span>
+                        <span className="text-sky-300 font-semibold tabular-nums">
+                          {msg.progress.committedCount}/{msg.progress.totalUnique} ({msg.progress.percent}%)
+                        </span>
+                      </div>
+
+                      <div className="w-full h-2 rounded-full bg-[var(--acc-bg)] overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-300 ${
+                            msg.progress.status === 'completed'
+                              ? 'bg-emerald-400'
+                              : msg.progress.status === 'failed'
+                                ? 'bg-rose-400'
+                                : 'bg-sky-400'
+                          }`}
+                          style={{ width: `${msg.progress.percent}%` }}
+                        />
+                      </div>
+
+                      {msg.progress.status === 'running' && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              pauseRequestedRef.current = true;
+                            }}
+                            className="min-h-[36px] px-3 rounded-lg border border-amber-400/40 text-amber-200 hover:bg-amber-500/15 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Pause className="w-3.5 h-3.5" />
+                            <span>{isHindi ? 'इम्पोर्ट रोकें (Pause)' : 'Pause Import'}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
             );
           })}
+          <div ref={chatEndRef} className="h-2" />
         </div>
-      </nav>
+      </main>
 
-      {/* Content */}
-      <main className="flex-1 overflow-y-auto px-3 sm:px-5 py-4">
-        <div className="max-w-4xl mx-auto space-y-4">
-          {statusMsg && (
-            <div
-              role="status"
-              className={`rounded-xl px-3.5 py-2.5 text-xs flex items-center gap-2 border ${
-                statusMsg.type === 'ok'
-                  ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
-                  : 'bg-rose-500/12 border-rose-400/35 text-rose-200'
-              }`}
-            >
-              {statusMsg.type === 'ok' ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0" />
-              )}
-              <span>{statusMsg.text}</span>
+      {/* Bottom ChatGPT-Style Composer */}
+      <footer className="shrink-0 border-t border-[var(--acc-border)] bg-[var(--acc-bg)]/95 backdrop-blur-md px-3 sm:px-6 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="max-w-4xl mx-auto space-y-2">
+          {/* Compact Control Row: Mode Switch + Default Category */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-1 bg-[var(--acc-card)] border border-[var(--acc-border)] p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setComposerMode('train')}
+                className={`min-h-[36px] px-3 rounded-lg font-medium flex items-center gap-1.5 cursor-pointer ${
+                  composerMode === 'train'
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35'
+                    : 'text-[var(--acc-muted)] hover:text-[var(--acc-text)]'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{isHindi ? 'डेटा सिखाएँ (Bulk Q&A)' : 'Train Data'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setComposerMode('test')}
+                className={`min-h-[36px] px-3 rounded-lg font-medium flex items-center gap-1.5 cursor-pointer ${
+                  composerMode === 'test'
+                    ? 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/40'
+                    : 'text-[var(--acc-muted)] hover:text-[var(--acc-text)]'
+                }`}
+              >
+                <FlaskConical className="w-3.5 h-3.5" />
+                <span>{isHindi ? 'AI जाँचें (Test)' : 'Test AI'}</span>
+              </button>
             </div>
-          )}
 
-          {/* TAB 1: ADD / EDIT Q&A OR KNOWLEDGE */}
-          {tab === 'add' && (
-            <form
-              onSubmit={handleSaveEntry}
-              className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-4 sm:p-5 space-y-4"
+            {composerMode === 'train' && (
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-[var(--acc-muted)] hidden sm:inline">
+                  {isHindi ? 'श्रेणी:' : 'Category:'}
+                </span>
+                <select
+                  value={selectedCategory}
+                  onChange={(e) => setSelectedCategory(e.target.value)}
+                  aria-label={isHindi ? 'डिफ़ॉल्ट श्रेणी' : 'Default Category'}
+                  className="h-9 px-2.5 rounded-xl bg-[var(--acc-card)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)]"
+                >
+                  {KNOWLEDGE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,.json,.jsonl,.ndjson,.csv,.txt,.md,.docx"
+            onChange={handleFileUpload}
+            className="hidden"
+          />
+
+          <form
+            onSubmit={handleSendComposer}
+            className="flex items-end gap-2 rounded-2xl bg-[var(--acc-card)] border border-[var(--acc-border)] focus-within:border-sky-400/60 px-2.5 py-2 shadow-lg"
+          >
+            <button
+              type="button"
+              disabled={isImporting}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label={isHindi ? 'फ़ाइल अपलोड करें (JSON, CSV, TXT, PDF, DOCX)' : 'Upload File'}
+              title={isHindi ? 'JSON, JSONL, CSV, TXT, PDF, DOCX फ़ाइल चुनें' : 'Attach JSON, JSONL, CSV, TXT, PDF, DOCX'}
+              className="min-w-[44px] min-h-[44px] rounded-xl text-[var(--acc-muted)] hover:text-sky-300 hover:bg-[var(--acc-secondary)]/80 flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
             >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold">
-                  {editingId
-                    ? isHindi
-                      ? 'सहेजी गई जानकारी अपडेट करें'
-                      : 'Update Saved Knowledge'
-                    : isHindi
-                      ? 'नई जानकारी डेटाबेस में जोड़ें'
-                      : 'Add New Knowledge to Database'}
+              <Paperclip className="w-5 h-5" />
+            </button>
+
+            <textarea
+              rows={composerMode === 'train' ? 2 : 1}
+              value={composerText}
+              disabled={isImporting}
+              onChange={(e) => setComposerText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && composerMode === 'test') {
+                  e.preventDefault();
+                  void handleSendComposer();
+                }
+              }}
+              placeholder={
+                composerMode === 'test'
+                  ? isHindi
+                    ? 'कोई भी सवाल पूछकर AI का उत्तर जाँचें (जैसे: भारत के PM कौन हैं?)...'
+                    : 'Ask any paraphrased, Hindi, or English test question...'
+                  : isHindi
+                    ? 'हज़ारों "प्रश्न: ... \nउत्तर: ..." यहाँ पेस्ट करें (या + दबाकर फ़ाइल अपलोड करें)...'
+                    : 'Paste thousands of "प्रश्न: ...\nउत्तर: ..." or "Q: ...\nA: ..." lines here...'
+              }
+              className="flex-1 bg-transparent text-sm leading-6 text-[var(--acc-text)] placeholder:text-[var(--acc-muted)] max-h-40 resize-y py-1.5 focus:outline-none disabled:opacity-50"
+            />
+
+            <button
+              type="submit"
+              disabled={!composerText.trim() || isImporting}
+              aria-label={isHindi ? 'भेजें' : 'Send'}
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-35 text-white flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <ArrowUp className="w-5 h-5" />
+            </button>
+          </form>
+        </div>
+      </footer>
+
+      {/* ==================== SLIDE-OVER DRAWER: MANAGE RECORDS / BACKUP ==================== */}
+      {activeDrawer === 'manage' && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex justify-end"
+          onClick={() => setActiveDrawer('none')}
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl h-full bg-[var(--acc-card)] border-l border-[var(--acc-border)] flex flex-col shadow-2xl"
+          >
+            <div className="h-14 px-4 border-b border-[var(--acc-border)] flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Database className="w-4 h-4 text-sky-300 shrink-0" />
+                <h2 className="font-display text-sm font-semibold truncate">
+                  {isHindi
+                    ? `डेटाबेस रिकॉर्ड (${knowledgeBase.length})`
+                    : `Database Records (${knowledgeBase.length})`}
                 </h2>
-                {editingId && (
-                  <button
-                    type="button"
-                    onClick={resetForm}
-                    className="text-xs text-[var(--acc-muted)] hover:text-[var(--acc-text)] cursor-pointer"
-                  >
-                    {isHindi ? 'रद्द करें' : 'Cancel Edit'}
-                  </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveDrawer('none')}
+                aria-label="Close drawer"
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[var(--acc-muted)] hover:text-[var(--acc-text)] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {drawerNotice && (
+                <div
+                  role="status"
+                  className={`rounded-xl px-3.5 py-2.5 text-xs flex items-center gap-2 border ${
+                    drawerNotice.type === 'ok'
+                      ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
+                      : 'bg-rose-500/12 border-rose-400/35 text-rose-200'
+                  }`}
+                >
+                  {drawerNotice.type === 'ok' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{drawerNotice.text}</span>
+                </div>
+              )}
+
+              {/* Search + Filter + Cloud Sync */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <div className="sm:col-span-6 relative">
+                  <Search className="w-4 h-4 text-[var(--acc-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={isHindi ? 'रिकॉर्ड खोजें...' : 'Search records...'}
+                    className="w-full h-11 pl-9 pr-3 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs"
+                  />
+                </div>
+                <select
+                  value={filterCategory}
+                  onChange={(e) => setFilterCategory(e.target.value)}
+                  className="sm:col-span-3 h-11 px-2.5 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs"
+                >
+                  <option value="ALL">{isHindi ? 'सभी श्रेणियाँ' : 'All Categories'}</option>
+                  {KNOWLEDGE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={refreshing}
+                  onClick={() => void handleRefreshCloud()}
+                  className="sm:col-span-3 h-11 px-3 rounded-xl border border-[var(--acc-border)] hover:bg-[var(--acc-secondary)] text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                  <span>{isHindi ? 'क्लाउड सिंक' : 'Cloud Sync'}</span>
+                </button>
+              </div>
+
+              {/* Backup, Restore & Duplicate Cleanup */}
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={restoreInputRef}
+                  type="file"
+                  accept=".json,.csv,.jsonl,.ndjson"
+                  onChange={handleBackupRestoreSelected}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTextFile(
+                      `advice-ai-backup-${new Date().toISOString().slice(0, 10)}.json`,
+                      exportKnowledgeAsJson(knowledgeBase),
+                      'application/json',
+                    )
+                  }
+                  className="min-h-[40px] px-3 rounded-xl border border-[var(--acc-border)] text-xs flex items-center gap-1.5 cursor-pointer hover:bg-[var(--acc-secondary)]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>JSON Backup</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTextFile(
+                      `advice-ai-backup-${new Date().toISOString().slice(0, 10)}.csv`,
+                      exportKnowledgeAsCsv(knowledgeBase),
+                      'text/csv;charset=utf-8',
+                    )
+                  }
+                  className="min-h-[40px] px-3 rounded-xl border border-[var(--acc-border)] text-xs flex items-center gap-1.5 cursor-pointer hover:bg-[var(--acc-secondary)]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>CSV Backup</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => restoreInputRef.current?.click()}
+                  className="min-h-[40px] px-3 rounded-xl border border-indigo-400/35 bg-indigo-500/12 text-xs text-indigo-200 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{isHindi ? 'बैकअप रीस्टोर' : 'Restore Backup'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleCleanupDuplicates()}
+                  className="min-h-[40px] px-3 rounded-xl border border-amber-400/35 bg-amber-500/12 text-xs text-amber-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isHindi ? 'डुप्लिकेट साफ़ करें' : 'Clean Duplicates'}</span>
+                </button>
+              </div>
+
+              {/* Bulk Selection Toolbar */}
+              {selectedIds.length > 0 && (
+                <div className="rounded-xl border border-sky-400/35 bg-sky-500/10 p-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-sky-200">
+                    {selectedIds.length} {isHindi ? 'चयनित' : 'selected'}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={bulkCategory}
+                      onChange={(e) => setBulkCategory(e.target.value)}
+                      className="h-9 px-2 rounded-lg bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs"
+                    >
+                      {KNOWLEDGE_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => void handleBulkCategoryApply()}
+                      className="h-9 px-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-white text-xs font-medium cursor-pointer"
+                    >
+                      {isHindi ? 'श्रेणी बदलें' : 'Apply Category'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => void handleBulkDelete()}
+                      className="h-9 px-3 rounded-lg bg-rose-500/80 hover:bg-rose-500 text-white text-xs font-medium cursor-pointer"
+                    >
+                      {isHindi ? 'चयनित हटाएँ' : 'Delete Selected'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Inline Record Editor Modal inside Drawer */}
+              {editingRecord && (
+                <form
+                  onSubmit={handleSaveEditedRecord}
+                  className="rounded-2xl border border-sky-400/40 bg-[var(--acc-bg)] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-sky-200">
+                      {isHindi ? 'रिकॉर्ड संपादित करें' : 'Edit Knowledge Record'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setEditingRecord(null)}
+                      className="text-xs text-[var(--acc-muted)] cursor-pointer"
+                    >
+                      {isHindi ? 'बंद करें' : 'Cancel'}
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={editingRecord.questionText}
+                    onChange={(e) =>
+                      setEditingRecord((prev) => (prev ? { ...prev, questionText: e.target.value } : null))
+                    }
+                    placeholder={isHindi ? 'प्रश्न' : 'Question'}
+                    className="w-full h-10 px-3 rounded-xl bg-[var(--acc-card)] border border-[var(--acc-border)] text-xs"
+                  />
+                  <textarea
+                    rows={3}
+                    value={editingRecord.answerText}
+                    onChange={(e) =>
+                      setEditingRecord((prev) => (prev ? { ...prev, answerText: e.target.value } : null))
+                    }
+                    placeholder={isHindi ? 'सटीक उत्तर' : 'Answer'}
+                    className="w-full p-3 rounded-xl bg-[var(--acc-card)] border border-[var(--acc-border)] text-xs"
+                  />
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={editingRecord.category}
+                      onChange={(e) =>
+                        setEditingRecord((prev) => (prev ? { ...prev, category: e.target.value } : null))
+                      }
+                      className="h-10 px-3 rounded-xl bg-[var(--acc-card)] border border-[var(--acc-border)] text-xs"
+                    >
+                      {KNOWLEDGE_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={busyId === editingRecord.id}
+                      className="flex-1 h-10 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {isHindi ? 'अपडेट सेव करें' : 'Save Update'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Records List (Capped to 150 rendered rows for silky 60fps scroll on massive DBs) */}
+              <div className="space-y-2">
+                {filteredItems.slice(0, 150).map((item) => {
+                  const checked = selectedIds.includes(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-[var(--acc-border)] bg-[var(--acc-bg)] p-3 flex items-start gap-2.5"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedIds((prev) =>
+                            prev.includes(item.id) ? prev.filter((x) => x !== item.id) : [...prev, item.id],
+                          )
+                        }
+                        aria-label={`Select ${item.questionText}`}
+                        className="mt-1 w-4 h-4 accent-sky-500 cursor-pointer shrink-0"
+                      />
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <p className="text-xs font-semibold text-sky-200 break-words">
+                          {item.questionText}
+                        </p>
+                        <p className="text-xs text-[var(--acc-muted)] line-clamp-3 whitespace-pre-wrap break-words">
+                          {item.answerText}
+                        </p>
+                        <p className="text-[11px] text-[var(--acc-muted)]/80">
+                          {item.category} • {item.sourceName}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingRecord({
+                              id: item.id,
+                              questionText: item.questionText,
+                              answerText: item.answerText,
+                              category: item.category,
+                              keywordsText: item.keywordsText,
+                            })
+                          }
+                          aria-label={isHindi ? 'संपादित करें' : 'Edit'}
+                          className="min-w-[36px] min-h-[36px] rounded-lg hover:bg-[var(--acc-secondary)] flex items-center justify-center text-[var(--acc-muted)] hover:text-sky-300 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          onClick={() => void handleDelete(item.id)}
+                          aria-label={isHindi ? 'हटाएँ' : 'Delete'}
+                          className="min-w-[36px] min-h-[36px] rounded-lg hover:bg-rose-500/15 flex items-center justify-center text-[var(--acc-muted)] hover:text-rose-400 cursor-pointer"
+                        >
+                          {busyId === item.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {filteredItems.length > 150 && (
+                  <p className="text-center text-xs text-[var(--acc-muted)] py-2">
+                    {isHindi
+                      ? `${filteredItems.length} में से पहले 150 परिणाम दिख रहे हैं। सटीक खोज के लिए ऊपर सर्च बॉक्स का उपयोग करें।`
+                      : `Showing first 150 of ${filteredItems.length} matching records. Use search to narrow down.`}
+                  </p>
                 )}
               </div>
+            </div>
+          </aside>
+        </div>
+      )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-[var(--acc-muted)]">
-                    {isHindi ? 'प्रकार' : 'Type'}
-                  </label>
-                  <select
-                    value={entryType}
-                    onChange={(e) => setEntryType(e.target.value as AiKnowledgeContentType)}
-                    className="w-full h-10 px-3 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)] focus:outline-none focus:border-sky-400"
-                  >
-                    <option value="qa">{isHindi ? 'प्रश्न और उत्तर (Q&A)' : 'Question & Answer (Q&A)'}</option>
-                    <option value="knowledge">{isHindi ? 'सामान्य ज्ञान / नोट्स टेक्स्ट' : 'Knowledge Article / Text'}</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-[var(--acc-muted)]">
-                    {isHindi ? 'श्रेणी (Category)' : 'Category'}
-                  </label>
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)] focus:outline-none focus:border-sky-400"
-                  >
-                    {KNOWLEDGE_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+      {/* ==================== SLIDE-OVER DRAWER: LEARNING QUEUE ==================== */}
+      {activeDrawer === 'queue' && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex justify-end"
+          onClick={() => setActiveDrawer('none')}
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl h-full bg-[var(--acc-card)] border-l border-[var(--acc-border)] flex flex-col shadow-2xl"
+          >
+            <div className="h-14 px-4 border-b border-[var(--acc-border)] flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Inbox className="w-4 h-4 text-sky-300 shrink-0" />
+                <h2 className="font-display text-sm font-semibold truncate">
+                  {isHindi
+                    ? `लर्निंग क्यू (${pendingQueueCount} लंबित)`
+                    : `Learning Queue (${pendingQueueCount} pending)`}
+                </h2>
               </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--acc-muted)]">
-                  {entryType === 'qa'
-                    ? isHindi
-                      ? 'सवाल (Question)'
-                      : 'Question'
-                    : isHindi
-                      ? 'शीर्षक (Title)'
-                      : 'Title'}
-                </label>
-                <input
-                  type="text"
-                  value={questionText}
-                  onChange={(e) => setQuestionText(e.target.value)}
-                  maxLength={500}
-                  placeholder={
-                    isHindi
-                      ? 'उदा. कक्षा 10 का नया बैच कब शुरू होता है?'
-                      : 'e.g. When does the Class 10 batch start?'
-                  }
-                  className="w-full h-11 px-3.5 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-sm text-[var(--acc-text)] placeholder:text-[var(--acc-muted)] focus:outline-none focus:border-sky-400"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--acc-muted)]">
-                  {entryType === 'qa'
-                    ? isHindi
-                      ? 'सटीक उत्तर (Answer) *'
-                      : 'Verified Answer *'
-                    : isHindi
-                      ? 'पूरी जानकारी / ज्ञान (Knowledge Text) *'
-                      : 'Knowledge Text *'}
-                </label>
-                <textarea
-                  rows={5}
-                  value={answerText}
-                  onChange={(e) => setAnswerText(e.target.value)}
-                  maxLength={8000}
-                  placeholder={
-                    isHindi
-                      ? 'यहाँ पूरा और सटीक उत्तर लिखें...'
-                      : 'Write the clear, accurate answer or knowledge content...'
-                  }
-                  className="w-full p-3.5 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-sm text-[var(--acc-text)] placeholder:text-[var(--acc-muted)] focus:outline-none focus:border-sky-400 resize-y"
-                />
-                <p className="text-[11px] text-[var(--acc-muted)] text-right">
-                  {answerText.length} / 8000
-                </p>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--acc-muted)]">
-                  {isHindi ? 'कीवर्ड्स (वैकल्पिक, कॉमा से अलग)' : 'Keywords (optional, comma-separated)'}
-                </label>
-                <input
-                  type="text"
-                  value={keywordsText}
-                  onChange={(e) => setKeywordsText(e.target.value)}
-                  maxLength={400}
-                  placeholder={isHindi ? 'उदा. batch, timing, class 10, सुबह' : 'e.g. batch, timing, class 10'}
-                  className="w-full h-10 px-3.5 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)] placeholder:text-[var(--acc-muted)] focus:outline-none focus:border-sky-400"
-                />
-              </div>
-
               <button
-                type="submit"
-                disabled={savingOne || answerText.trim().length < 2}
-                className="w-full sm:w-auto h-11 px-6 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                type="button"
+                onClick={() => setActiveDrawer('none')}
+                aria-label="Close drawer"
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[var(--acc-muted)] hover:text-[var(--acc-text)] cursor-pointer"
               >
-                {savingOne ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                <span>
-                  {editingId
-                    ? isHindi
-                      ? 'बदलाव डेटाबेस में सेव करें'
-                      : 'Update in Database'
-                    : isHindi
-                      ? 'डेटाबेस में स्थायी सेव करें'
-                      : 'Save Permanently to Database'}
-                </span>
+                <X className="w-5 h-5" />
               </button>
-            </form>
-          )}
+            </div>
 
-          {/* TAB 1.5: LEARNING QUEUE REVIEW */}
-          {tab === 'queue' && (
-            <div className="space-y-3">
-              <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold">
-                      {isHindi ? 'ऑटोमैटिक लर्निंग क्यू (Admin Review)' : 'Learning Queue (Admin Review)'}
-                    </h2>
-                    <p className="text-xs text-[var(--acc-muted)] leading-relaxed">
-                      {isHindi
-                        ? 'सहमति से मिले अनाम सुझाव पहले यहाँ आते हैं। जब आप जाँचकर Approve करेंगे, तभी वे सभी के Knowledge Base में जाएँगे।'
-                        : 'Opt-in anonymized candidates arrive here first. Nothing enters the shared Knowledge Base until you verify and approve.'}
-                    </p>
-                  </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {drawerNotice && (
+                <div
+                  role="status"
+                  className={`rounded-xl px-3.5 py-2.5 text-xs flex items-center gap-2 border ${
+                    drawerNotice.type === 'ok'
+                      ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
+                      : 'bg-rose-500/12 border-rose-400/35 text-rose-200'
+                  }`}
+                >
+                  {drawerNotice.type === 'ok' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{drawerNotice.text}</span>
+                </div>
+              )}
+
+              {queueNeedsGoogle ? (
+                <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-amber-200">
+                    {isHindi
+                      ? 'सभी छात्रों के सुझाव क्लाउड से सिंक करने के लिए Google Admin से साइन-इन करें।'
+                      : 'Sign in with Authorized Google Admin to sync student suggestions from Cloud.'}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={googleSigningIn}
+                    onClick={() => void handleGoogleSignInForQueue()}
+                    className="h-9 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold cursor-pointer"
+                  >
+                    {googleSigningIn ? 'Signing in...' : 'Google Admin Sign-In'}
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between text-xs text-emerald-300">
+                  <span>Signed in: {queueAdminEmail}</span>
                   <button
                     type="button"
                     disabled={queueLoading}
                     onClick={() => void refreshQueue()}
-                    className="h-9 px-3 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-bg)] hover:bg-[var(--acc-secondary)]/70 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg border border-[var(--acc-border)] text-[var(--acc-text)] cursor-pointer"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${queueLoading ? 'animate-spin' : ''}`} />
-                    <span>{isHindi ? 'रीफ्रेश' : 'Refresh'}</span>
+                    {queueLoading ? 'Syncing...' : isHindi ? 'रिफ्रेश' : 'Refresh'}
                   </button>
                 </div>
+              )}
 
-                {queueNeedsGoogle ? (
-                  <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[11px] text-amber-100 leading-relaxed flex-1 min-w-[180px]">
-                      {isHindi
-                        ? 'अन्य फ़ोन से आए क्लाउड सुझाव देखने के लिए Admin Google खाते से लॉगिन करें (स्थानीय सुझाव नीचे दिख रहे हैं)।'
-                        : 'Sign in with your Admin Google account to sync cross-device Cloud Queue items (local items remain available below).'}
-                    </p>
-                    <button
-                      type="button"
-                      disabled={googleSigningIn}
-                      onClick={() => void handleGoogleSignInForQueue()}
-                      className="h-9 px-3.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
-                    >
-                      {googleSigningIn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-                      <span>{isHindi ? 'Google Admin साइन-इन' : 'Sync Cloud Queue'}</span>
-                    </button>
-                  </div>
-                ) : queueAdminEmail ? (
-                  <p className="text-[11px] text-emerald-300 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      {isHindi ? `क्लाउड क्यू जुड़ा है: ${queueAdminEmail}` : `Cloud Queue synced: ${queueAdminEmail}`}
-                    </span>
-                  </p>
-                ) : null}
-
-                <div className="flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      { id: 'pending' as const, hi: 'लंबित', en: 'Pending' },
-                      { id: 'approved' as const, hi: 'स्वीकृत', en: 'Approved' },
-                      { id: 'rejected' as const, hi: 'अस्वीकृत', en: 'Rejected' },
-                    ] as const
-                  ).map((f) => {
-                    const count = queueItems.filter((x) => x.status === f.id).length;
-                    const active = queueFilter === f.id;
-                    return (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => setQueueFilter(f.id)}
-                        className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
-                            : 'bg-[var(--acc-bg)] text-[var(--acc-muted)] border border-[var(--acc-border)] hover:text-[var(--acc-text)]'
-                        }`}
-                      >
-                        {isHindi ? `${f.hi} (${count})` : `${f.en} (${count})`}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="flex gap-1.5">
+                {(['pending', 'approved', 'rejected'] as LearningQueueStatus[]).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setQueueFilter(st)}
+                    className={`h-9 px-3 rounded-xl text-xs font-medium cursor-pointer ${
+                      queueFilter === st
+                        ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35'
+                        : 'border border-[var(--acc-border)] text-[var(--acc-muted)]'
+                    }`}
+                  >
+                    {st === 'pending'
+                      ? isHindi
+                        ? 'लंबित'
+                        : 'Pending'
+                      : st === 'approved'
+                        ? isHindi
+                          ? 'स्वीकृत'
+                          : 'Approved'
+                        : isHindi
+                          ? 'अस्वीकृत'
+                          : 'Rejected'}
+                  </button>
+                ))}
               </div>
 
-              {filteredQueueItems.length === 0 ? (
-                <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-8 text-center text-xs text-[var(--acc-muted)]">
-                  {isHindi
-                    ? 'इस श्रेणी में कोई सुझाव नहीं है।'
-                    : 'No candidates in this filter.'}
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {filteredQueueItems.map((item) => {
+              <div className="space-y-2.5">
+                {filteredQueueItems.length === 0 ? (
+                  <p className="text-center text-xs text-[var(--acc-muted)] py-8">
+                    {isHindi ? 'इस श्रेणी में कोई सुझाव नहीं है।' : 'No items in this view.'}
+                  </p>
+                ) : (
+                  filteredQueueItems.map((item) => {
                     const isEditing = editingQueueId === item.id;
-                    const isBusy = queueBusyId === item.id;
+                    const busy = queueBusyId === item.id;
                     return (
-                      <article
+                      <div
                         key={item.id}
-                        className="rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-3.5 space-y-2.5"
+                        className="rounded-xl border border-[var(--acc-border)] bg-[var(--acc-bg)] p-3 space-y-2.5"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/25">
-                              {item.category}
-                            </span>
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-200 border border-indigo-400/25">
-                              {item.learningType === 'general_fact'
-                                ? isHindi
-                                  ? 'सामान्य तथ्य'
-                                  : 'General Fact'
-                                : item.learningType === 'unanswered_question'
-                                  ? isHindi
-                                    ? 'अनुत्तरित प्रश्न'
-                                    : 'Unanswered'
-                                  : isHindi
-                                    ? 'भाषा पैटर्न'
-                                    : 'Pattern'}
-                            </span>
-                            <span className="text-[10px] text-[var(--acc-muted)]">
-                              {item.language.toUpperCase()} · {item.confidenceScore}% · x{item.hitCount}
-                            </span>
-                          </div>
-                        </div>
-
                         {isEditing ? (
                           <div className="space-y-2">
                             <input
                               type="text"
                               value={editQText}
                               onChange={(e) => setEditQText(e.target.value)}
-                              placeholder={isHindi ? 'सवाल / विषय' : 'Question / topic'}
-                              className="w-full h-10 px-3 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)] focus:outline-none focus:border-sky-400"
+                              className="w-full h-9 px-3 rounded-lg bg-[var(--acc-card)] border border-[var(--acc-border)] text-xs"
                             />
                             <textarea
-                              rows={3}
+                              rows={2}
                               value={editAText}
                               onChange={(e) => setEditAText(e.target.value)}
-                              placeholder={isHindi ? 'सत्यापित उत्तर लिखें...' : 'Enter verified answer...'}
-                              className="w-full p-3 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)] focus:outline-none focus:border-sky-400 resize-y"
+                              placeholder={isHindi ? 'सटीक उत्तर लिखें...' : 'Enter verified answer...'}
+                              className="w-full p-2.5 rounded-lg bg-[var(--acc-card)] border border-[var(--acc-border)] text-xs"
                             />
                             <select
                               value={editQCat}
                               onChange={(e) => setEditQCat(e.target.value)}
-                              className="h-9 px-3 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)]"
+                              className="h-9 px-2.5 rounded-lg bg-[var(--acc-card)] border border-[var(--acc-border)] text-xs"
                             >
                               {KNOWLEDGE_CATEGORIES.map((c) => (
                                 <option key={c} value={c}>
@@ -1363,517 +2153,63 @@ export function AiTrainingModePanel({
                             </select>
                           </div>
                         ) : (
-                          <div className="space-y-1">
-                            <p className="text-xs font-semibold text-[var(--acc-text)] break-words">
-                              {item.candidateQuestion}
-                            </p>
-                            {item.candidateAnswer ? (
-                              <p className="text-xs text-[var(--acc-muted)] whitespace-pre-wrap break-words">
-                                {item.candidateAnswer}
-                              </p>
-                            ) : (
-                              <p className="text-[11px] italic text-amber-300/80">
-                                {isHindi
-                                  ? 'उत्तर अभी खाली है — "Edit" दबाकर सही उत्तर जोड़ें फिर Approve करें।'
-                                  : 'No answer yet — click Edit to write the verified answer before approving.'}
-                              </p>
+                          <>
+                            <p className="text-xs font-semibold text-sky-200">{item.candidateQuestion}</p>
+                            {item.candidateAnswer && (
+                              <p className="text-xs text-[var(--acc-muted)]">{item.candidateAnswer}</p>
                             )}
-                          </div>
+                            <p className="text-[11px] text-[var(--acc-muted)]/80">
+                              {item.category} • {item.language.toUpperCase()}
+                            </p>
+                          </>
                         )}
 
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          {item.status !== 'approved' && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleApproveQueueItem(item)}
-                              className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                            >
-                              {isBusy ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                              )}
-                              <span>{isHindi ? 'Approve & सेव' : 'Approve & Publish'}</span>
-                            </button>
-                          )}
-
-                          {item.status !== 'approved' && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                isEditing ? setEditingQueueId(null) : startEditQueueItem(item)
-                              }
-                              className="h-8 px-3 rounded-lg border border-[var(--acc-border)] hover:bg-[var(--acc-secondary)]/70 text-xs flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                              <span>{isEditing ? (isHindi ? 'रद्द' : 'Cancel') : isHindi ? 'संपादित' : 'Edit'}</span>
-                            </button>
-                          )}
-
-                          {item.status === 'pending' && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleRejectQueueItem(item)}
-                              className="h-8 px-3 rounded-lg border border-amber-400/30 text-amber-200 hover:bg-amber-500/15 text-xs flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              <span>{isHindi ? 'अस्वीकार' : 'Reject'}</span>
-                            </button>
-                          )}
-
+                        <div className="flex flex-wrap gap-1.5">
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={busy}
+                            onClick={() => void handleApproveQueueItem(item)}
+                            className="h-8 px-3 rounded-lg bg-emerald-500/85 hover:bg-emerald-500 text-white text-xs font-medium flex items-center gap-1 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{isHindi ? 'सेव व स्वीकृत' : 'Approve & Publish'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isEditing ? setEditingQueueId(null) : startEditQueueItem(item)
+                            }
+                            className="h-8 px-3 rounded-lg border border-[var(--acc-border)] text-xs cursor-pointer"
+                          >
+                            {isEditing ? (isHindi ? 'बंद' : 'Cancel') : isHindi ? 'संपादित' : 'Edit'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleRejectQueueItem(item)}
+                            className="h-8 px-3 rounded-lg border border-amber-400/35 text-amber-200 text-xs flex items-center gap-1 cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>{isHindi ? 'अस्वीकार' : 'Reject'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
                             onClick={() => void handleDeleteQueueItem(item)}
-                            aria-label="Delete"
-                            className="h-8 px-2.5 rounded-lg text-[var(--acc-muted)] hover:text-rose-400 hover:bg-rose-500/10 text-xs flex items-center gap-1 cursor-pointer ml-auto"
+                            className="h-8 px-2.5 rounded-lg border border-rose-400/35 text-rose-300 text-xs cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                            <span>{isHindi ? 'हटाएँ' : 'Delete'}</span>
                           </button>
                         </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 2: IMPORT PDF / JSON / JSONL / CSV / TXT / DIRECT BULK / RESTORE */}
-          {tab === 'import' && (
-            <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-4 sm:p-5 space-y-4">
-              <div className="space-y-1">
-                <h2 className="text-sm font-semibold">
-                  {isHindi ? 'PDF, बड़ा डेटासेट, सीधा टेक्स्ट या बैकअप अपलोड करें' : 'Bulk Upload, Direct Text & Backup Restore'}
-                </h2>
-                <p className="text-xs text-[var(--acc-muted)] leading-relaxed">
-                  {isHindi
-                    ? 'समर्थित फ़ाइलें: PDF (250 पेज तक), JSON, JSONL, CSV, TXT, MD — डुप्लिकेट अपने आप हट जाते हैं और हर रिकॉर्ड सुरक्षित रूप से जुड़ता है।'
-                    : 'Supports PDF (up to 250 pages), JSON, JSONL, CSV, TXT, MD, direct text paste, and non-destructive JSON/CSV backup restore.'}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <select
-                  value={importCategory}
-                  onChange={(e) => setImportCategory(e.target.value)}
-                  className="h-10 px-3 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)]"
-                >
-                  {KNOWLEDGE_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pdf,.json,.jsonl,.ndjson,.csv,.txt,.md"
-                  onChange={(e) => void handleFileSelected(e)}
-                  className="hidden"
-                />
-
-                <input
-                  ref={restoreInputRef}
-                  type="file"
-                  accept=".json,.csv,application/json,text/csv"
-                  onChange={(e) => void handleBackupRestoreSelected(e)}
-                  className="hidden"
-                />
-
-                <button
-                  type="button"
-                  disabled={importBusy}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="h-10 px-4 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-indigo-100 text-xs font-medium flex items-center gap-2 cursor-pointer"
-                >
-                  {importBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
-                  <span>{isHindi ? 'फ़ाइल चुनें (PDF/JSON/CSV/TXT)' : 'Choose File (PDF/JSON/CSV/TXT)'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={importBusy}
-                  onClick={() => restoreInputRef.current?.click()}
-                  className="h-10 px-3.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-100 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{isHindi ? 'बैकअप रिस्टोर (Merge)' : 'Restore Backup'}</span>
-                </button>
-              </div>
-
-              {/* Direct Bulk Text Input */}
-              <div className="rounded-xl border border-[var(--acc-border)] bg-[var(--acc-bg)] p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-[var(--acc-text)]">
-                    {isHindi ? 'सीधा बल्क टेक्स्ट पेस्ट करें (Direct Bulk Input)' : 'Paste Direct Bulk Text'}
-                  </label>
-                  <span className="text-[11px] text-[var(--acc-muted)]">
-                    {isHindi ? 'Q = A, प्रश्न:/उत्तर: या पैराग्राफ' : 'Supports Q = A, Q:/A:, or paragraphs'}
-                  </span>
-                </div>
-                <textarea
-                  rows={5}
-                  value={bulkDirectText}
-                  onChange={(e) => setBulkDirectText(e.target.value)}
-                  placeholder={
-                    isHindi
-                      ? 'उदाहरण:\nफीस क्या है? = कक्षा अनुसार अलग-अलग है।\nQ: नया बैच कब शुरू होगा?\nA: सुबह 6 बजे से नया बैच शुरू होता है।'
-                      : 'Example:\nWhat is the timing? = Morning 5:30 AM to 9:00 PM\nQ: Which board?\nA: Bihar Board & CBSE Classes 6 to 12.'
-                  }
-                  className="w-full p-3 rounded-xl bg-[var(--acc-card)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)] placeholder:text-[var(--acc-muted)] focus:outline-none focus:border-sky-400 resize-y"
-                />
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    disabled={importBusy || bulkDirectText.trim().length < 4}
-                    onClick={handleDirectBulkParse}
-                    className="h-9 px-4 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-45 border border-sky-400/35 text-sky-100 text-xs font-semibold cursor-pointer"
-                  >
-                    {isHindi ? 'प्रोसेस और प्रीव्यू करें' : 'Parse & Preview'}
-                  </button>
-                </div>
-              </div>
-
-              {importProgress && (
-                <p className="text-xs text-sky-300 flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>{importProgress}</span>
-                </p>
-              )}
-
-              {importPreview && (
-                <div className="rounded-xl border border-sky-400/30 bg-[var(--acc-bg)] p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold text-[var(--acc-text)]">{importPreview.fileName}</p>
-                      <p className="text-[11px] text-[var(--acc-muted)]">
-                        {isHindi
-                          ? `${importPreview.unique.length} नए रिकॉर्ड तैयार · ${importPreview.duplicates} डुप्लिकेट छोड़े गए`
-                          : `${importPreview.unique.length} new records ready · ${importPreview.duplicates} duplicates skipped`}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={importBusy}
-                        onClick={() => setImportPreview(null)}
-                        className="h-9 px-3 rounded-xl border border-[var(--acc-border)] text-xs text-[var(--acc-muted)] hover:text-[var(--acc-text)] cursor-pointer"
-                      >
-                        {isHindi ? 'रद्द' : 'Cancel'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={importBusy || importPreview.unique.length === 0}
-                        onClick={() => void handleConfirmImport()}
-                        className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
-                      >
-                        {isHindi
-                          ? `डेटाबेस में सेव करें (${importPreview.unique.length})`
-                          : `Confirm & Save (${importPreview.unique.length})`}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="max-h-52 overflow-y-auto space-y-2 pr-1">
-                    {importPreview.unique.slice(0, 6).map((item) => (
-                      <div
-                        key={item.id}
-                        className="rounded-lg bg-[var(--acc-card)] border border-[var(--acc-border)] p-2.5 text-xs space-y-1"
-                      >
-                        <p className="font-medium text-sky-200 truncate">{item.questionText}</p>
-                        <p className="text-[var(--acc-muted)] line-clamp-2">{item.answerText}</p>
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] p-3.5 text-[11px] text-[var(--acc-muted)] space-y-1.5">
-                <p className="font-medium text-[var(--acc-text)]">
-                  {isHindi ? 'डेटासेट उदाहरण:' : 'Sample Dataset Formats:'}
-                </p>
-                <p className="font-mono break-all">{`JSON: [{"question":"फीस क्या है?","answer":"कक्षा अनुसार अलग है।","category":"Fees & Batch"}]`}</p>
-                <p className="font-mono break-all">{`CSV: question,answer,category,keywords`}</p>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: SEARCH, BULK MANAGE, DEDUPLICATE, EDIT, DELETE, EXPORT */}
-          {tab === 'manage' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex-1 min-w-[200px] relative">
-                  <Search className="w-4 h-4 text-[var(--acc-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={isHindi ? 'सवाल, उत्तर या कीवर्ड खोजें...' : 'Search question, answer, or keyword...'}
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-[var(--acc-card)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)] placeholder:text-[var(--acc-muted)] focus:outline-none focus:border-sky-400"
-                  />
-                </div>
-
-                <select
-                  value={filterCategory}
-                  onChange={(e) => setFilterCategory(e.target.value)}
-                  className="h-10 px-3 rounded-xl bg-[var(--acc-card)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)]"
-                >
-                  <option value="ALL">{isHindi ? 'सभी श्रेणियाँ' : 'All Categories'}</option>
-                  {KNOWLEDGE_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() => void handleRefreshCloud()}
-                  className="h-10 px-3 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] text-xs hover:bg-[var(--acc-secondary)]/70 cursor-pointer"
-                >
-                  {refreshing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : isHindi ? 'सिंक' : 'Sync'}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={knowledgeBase.length === 0}
-                  onClick={() =>
-                    downloadTextFile(
-                      `advice-ai-knowledge-${new Date().toISOString().slice(0, 10)}.json`,
-                      exportKnowledgeAsJson(knowledgeBase),
-                      'application/json',
-                    )
-                  }
-                  className="h-10 px-3 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] text-xs flex items-center gap-1.5 hover:bg-[var(--acc-secondary)]/70 disabled:opacity-40 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>JSON</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={knowledgeBase.length === 0}
-                  onClick={() =>
-                    downloadTextFile(
-                      `advice-ai-knowledge-${new Date().toISOString().slice(0, 10)}.csv`,
-                      exportKnowledgeAsCsv(knowledgeBase),
-                      'text/csv;charset=utf-8',
-                    )
-                  }
-                  className="h-10 px-3 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] text-xs flex items-center gap-1.5 hover:bg-[var(--acc-secondary)]/70 disabled:opacity-40 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>CSV</span>
-                </button>
-              </div>
-
-              {/* Bulk Operations Bar */}
-              {knowledgeBase.length > 0 && (
-                <div className="rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-2.5 flex flex-wrap items-center gap-2 text-xs">
-                  <button
-                    type="button"
-                    disabled={bulkBusy || filteredItems.length === 0}
-                    onClick={() => {
-                      const visibleIds = filteredItems.slice(0, 150).map((item) => item.id);
-                      const allSelected = visibleIds.every((id) => selectedIds.includes(id));
-                      setSelectedIds(allSelected ? [] : visibleIds);
-                    }}
-                    className="h-8 px-2.5 rounded-lg border border-[var(--acc-border)] hover:bg-[var(--acc-secondary)]/70 cursor-pointer"
-                  >
-                    {selectedIds.length > 0
-                      ? isHindi
-                        ? `चयनित: ${selectedIds.length} (हटाएँ)`
-                        : `Selected: ${selectedIds.length} (Clear)`
-                      : isHindi
-                        ? 'दिख रहे चुनें'
-                        : 'Select Visible'}
-                  </button>
-
-                  {selectedIds.length > 0 && (
-                    <>
-                      <select
-                        value={bulkCategory}
-                        onChange={(e) => setBulkCategory(e.target.value)}
-                        className="h-8 px-2.5 rounded-lg bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs"
-                      >
-                        {KNOWLEDGE_CATEGORIES.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={bulkBusy}
-                        onClick={() => void handleBulkCategoryApply()}
-                        className="h-8 px-2.5 rounded-lg bg-sky-500/20 border border-sky-400/35 text-sky-200 hover:bg-sky-500/30 cursor-pointer"
-                      >
-                        {isHindi ? 'श्रेणी बदलें' : 'Set Category'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={bulkBusy}
-                        onClick={() => void handleBulkDelete()}
-                        className="h-8 px-2.5 rounded-lg bg-rose-500/15 border border-rose-400/35 text-rose-200 hover:bg-rose-500/25 cursor-pointer"
-                      >
-                        {isHindi ? 'चयनित हटाएँ' : 'Delete Selected'}
-                      </button>
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={bulkBusy}
-                    onClick={() => void handleCleanupDuplicates()}
-                    className="h-8 px-2.5 rounded-lg border border-amber-400/35 text-amber-200 hover:bg-amber-500/15 cursor-pointer ml-auto"
-                  >
-                    {bulkBusy ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin inline mr-1" />
-                    ) : null}
-                    {isHindi ? 'डुप्लिकेट साफ़ करें' : 'Scan & Clean Duplicates'}
-                  </button>
-                </div>
-              )}
-
-              {filteredItems.length === 0 ? (
-                <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-8 text-center text-xs text-[var(--acc-muted)]">
-                  {isHindi ? 'कोई रिकॉर्ड नहीं मिला।' : 'No matching knowledge records found.'}
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {filteredItems.slice(0, 150).map((item) => {
-                    const isSelected = selectedIds.includes(item.id);
-                    return (
-                      <article
-                        key={item.id}
-                        className={`rounded-xl border bg-[var(--acc-card)] p-3.5 flex items-start justify-between gap-3 ${
-                          isSelected ? 'border-sky-400/60' : 'border-[var(--acc-border)]'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleSelectId(item.id)}
-                          aria-label={`Select ${item.questionText}`}
-                          className="mt-1 h-4 w-4 accent-sky-500 cursor-pointer shrink-0"
-                        />
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/25">
-                              {item.category}
-                            </span>
-                            <span className="text-[10px] text-[var(--acc-muted)]">
-                              {item.sourceName}
-                            </span>
-                          </div>
-                          <p className="text-xs font-semibold text-[var(--acc-text)] break-words">
-                            {item.questionText}
-                          </p>
-                          <p className="text-xs text-[var(--acc-muted)] whitespace-pre-wrap break-words line-clamp-3">
-                            {item.answerText}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleStartEdit(item)}
-                            aria-label="Edit"
-                            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--acc-muted)] hover:text-sky-300 hover:bg-[var(--acc-secondary)]/70 cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === item.id}
-                            onClick={() => void handleDelete(item.id)}
-                            aria-label="Delete"
-                            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--acc-muted)] hover:text-rose-400 hover:bg-[var(--acc-secondary)]/70 cursor-pointer"
-                          >
-                            {busyId === item.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Trash2 className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      </article>
                     );
-                  })}
-                  {filteredItems.length > 150 && (
-                    <p className="text-center text-[11px] text-[var(--acc-muted)] pt-2">
-                      {isHindi
-                        ? `पहले 150 रिकॉर्ड दिखाए गए हैं (कुल ${filteredItems.length})। बाकी देखने के लिए खोजें।`
-                        : `Showing first 150 of ${filteredItems.length} records. Use search to narrow down.`}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 4: TEST AI ANSWER */}
-          {tab === 'test' && (
-            <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] p-4 sm:p-5 space-y-4">
-              <div className="space-y-1">
-                <h2 className="text-sm font-semibold">
-                  {isHindi ? 'AI का उत्तर जाँचें' : 'Test AI Answer'}
-                </h2>
-                <p className="text-xs text-[var(--acc-muted)]">
-                  {isHindi
-                    ? 'गलत स्पेलिंग, हिंदी, इंग्लिश या हिंग्लिश में सवाल पूछकर देखें कि डेटाबेस से क्या जवाब आ रहा है।'
-                    : 'Try typos, extra letters, Hindi, English, or Hinglish to verify how the AI responds from your saved knowledge.'}
-                </p>
+                  })
+                )}
               </div>
-
-              <form onSubmit={handleTestAi} className="space-y-3">
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    type="text"
-                    value={testQuestion}
-                    onChange={(e) => setTestQuestion(e.target.value)}
-                    placeholder={isHindi ? 'परीक्षण के लिए कोई भी सवाल लिखें...' : 'Enter a test question...'}
-                    className="flex-1 min-w-[200px] h-11 px-3.5 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-sm text-[var(--acc-text)] focus:outline-none focus:border-sky-400"
-                  />
-                  <select
-                    value={testLang}
-                    onChange={(e) => setTestLang(e.target.value as AssistantLang)}
-                    className="h-11 px-3 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-xs text-[var(--acc-text)]"
-                  >
-                    <option value="hi">हिंदी</option>
-                    <option value="en">English</option>
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={!testQuestion.trim() || testLoading}
-                    className="h-11 px-5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {testLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FlaskConical className="w-4 h-4" />}
-                    <span>{isHindi ? 'जाँचें' : 'Test'}</span>
-                  </button>
-                </div>
-              </form>
-
-              {testResult && (
-                <div className="rounded-xl border border-indigo-400/30 bg-[var(--acc-bg)] p-4 space-y-2">
-                  <p className="text-[11px] font-medium text-sky-300">
-                    {isHindi ? 'स्रोत:' : 'Matched Source:'} {testResult.source}
-                  </p>
-                  <p className="text-sm leading-relaxed text-[var(--acc-text)] whitespace-pre-wrap">
-                    {testResult.text}
-                  </p>
-                </div>
-              )}
             </div>
-          )}
+          </aside>
         </div>
-      </main>
+      )}
     </div>
   );
 }

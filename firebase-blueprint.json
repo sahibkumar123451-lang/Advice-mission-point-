@@ -285,6 +285,8 @@
         "sourceName": { "type": "string", "maxLength": 160 },
         "contentType": { "type": "string", "enum": ["qa", "knowledge", "pdf", "dataset"] },
         "normalizedHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "searchTokens": { "type": "array" },
+        "importBatchId": { "type": "string", "maxLength": 80 },
         "active": { "type": "boolean" },
         "schemaVersion": { "type": "integer" },
         "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },

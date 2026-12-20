@@ -1301,6 +1301,11 @@ export function searchKnowledgeBaseFast(
       }
     }
 
+    const fastStopwords = new Set([
+      'का', 'की', 'के', 'को', 'में', 'पर', 'से', 'है', 'हैं', 'था', 'थे', 'थी', 'क्या', 'कौन', 'कब', 'कैसे',
+      'और', 'यह', 'वह', 'एवं', 'भी', 'तक', 'लिए', 'साथ', 'बारे', 'the', 'and', 'for', 'are', 'who',
+      'what', 'when', 'how', 'from', 'with', 'about', 'that', 'this',
+    ]);
     for (const token of tokens) {
       if (token === 'advice' || token === 'coaching' || token === 'classes') continue;
       for (const kw of item.keywords) {
@@ -1310,8 +1315,10 @@ export function searchKnowledgeBaseFast(
           score += token === kwNorm ? 5 : 3;
         }
       }
-      if (normalizeQueryText(item.titleHi).includes(token)) score += 2;
-      if (normalizeQueryText(item.titleEn).includes(token)) score += 2;
+      if (token.length >= 3 && !fastStopwords.has(token)) {
+        if (normalizeQueryText(item.titleHi).includes(token)) score += 2;
+        if (normalizeQueryText(item.titleEn).includes(token)) score += 2;
+      }
     }
 
     if (item.id === 'developer_hariom_kumar') {

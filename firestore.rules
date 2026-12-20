@@ -379,8 +379,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'questionText', 'answerText', 'category', 'keywordsText',
-          'sourceName', 'contentType', 'normalizedHash', 'active', 'schemaVersion',
-          'lastAuthNonce', 'createdAt', 'updatedAt'
+          'sourceName', 'contentType', 'normalizedHash', 'searchTokens', 'importBatchId',
+          'active', 'schemaVersion', 'lastAuthNonce', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(itemId) &&
         data.id == itemId &&
@@ -391,6 +391,11 @@ service cloud.firestore {
         data.sourceName is string && data.sourceName.size() <= 160 &&
         data.contentType in ['qa', 'knowledge', 'pdf', 'dataset'] &&
         data.normalizedHash is string && data.normalizedHash.size() >= 8 && data.normalizedHash.size() <= 128 &&
+        (!('searchTokens' in data) || (
+          data.searchTokens is list && data.searchTokens.size() <= 40 &&
+          (data.searchTokens.size() == 0 || (data.searchTokens[0] is string && data.searchTokens[0].size() <= 64))
+        )) &&
+        (!('importBatchId' in data) || (data.importBatchId is string && data.importBatchId.size() <= 80)) &&
         data.active is bool &&
         data.schemaVersion is int && data.schemaVersion == 1 &&
         (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
@@ -685,8 +690,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'questionText', 'answerText', 'category', 'keywordsText',
-          'sourceName', 'contentType', 'normalizedHash', 'active',
-          'lastAuthNonce', 'updatedAt'
+          'sourceName', 'contentType', 'normalizedHash', 'searchTokens', 'importBatchId',
+          'active', 'lastAuthNonce', 'updatedAt'
         ]) &&
         canAdminWrite(incoming());
       allow delete: if isValidId(itemId) && (isAdmin() || hasDeleteTicket('aiKnowledgeBase', itemId));

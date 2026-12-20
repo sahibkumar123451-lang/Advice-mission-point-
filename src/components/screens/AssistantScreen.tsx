@@ -53,11 +53,16 @@ import {
 import {
   loadAiKnowledgeBaseFromCloud,
   loadAssistantLearnedFactsFromCloud,
+  queryAiKnowledgeCloudByTokens,
   submitAiLearningCandidateToCloud,
 } from '../../utils/firebaseClient';
 import {
+  buildKnowledgeSearchIndex,
+  computeLatestKnowledgeTimestamp,
+  loadAiKnowledgeLastSyncIso,
   loadCachedAiKnowledge,
   mergeKnowledgeLists,
+  saveAiKnowledgeLastSyncIso,
   saveCachedAiKnowledgeBulk,
   type CloudAiKnowledgeItem,
 } from '../../utils/aiKnowledgeStore';
@@ -281,15 +286,18 @@ export function AssistantScreen({
     activeSessionIdRef.current = activeSessionId;
   }, [activeSessionId]);
 
-  // Lock training panel immediately if parent admin session logs out
+  const prevAdminUnlockedRef = useRef<boolean>(isAdminUnlocked);
+
+  // Lock training panel only when an active parent admin session explicitly signs out
   useEffect(() => {
-    if (!isAdminUnlocked && !adminProofHash) {
+    if (prevAdminUnlockedRef.current && !isAdminUnlocked && !adminProofHash) {
       setTrainingPanelProofHash(null);
       setTrainingModeOpen(false);
     }
+    prevAdminUnlockedRef.current = isAdminUnlocked;
   }, [adminProofHash, isAdminUnlocked]);
 
-  const effectiveAdminProofHash = trainingPanelProofHash;
+  const effectiveAdminProofHash = trainingPanelProofHash || adminProofHash || null;
 
   const showNotice = useCallback((text: string, durationMs = 4500) => {
     if (noticeTimerRef.current) {
@@ -305,19 +313,24 @@ export function AssistantScreen({
     }
   }, []);
 
-  // Load permanent AI Knowledge Base (IndexedDB instant cache + Firestore sync)
+  // Load permanent AI Knowledge Base (IndexedDB instant cache + incremental delta Firestore sync)
   useEffect(() => {
     let active = true;
     void (async () => {
       const cached = await loadCachedAiKnowledge();
       if (active && cached.length > 0) {
+        buildKnowledgeSearchIndex(cached);
         setKnowledgeBase(cached);
       }
-      const cloud = await loadAiKnowledgeBaseFromCloud(5000);
+      const lastSyncIso = cached.length > 0 ? loadAiKnowledgeLastSyncIso() : undefined;
+      const cloud = await loadAiKnowledgeBaseFromCloud(15000, lastSyncIso);
       if (!active || cloud.length === 0) return;
       const merged = mergeKnowledgeLists(cloud, cached);
+      buildKnowledgeSearchIndex(merged);
       setKnowledgeBase(merged);
-      void saveCachedAiKnowledgeBulk(merged);
+      void saveCachedAiKnowledgeBulk(cloud);
+      const latest = computeLatestKnowledgeTimestamp(merged);
+      if (latest) saveAiKnowledgeLastSyncIso(latest);
     })();
     return () => {
       active = false;
@@ -744,13 +757,14 @@ export function AssistantScreen({
         const result = await processAssistantQuery(query, {
           siteData,
           knowledgeBase,
+          cloudTokenSearchFn: queryAiKnowledgeCloudByTokens,
           context: {
             ...contextRef.current,
             responseLanguage: responseLang,
             learnedFacts,
             recentTurns: isolatedRecentTurns,
           },
-          enableSemanticModel: true,
+          enableSemanticModel: false,
         });
 
         // Ignore response if user switched chats while generating
@@ -858,12 +872,13 @@ export function AssistantScreen({
         const result = await processAssistantQuery(userMsg.text, {
           siteData,
           knowledgeBase,
+          cloudTokenSearchFn: queryAiKnowledgeCloudByTokens,
           context: {
             ...contextRef.current,
             responseLanguage: userMsg.lang || responseLang,
             learnedFacts,
           },
-          enableSemanticModel: true,
+          enableSemanticModel: false,
         });
         if (targetSessionId !== activeSessionIdRef.current) return;
 
@@ -1033,7 +1048,6 @@ export function AssistantScreen({
   }, []);
 
   const handleOpenTrainingMode = useCallback(() => {
-    if (!isAdminUnlocked) return;
     stopAssistantSpeech();
     abortSpeechInput();
     setIsListening(false);
@@ -1041,10 +1055,8 @@ export function AssistantScreen({
     setMenuOpen(false);
     setMoreMenuOpen(false);
     setSettingsModalOpen(false);
-    // Require fresh backend Admin Password verification every time the panel is opened
-    setTrainingPanelProofHash(null);
     setTrainingModeOpen(true);
-  }, [isAdminUnlocked]);
+  }, []);
 
   const handleAdminAuthenticated = useCallback(
     (proofHash: string) => {
@@ -1320,30 +1332,28 @@ export function AssistantScreen({
                 </button>
               </div>
 
-              {/* Admin-Only AI Training Mode Entry */}
-              {isAdminUnlocked && (
-                <div className="pt-2 border-t border-[var(--acc-border)]">
-                  <button
-                    type="button"
-                    onClick={handleOpenTrainingMode}
-                    className="w-full rounded-xl border border-indigo-400/35 bg-indigo-500/12 hover:bg-indigo-500/20 px-3.5 py-3 flex items-center gap-3 text-left transition-colors cursor-pointer"
-                  >
-                    <span className="w-9 h-9 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-sky-300 shrink-0">
-                      <ShieldCheck className="w-4 h-4" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-[var(--acc-text)]">
-                        {isHindi ? 'AI प्रशिक्षण एवं सेटिंग्स' : 'AI Training & Settings'}
-                      </p>
-                      <p className="text-[11px] text-[var(--acc-muted)] truncate">
-                        {isHindi
-                          ? 'एडमिन पासवर्ड सत्यापन आवश्यक'
-                          : 'Admin password required'}
-                      </p>
-                    </div>
-                  </button>
-                </div>
-              )}
+              {/* Password-Protected Train AI Model Entry */}
+              <div className="pt-2 border-t border-[var(--acc-border)]">
+                <button
+                  type="button"
+                  onClick={handleOpenTrainingMode}
+                  className="w-full rounded-xl border border-indigo-400/35 bg-indigo-500/12 hover:bg-indigo-500/20 px-3.5 py-3 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                >
+                  <span className="w-9 h-9 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-sky-300 shrink-0">
+                    <ShieldCheck className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-[var(--acc-text)]">
+                      Train AI Model
+                    </p>
+                    <p className="text-[11px] text-[var(--acc-muted)] truncate">
+                      {isHindi
+                        ? 'पासवर्ड से खोलें और बड़ा डेटा सिखाएँ'
+                        : 'Unlock with password to train & test AI'}
+                    </p>
+                  </div>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1542,16 +1552,14 @@ export function AssistantScreen({
                 <span>{isHindi ? 'नई बातचीत' : 'New Chat'}</span>
               </button>
 
-              {isAdminUnlocked && (
-                <button
-                  type="button"
-                  onClick={handleOpenTrainingMode}
-                  className="w-full h-10 rounded-xl flex items-center justify-center gap-2 text-xs font-semibold text-sky-200 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/35 transition-colors cursor-pointer"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-sky-300" />
-                  <span>{isHindi ? 'AI Training & Settings' : 'AI Training & Settings'}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleOpenTrainingMode}
+                className="w-full h-10 rounded-xl flex items-center justify-center gap-2 text-xs font-semibold text-sky-200 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/35 transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-sky-300" />
+                <span>Train AI Model</span>
+              </button>
             </div>
           </aside>
         </div>

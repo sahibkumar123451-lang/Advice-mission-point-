@@ -90,8 +90,7 @@ export function AdminSecurityTab({
             <span>Change Admin Passcode</span>
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Protected with server-verified sessions and SHA-256 verification inside Cloud Firestore Security Rules.
-            When rotating passcode, also update <code className="text-sky-300">ADMIN_PASSCODE</code> in server secrets.
+            Protected with SHA-256 verification inside Cloud Firestore Security Rules. Changes take effect immediately for Admin Panel &amp; Train AI Model.
           </p>
         </div>
 
@@ -255,7 +254,7 @@ export function AdminSecurityTab({
         <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300">
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-            <span>Server-side HMAC HttpOnly sessions with brute-force rate limiting and idle timeout.</span>
+            <span>Direct SHA-256 passcode verification enforced by Cloud Firestore Security Rules with brute-force cooldown.</span>
           </li>
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />

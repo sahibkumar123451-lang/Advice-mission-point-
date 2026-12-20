@@ -11,7 +11,7 @@ const STORAGE_KEY = 'acc_assistant_learned_facts_v1';
 // Cross-script synonym groups so Hindi/Hinglish/English questions match learned facts seamlessly
 const SYNONYM_GROUPS: string[][] = [
   ['सुरेंद्र', 'सुरेन्द्र', 'surendra', 'surinder', 'surendar', 'surndra'],
-  ['सर', 'sir'],
+  ['सर', 'sir', 'ji'],
   ['हरिओम', 'hariom', 'hari'],
   ['पापा', 'पिता', 'पिताजी', 'बाबूजी', 'फादर', 'papa', 'pita', 'pitaji', 'father', 'dad', 'bapu'],
   ['माँ', 'माता', 'माताजी', 'मम्मी', 'मदर', 'maa', 'mata', 'mataji', 'mummy', 'mother', 'mom'],
@@ -22,17 +22,19 @@ const SYNONYM_GROUPS: string[][] = [
   ['बेटा', 'पुत्र', 'beta', 'putra', 'son'],
   ['बेटी', 'पुत्री', 'beti', 'putri', 'daughter'],
   ['दोस्त', 'मित्र', 'dost', 'mitra', 'friend'],
-  ['घर', 'निवास', 'पता', 'गांव', 'गाँव', 'ghar', 'pata', 'gaon', 'village', 'address', 'home'],
+  ['घर', 'निवास', 'पता', 'गांव', 'गाँव', 'स्थान', 'जगह', 'ghar', 'pata', 'gaon', 'village', 'address', 'home', 'location', 'place'],
   ['रामौली', 'ramoli', 'ramouli', 'ramauli'],
   ['दरभंगा', 'darbhanga'],
   ['बिहार', 'bihar'],
+  ['भारत', 'इंडिया', 'हिंदुस्तान', 'देश', 'bharat', 'india', 'hindustan', 'desh', 'country', 'nation'],
+  ['राजधानी', 'कैपिटल', 'rajdhani', 'rajdani', 'capital'],
   ['जन्मदिन', 'बर्थडे', 'जन्म', 'janmdin', 'birthday', 'born', 'janm'],
   ['समय', 'टाइमिंग', 'टाइम', 'खुलने', 'खुलता', 'खुलती', 'बंद', 'time', 'timing', 'timng', 'open', 'close', 'samay', 'kholne', 'band'],
   ['सुबह', 'सवेरे', 'morning', 'subah', 'savere'],
   ['शाम', 'संध्या', 'evening', 'shaam', 'sham'],
   ['दोपहर', 'afternoon', 'dopahar'],
-  ['फीस', 'शुल्क', 'पैसा', 'रुपये', 'fee', 'fees', 'fess', 'shulk', 'paisa', 'rupees'],
-  ['फोन', 'मोबाइल', 'नंबर', 'कॉल', 'phone', 'mobile', 'number', 'call', 'whatsapp', 'sampark', 'संपर्क'],
+  ['फीस', 'शुल्क', 'पैसा', 'रुपये', 'मुद्रा', 'fee', 'fees', 'fess', 'shulk', 'paisa', 'rupees', 'currency', 'rupee'],
+  ['फोन', 'मोबाइल', 'नंबर', 'कॉल', 'संपर्क', 'phone', 'mobile', 'number', 'call', 'whatsapp', 'sampark', 'contact'],
   ['छुट्टी', 'अवकाश', 'बंद', 'रविवार', 'holiday', 'chhutti', 'chuti', 'sunday', 'ravivar'],
   ['सोमवार', 'monday', 'somwar'],
   ['मंगलवार', 'tuesday', 'mangalwar'],
@@ -40,7 +42,7 @@ const SYNONYM_GROUPS: string[][] = [
   ['गुरुवार', 'बृहस्पतिवार', 'thursday', 'guruwar'],
   ['शुक्रवार', 'friday', 'shukrawar'],
   ['शनिवार', 'saturday', 'shaniwar'],
-  ['बैच', 'batch', 'class', 'कक्षा', 'kaksha'],
+  ['बैच', 'कक्षा', 'batch', 'class', 'kaksha'],
   ['नाम', 'naam', 'name'],
   ['उम्र', 'साल', 'उमर', 'age', 'umr', 'umar'],
   ['स्कूल', 'विद्यालय', 'school'],
@@ -55,22 +57,26 @@ const SYNONYM_GROUPS: string[][] = [
   ['किताब', 'पुस्तक', 'बुक', 'book', 'kitab'],
   ['होमवर्क', 'गृहकार्य', 'homework', 'task'],
   ['एडमिशन', 'प्रवेश', 'नामांकन', 'admission', 'pravesh', 'join'],
-  ['कोचिंग', 'संस्थान', 'coaching', 'advice', 'एडवाइस'],
+  ['कोचिंग', 'संस्थान', 'एडवाइस', 'coaching', 'advice', 'institute'],
   ['नोट्स', 'notes', 'note'],
   ['प्रधानमंत्री', 'पीएम', 'pradhanmantri', 'pm', 'prime'],
-  ['मुख्यमंत्री', 'सीएम', 'mukhyamantri', 'cm'],
+  ['मुख्यमंत्री', 'सीएम', 'mukhyamantri', 'cm', 'chief'],
   ['राष्ट्रपति', 'rashtrapati', 'president'],
+  ['वर्तमान', 'अभी', 'मौजूदा', 'current', 'present', 'vartaman', 'abhi'],
+  ['जनसंख्या', 'आबादी', 'population', 'jansankhya', 'aabadi'],
+  ['क्षेत्रफल', 'area', 'kshetrafal'],
+  ['राजपाल', 'राज्यपाल', 'गवर्नर', 'governor', 'rajyapal'],
 ];
 
 const STOP_WORDS = new Set([
   'है', 'हैं', 'था', 'थे', 'थी', 'हूँ', 'हो', 'का', 'की', 'के', 'को', 'से', 'में', 'पर', 'और', 'या', 'भी',
   'तो', 'ही', 'ने', 'कि', 'यह', 'वह', 'ये', 'वे', 'इस', 'उस', 'इन', 'उन', 'एक', 'जो', 'कर', 'किया', 'करते',
-  'क्या', 'कौन', 'कब', 'कहाँ', 'कहा', 'कैसे', 'कितना', 'कितने', 'कितनी', 'क्यों', 'बताओ', 'बताइए', 'बताएं',
-  'नाम', 'वाला', 'वाले', 'वाली', 'अपना', 'अपने', 'उसका', 'उनका', 'मेरा', 'मेरी', 'तुम', 'आप', 'हम', 'श्री',
+  'क्या', 'कौन', 'कब', 'कहाँ', 'कहा', 'कैसे', 'कितना', 'कितने', 'कितनी', 'क्यों', 'बताओ', 'बताइए', 'बताएं', 'बताएँ',
+  'नाम', 'वाला', 'वाले', 'वाली', 'अपना', 'अपने', 'उसका', 'उनका', 'मेरा', 'मेरी', 'तुम', 'आप', 'हम', 'हमारे', 'श्री',
   'hai', 'hain', 'tha', 'the', 'thi', 'hun', 'ho', 'ka', 'ki', 'ke', 'ko', 'se', 'me', 'mein', 'main', 'par',
   'aur', 'ya', 'bhi', 'to', 'hi', 'ne', 'ye', 'wo', 'woh', 'is', 'us', 'ek', 'jo', 'kya', 'kaun', 'kon', 'kab',
   'kaha', 'kahan', 'kaise', 'kitna', 'kitne', 'kyu', 'kyon', 'batao', 'bataiye', 'naam', 'name', 'what', 'who',
-  'where', 'when', 'how', 'why', 'tell', 'please', 'pls', 'ji', 'shri', 'mr', 'mrs', 'his', 'her', 'their',
+  'where', 'when', 'how', 'why', 'tell', 'please', 'pls', 'ji', 'shri', 'mr', 'mrs', 'his', 'her', 'their', 'our',
   'are', 'was', 'were', 'the', 'for', 'and', 'with', 'about', 'from', 'that', 'this', 'dot', 'save', 'advice',
   'hota', 'hoti', 'hote', 'lagta', 'milega', 'milegi',
 ]);
@@ -79,6 +85,8 @@ function normalizeForMemory(input: string): string {
   return input
     .toLowerCase()
     .replace(/[?!.,।;:'"()[\]{}]/g, ' ')
+    .replace(/\bprime\s*minister\b|\bपी\s*एम\b/g, 'pradhanmantri')
+    .replace(/\bchief\s*minister\b|\bसी\s*एम\b/g, 'mukhyamantri')
     .replace(/\bramouli\b|\bramoli\b|\bramaulii\b/g, 'ramauli')
     .replace(/\bsurinder\b|\bsurendr\b|\bsurandra\b|\bsurendar\b|\bsurndra\b/g, 'surendra')
     .replace(/\bsurendra\b/g, 'सुरेंद्र')
@@ -106,7 +114,7 @@ function editDistance(a: string, b: string): number {
   return dp[b.length];
 }
 
-function expandTokenSynonyms(token: string): string[] {
+export function expandTokenSynonyms(token: string): string[] {
   const results = new Set<string>([token]);
   for (const group of SYNONYM_GROUPS) {
     if (group.includes(token)) {

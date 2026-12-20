@@ -84,9 +84,7 @@ test('adminAuth rejects unset ADMIN_PASSCODE with 503 and zero hardcoded fallbac
 test('adminAuth enforces brute-force lockout after 5 failures, timing-safe login, HMAC cookie, and idle/max TTL expiry', async () => {
   resetAdminRateLimitsForTests();
   const prevPass = process.env.ADMIN_PASSCODE;
-  const prevSecret = process.env.SESSION_SECRET;
   process.env.ADMIN_PASSCODE = 'StrongAuditPass#2026';
-  process.env.SESSION_SECRET = '0123456789abcdef0123456789abcdef';
 
   const baseNow = 1_780_000_000_000;
   try {
@@ -166,15 +164,11 @@ test('adminAuth enforces brute-force lockout after 5 failures, timing-safe login
   } finally {
     if (prevPass === undefined) delete process.env.ADMIN_PASSCODE;
     else process.env.ADMIN_PASSCODE = prevPass;
-    if (prevSecret === undefined) delete process.env.SESSION_SECRET;
-    else process.env.SESSION_SECRET = prevSecret;
   }
 });
 
 test('adminAuth verifies Google admin tokens via server verifier and blocks unauthorized accounts', async () => {
   resetAdminRateLimitsForTests();
-  const prevSecret = process.env.SESSION_SECRET;
-  process.env.SESSION_SECRET = '0123456789abcdef0123456789abcdef';
 
   try {
     const allowed = await authenticateAdminLogin({
@@ -199,8 +193,7 @@ test('adminAuth verifies Google admin tokens via server verifier and blocks unau
     assert.equal(denied.status, 403);
     assert.equal(denied.code, 'UNAUTHORIZED_EMAIL');
   } finally {
-    if (prevSecret === undefined) delete process.env.SESSION_SECRET;
-    else process.env.SESSION_SECRET = prevSecret;
+    resetAdminRateLimitsForTests();
   }
 });
 

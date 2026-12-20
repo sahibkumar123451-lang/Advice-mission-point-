@@ -8,8 +8,10 @@ import {
 } from './assistantMemory';
 import { matchReasoningAndConcepts, matchWebsiteFeature } from './chatbotExtras';
 import {
-  searchAiKnowledgeBase,
+  extractSearchTokensForCloud,
+  searchAiKnowledgeBaseMulti,
   type CloudAiKnowledgeItem,
+  type KnowledgeMatchResult,
 } from './aiKnowledgeStore';
 import {
   CLARIFICATION_RESPONSE_EN,
@@ -138,10 +140,67 @@ export interface ProcessQueryOptions {
   preferredLanguage?: AssistantLang;
   enableSemanticModel?: boolean;
   knowledgeBase?: CloudAiKnowledgeItem[];
+  cloudTokenSearchFn?: (tokens: string[]) => Promise<CloudAiKnowledgeItem[]>;
 }
 
 export interface UpgradedQueryResult extends ProcessedQueryResult {
   matchedSource?: string;
+  matchedScore?: number;
+  matchedRecordsCount?: number;
+}
+
+const CONTEXT_FOLLOWUP_RE =
+  /(?:उनका|उनकी|उनके|उसका|उसकी|उसके|इसका|इसकी|इसके|वहाँ|वहां|उसी|उसमें|इसमें|unka|unki|unke|uska|uski|uske|iska|iski|iske|wahan|their|there|his|her|its)\b/i;
+
+function enrichQueryWithConversationContext(
+  query: string,
+  _recentTurns?: Array<{ role: 'user' | 'assistant'; text: string }>,
+): string {
+  return query;
+}
+
+function formatSingleKnowledgeReply(hit: KnowledgeMatchResult): string {
+  const ans = hit.item.answerText.trim();
+  const q = hit.item.questionText.trim();
+  if (
+    hit.matchedBy === 'reverse_entity' &&
+    q.length >= 6 &&
+    ans.length <= 80 &&
+    !ans.toLowerCase().includes(q.slice(0, 12).toLowerCase())
+  ) {
+    const cleanQ = q.replace(/[?？]+$/, '').trim();
+    const cleanAns = ans.replace(/[।.]+$/, '').trim();
+    return `${cleanAns} (${cleanQ})।`;
+  }
+  return ans;
+}
+
+/**
+ * Synthesize multiple closely related retrieved records cleanly without duplicating facts.
+ */
+export function synthesizeKnowledgeHits(hits: KnowledgeMatchResult[]): string {
+  if (hits.length === 0) return '';
+  const top = hits[0];
+  if (hits.length === 1 || top.matchedBy === 'exact' && top.score >= 55) {
+    return formatSingleKnowledgeReply(top);
+  }
+
+  const primaryText = formatSingleKnowledgeReply(top);
+  const extras: string[] = [];
+  const seenPrefixes = new Set<string>([primaryText.slice(0, 60).toLowerCase()]);
+
+  for (let i = 1; i < hits.length && extras.length < 2; i += 1) {
+    const candidate = hits[i];
+    if (candidate.score < Math.max(24, top.score * 0.72)) continue;
+    const ans = candidate.item.answerText.trim();
+    const sig = ans.slice(0, 60).toLowerCase();
+    if (seenPrefixes.has(sig) || primaryText.includes(ans.slice(0, 40))) continue;
+    seenPrefixes.add(sig);
+    extras.push(ans);
+  }
+
+  if (extras.length === 0) return primaryText;
+  return [primaryText, ...extras].join('\n\n');
 }
 
 async function fetchLiveKnowledge(
@@ -300,20 +359,52 @@ async function processAssistantQueryInternal(
     };
   }
 
-  // 5. Recall admin-trained permanent AI Knowledge Base FIRST (highest curated authority!)
-  if (
-    options.knowledgeBase &&
-    options.knowledgeBase.length > 0 &&
-    !isTeachableFactStatement(effectiveQuery)
-  ) {
+  // 5. Recall admin-trained permanent AI Knowledge Base FIRST (highest curated pure-JS authority!)
+  const hasKb = Boolean(options.knowledgeBase && options.knowledgeBase.length > 0);
+  if ((hasKb || options.cloudTokenSearchFn) && !isTeachableFactStatement(effectiveQuery)) {
     const kbContextHint = options.context?.lastTopicId || undefined;
-    const kbMatch = searchAiKnowledgeBase(effectiveQuery, options.knowledgeBase, kbContextHint);
-    if (kbMatch && kbMatch.score >= 22) {
+    const enrichedQuery = enrichQueryWithConversationContext(
+      effectiveQuery,
+      options.context?.recentTurns,
+    );
+    let hits = hasKb
+      ? searchAiKnowledgeBaseMulti(enrichedQuery, options.knowledgeBase!, {
+          limit: 3,
+          minScore: 22,
+          contextHint: kbContextHint,
+          recentTurns: options.context?.recentTurns,
+        })
+      : [];
+
+    // Scalable fallback: if local KB cache missed and cloud token lookup is configured, query Firestore by tokens
+    if (hits.length === 0 && options.cloudTokenSearchFn) {
+      try {
+        const cloudTokens = extractSearchTokensForCloud(enrichedQuery, '');
+        if (cloudTokens.length > 0) {
+          const cloudCandidates = await options.cloudTokenSearchFn(cloudTokens);
+          if (cloudCandidates.length > 0) {
+            hits = searchAiKnowledgeBaseMulti(enrichedQuery, cloudCandidates, {
+              limit: 3,
+              minScore: 22,
+              contextHint: kbContextHint,
+              recentTurns: options.context?.recentTurns,
+            });
+          }
+        }
+      } catch {
+        // Ignore cloud lookup failure gracefully and fall through
+      }
+    }
+
+    if (hits.length > 0) {
+      const top = hits[0];
       return {
-        text: kbMatch.item.answerText,
+        text: synthesizeKnowledgeHits(hits),
         responseLanguage: activeLang,
         kind: 'learned_memory',
-        matchedSource: `Training DB (${kbMatch.item.category})`,
+        matchedSource: `Training DB (${top.item.category})`,
+        matchedScore: top.score,
+        matchedRecordsCount: hits.length,
         suggestedActions: [],
       };
     }

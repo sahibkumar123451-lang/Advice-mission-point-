@@ -1689,15 +1689,35 @@ export interface CloudAiKnowledgeItem {
   sourceName: string;
   contentType: AiKnowledgeContentType;
   normalizedHash: string;
+  searchTokens?: string[];
+  importBatchId?: string;
   active: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+function sanitizeSearchTokensForFirestore(tokens: unknown, fallbackText: string): string[] {
+  const sourceList = Array.isArray(tokens)
+    ? tokens.map((t) => String(t).trim().toLowerCase()).filter((t) => t.length >= 2 && t.length <= 64)
+    : [];
+  const merged =
+    sourceList.length > 0
+      ? sourceList
+      : fallbackText
+          .toLowerCase()
+          .replace(/[?!.,।;:'"()[\]{}\\/|`~^*_+=<>-]+/g, ' ')
+          .split(/\s+/)
+          .filter((t) => t.length >= 2 && t.length <= 64);
+  return Array.from(new Set(merged)).slice(0, 40);
 }
 
 function mapAiKnowledgeDoc(docId: string, data: Record<string, unknown>): CloudAiKnowledgeItem {
   const cType = data.contentType;
   const contentType: AiKnowledgeContentType =
     cType === 'knowledge' || cType === 'pdf' || cType === 'dataset' ? cType : 'qa';
+  const searchTokens = Array.isArray(data.searchTokens)
+    ? data.searchTokens.map((t) => String(t).trim().toLowerCase()).filter((t) => t.length >= 2 && t.length <= 64).slice(0, 40)
+    : undefined;
   return {
     id: String(data.id || docId),
     questionText: String(data.questionText || '').trim(),
@@ -1707,6 +1727,10 @@ function mapAiKnowledgeDoc(docId: string, data: Record<string, unknown>): CloudA
     sourceName: String(data.sourceName || 'Manual').trim(),
     contentType,
     normalizedHash: String(data.normalizedHash || ''),
+    ...(searchTokens ? { searchTokens } : {}),
+    ...(typeof data.importBatchId === 'string' && data.importBatchId
+      ? { importBatchId: data.importBatchId.slice(0, 80) }
+      : {}),
     active: data.active !== false,
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
@@ -1715,36 +1739,56 @@ function mapAiKnowledgeDoc(docId: string, data: Record<string, unknown>): CloudA
 
 /**
  * Load active curated AI knowledge entries from Firestore using cursor pagination
- * so large knowledge bases (thousands of records) load reliably without truncating at 600 items.
+ * (supports incremental delta sync via sinceIso when composite index exists, falling back cleanly).
  */
 export async function loadAiKnowledgeBaseFromCloud(
   maxItems = 5000,
+  sinceIso?: string,
 ): Promise<CloudAiKnowledgeItem[]> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return [];
   }
-  const targetMax = Math.max(10, Math.min(10000, maxItems));
+  const targetMax = Math.max(10, Math.min(20000, maxItems));
   const PAGE_SIZE = 500;
   const collected: CloudAiKnowledgeItem[] = [];
   let cursorDoc: QueryDocumentSnapshot | null = null;
+  const parsedSinceMs = sinceIso ? Date.parse(sinceIso) : Number.NaN;
+  const useDelta = Number.isFinite(parsedSinceMs) && parsedSinceMs > 0;
 
   try {
     while (collected.length < targetMax) {
       const batchLimit = Math.min(PAGE_SIZE, targetMax - collected.length);
-      const q: Query<DocumentData> = cursorDoc
-        ? query(
-            collection(db, 'aiKnowledgeBase'),
-            where('schemaVersion', '==', 1),
-            where('active', '==', true),
-            startAfter(cursorDoc),
-            limit(batchLimit),
-          )
-        : query(
-            collection(db, 'aiKnowledgeBase'),
-            where('schemaVersion', '==', 1),
-            where('active', '==', true),
-            limit(batchLimit),
-          );
+      const q: Query<DocumentData> = useDelta
+        ? cursorDoc
+          ? query(
+              collection(db, 'aiKnowledgeBase'),
+              where('schemaVersion', '==', 1),
+              where('active', '==', true),
+              where('updatedAt', '>', Timestamp.fromMillis(parsedSinceMs)),
+              startAfter(cursorDoc),
+              limit(batchLimit),
+            )
+          : query(
+              collection(db, 'aiKnowledgeBase'),
+              where('schemaVersion', '==', 1),
+              where('active', '==', true),
+              where('updatedAt', '>', Timestamp.fromMillis(parsedSinceMs)),
+              limit(batchLimit),
+            )
+        : cursorDoc
+          ? query(
+              collection(db, 'aiKnowledgeBase'),
+              where('schemaVersion', '==', 1),
+              where('active', '==', true),
+              startAfter(cursorDoc),
+              limit(batchLimit),
+            )
+          : query(
+              collection(db, 'aiKnowledgeBase'),
+              where('schemaVersion', '==', 1),
+              where('active', '==', true),
+              limit(batchLimit),
+            );
 
       const snap: QuerySnapshot<DocumentData> = await retryWithExponentialBackoff(
         () => getDocs(q),
@@ -1767,9 +1811,81 @@ export async function loadAiKnowledgeBaseFromCloud(
     }
 
     return collected.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  } catch {
+  } catch (error) {
+    // Graceful fallback if delta composite index is not created yet
+    if (useDelta && extractFirebaseErrorText(error).toLowerCase().includes('index')) {
+      return loadAiKnowledgeBaseFromCloud(maxItems);
+    }
     return collected.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
+}
+
+/**
+ * Direct token-indexed Firestore lookup for huge knowledge bases (10k - 100k+ records).
+ * Returns [] silently if offline or if composite index is pending.
+ */
+export async function queryAiKnowledgeCloudByTokens(
+  tokens: string[],
+  maxResults = 40,
+): Promise<CloudAiKnowledgeItem[]> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return [];
+  }
+  const cleanTokens = Array.from(
+    new Set(tokens.map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2 && t.length <= 64)),
+  ).slice(0, 10);
+  if (cleanTokens.length === 0) return [];
+
+  try {
+    const q: Query<DocumentData> = query(
+      collection(db, 'aiKnowledgeBase'),
+      where('schemaVersion', '==', 1),
+      where('active', '==', true),
+      where('searchTokens', 'array-contains-any', cleanTokens),
+      limit(Math.max(10, Math.min(60, maxResults))),
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapAiKnowledgeDoc(d.id, d.data()))
+      .filter((x) => x.answerText.length >= 2);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Read-back server verification confirming newly committed records actually exist in Firestore.
+ */
+export async function verifyAiKnowledgeDocsInCloud(
+  sampleIds: string[],
+): Promise<{ verifiedCount: number; checkedCount: number }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { verifiedCount: 0, checkedCount: 0 };
+  }
+  const cleanIds = Array.from(
+    new Set(sampleIds.map((id) => id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128)).filter(Boolean)),
+  ).slice(0, 5);
+  if (cleanIds.length === 0) return { verifiedCount: 0, checkedCount: 0 };
+
+  let verifiedCount = 0;
+  for (const id of cleanIds) {
+    try {
+      const snap = await getDocFromServer(doc(db, 'aiKnowledgeBase', id));
+      if (snap.exists() && snap.data()?.active !== false) {
+        verifiedCount += 1;
+      }
+    } catch {
+      try {
+        const snap = await getDoc(doc(db, 'aiKnowledgeBase', id));
+        if (snap.exists() && snap.data()?.active !== false) {
+          verifiedCount += 1;
+        }
+      } catch {
+        // ignore single read failure
+      }
+    }
+  }
+  return { verifiedCount, checkedCount: cleanIds.length };
 }
 
 /**
@@ -1794,6 +1910,12 @@ export async function saveAiKnowledgeItemToCloud(
     return { ok: false, error: 'Answer/knowledge text must be at least 2 characters.' };
   }
 
+  const searchTokens = sanitizeSearchTokensForFirestore(
+    item.searchTokens,
+    `${item.questionText} ${item.keywordsText} ${answerText.slice(0, 300)}`,
+  );
+  const importBatchId = (item.importBatchId || '').trim().slice(0, 80);
+
   const ref = doc(db, 'aiKnowledgeBase', safeId);
   const useGoogleAuth = isGoogleSessionSentinel(adminProofHash);
   try {
@@ -1814,7 +1936,7 @@ export async function saveAiKnowledgeItemToCloud(
             createdAt: serverTimestamp(),
           });
         }
-        const payload = {
+        const payload: Record<string, unknown> = {
           id: safeId,
           questionText: item.questionText.trim().slice(0, 500),
           answerText,
@@ -1823,12 +1945,16 @@ export async function saveAiKnowledgeItemToCloud(
           sourceName: (item.sourceName.trim() || 'Manual').slice(0, 160),
           contentType: item.contentType,
           normalizedHash: (item.normalizedHash.trim() || `h_${safeId}`).slice(0, 128),
+          searchTokens,
           active: item.active !== false,
           schemaVersion: 1,
           lastAuthNonce: nonceId,
           createdAt,
           updatedAt: serverTimestamp(),
         };
+        if (importBatchId) {
+          payload.importBatchId = importBatchId;
+        }
         batch.set(ref, payload);
         await batch.commit();
       },
@@ -1841,6 +1967,8 @@ export async function saveAiKnowledgeItemToCloud(
         ...item,
         id: safeId,
         answerText,
+        searchTokens,
+        ...(importBatchId ? { importBatchId } : {}),
         updatedAt: nowIso,
       },
     };
@@ -1857,83 +1985,181 @@ export async function saveAiKnowledgeItemToCloud(
 }
 
 /**
- * Batch-save imported knowledge records (JSON/JSONL/CSV/PDF/TXT chunks) to Firestore in safe chunks.
+ * Commit a single chunk (<= 200 items) atomically to Firestore with exponential retry.
+ */
+export async function saveAiKnowledgeChunkToCloud(
+  slice: CloudAiKnowledgeItem[],
+  adminProofHash: string,
+  importBatchId?: string,
+): Promise<{
+  ok: boolean;
+  savedIds: string[];
+  failedCount: number;
+  error?: string;
+  fatal?: boolean;
+}> {
+  if (!adminProofHash) {
+    return { ok: false, savedIds: [], failedCount: slice.length, error: 'Admin authentication required.', fatal: true };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, savedIds: [], failedCount: slice.length, error: 'No internet connection.' };
+  }
+
+  const useGoogleAuth = isGoogleSessionSentinel(adminProofHash);
+  const nonceId = createAdminAuthNonceId();
+  const batch = writeBatch(db);
+  if (!useGoogleAuth) {
+    batch.set(doc(db, 'adminWriteAuth', nonceId), {
+      proofHash: adminProofHash,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  const validIds: string[] = [];
+  let invalidCount = 0;
+  const cleanBatchId = (importBatchId || '').trim().slice(0, 80);
+
+  for (const item of slice) {
+    const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+    const answerText = item.answerText.trim().slice(0, 8000);
+    if (!safeId || answerText.length < 2) {
+      invalidCount += 1;
+      continue;
+    }
+    const searchTokens = sanitizeSearchTokensForFirestore(
+      item.searchTokens,
+      `${item.questionText} ${item.keywordsText} ${answerText.slice(0, 300)}`,
+    );
+    const docPayload: Record<string, unknown> = {
+      id: safeId,
+      questionText: item.questionText.trim().slice(0, 500),
+      answerText,
+      category: (item.category.trim() || 'General').slice(0, 80),
+      keywordsText: item.keywordsText.trim().slice(0, 800),
+      sourceName: (item.sourceName.trim() || 'Import').slice(0, 160),
+      contentType: item.contentType,
+      normalizedHash: (item.normalizedHash.trim() || `h_${safeId}`).slice(0, 128),
+      searchTokens,
+      active: true,
+      schemaVersion: 1,
+      lastAuthNonce: nonceId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const itemBatchId = (item.importBatchId || cleanBatchId).slice(0, 80);
+    if (itemBatchId) {
+      docPayload.importBatchId = itemBatchId;
+    }
+    batch.set(doc(db, 'aiKnowledgeBase', safeId), docPayload);
+    validIds.push(safeId);
+  }
+
+  if (validIds.length === 0) {
+    return { ok: true, savedIds: [], failedCount: invalidCount };
+  }
+
+  try {
+    await retryWithExponentialBackoff(() => batch.commit(), {
+      maxRetries: 2,
+      baseDelayMs: 500,
+      maxDelayMs: 2000,
+    });
+    return { ok: true, savedIds: validIds, failedCount: invalidCount };
+  } catch (error) {
+    const text = extractFirebaseErrorText(error).toLowerCase();
+    if (text.includes('permission-denied')) {
+      return {
+        ok: false,
+        savedIds: [],
+        failedCount: slice.length,
+        error: 'Permission denied. Please re-verify your Admin session.',
+        fatal: true,
+      };
+    }
+    if (text.includes('quota') || text.includes('resource-exhausted')) {
+      return {
+        ok: false,
+        savedIds: [],
+        failedCount: slice.length,
+        error: 'Daily database quota reached.',
+        fatal: true,
+      };
+    }
+    return {
+      ok: false,
+      savedIds: [],
+      failedCount: slice.length,
+      error: 'Failed to commit chunk to Cloud Database.',
+    };
+  }
+}
+
+/**
+ * Batch-save imported knowledge records to Firestore in safe chunks with read-back verification.
  */
 export async function batchSaveAiKnowledgeToCloud(
   items: CloudAiKnowledgeItem[],
   adminProofHash: string,
   onProgress?: (savedCount: number, total: number) => void,
-): Promise<{ saved: number; failed: number; error?: string }> {
+  importBatchId?: string,
+): Promise<{
+  saved: number;
+  failed: number;
+  savedIds: string[];
+  verifiedCount: number;
+  error?: string;
+}> {
   if (!adminProofHash) {
-    return { saved: 0, failed: items.length, error: 'Admin authentication required.' };
+    return {
+      saved: 0,
+      failed: items.length,
+      savedIds: [],
+      verifiedCount: 0,
+      error: 'Admin authentication required.',
+    };
   }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return { saved: 0, failed: items.length, error: 'No internet connection.' };
+    return {
+      saved: 0,
+      failed: items.length,
+      savedIds: [],
+      verifiedCount: 0,
+      error: 'No internet connection.',
+    };
   }
 
   const CHUNK_SIZE = 200;
-  const useGoogleAuth = isGoogleSessionSentinel(adminProofHash);
   let saved = 0;
   let failed = 0;
   let lastError = '';
+  const savedIds: string[] = [];
 
   for (let i = 0; i < items.length; i += CHUNK_SIZE) {
     const slice = items.slice(i, i + CHUNK_SIZE);
-    const nonceId = createAdminAuthNonceId();
-    try {
-      const batch = writeBatch(db);
-      if (!useGoogleAuth) {
-        batch.set(doc(db, 'adminWriteAuth', nonceId), {
-          proofHash: adminProofHash,
-          createdAt: serverTimestamp(),
-        });
-      }
-      for (const item of slice) {
-        const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
-        const answerText = item.answerText.trim().slice(0, 8000);
-        if (!safeId || answerText.length < 2) {
-          failed += 1;
-          continue;
-        }
-        batch.set(doc(db, 'aiKnowledgeBase', safeId), {
-          id: safeId,
-          questionText: item.questionText.trim().slice(0, 500),
-          answerText,
-          category: (item.category.trim() || 'General').slice(0, 80),
-          keywordsText: item.keywordsText.trim().slice(0, 800),
-          sourceName: (item.sourceName.trim() || 'Import').slice(0, 160),
-          contentType: item.contentType,
-          normalizedHash: (item.normalizedHash.trim() || `h_${safeId}`).slice(0, 128),
-          active: true,
-          schemaVersion: 1,
-          lastAuthNonce: nonceId,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await retryWithExponentialBackoff(() => batch.commit(), {
-        maxRetries: 2,
-        baseDelayMs: 500,
-        maxDelayMs: 1800,
-      });
-      saved += slice.length;
-      onProgress?.(saved, items.length);
-    } catch (error) {
-      failed += slice.length;
-      const text = extractFirebaseErrorText(error).toLowerCase();
-      if (text.includes('permission-denied')) {
-        lastError = 'Permission denied. Please re-verify your Admin session.';
-        break;
-      }
-      if (text.includes('quota') || text.includes('resource-exhausted')) {
-        lastError = 'Daily database quota reached.';
-        break;
-      }
-      lastError = 'Failed to save batch to Cloud Database.';
+    const res = await saveAiKnowledgeChunkToCloud(slice, adminProofHash, importBatchId);
+    saved += res.savedIds.length;
+    failed += res.failedCount;
+    if (res.savedIds.length > 0) {
+      savedIds.push(...res.savedIds);
     }
+    if (res.error) lastError = res.error;
+    onProgress?.(saved, items.length);
+    if (res.fatal) break;
   }
 
-  return { saved, failed, error: lastError || undefined };
+  // Real Firestore read-back verification on representative samples (first, middle, last)
+  let verifiedCount = 0;
+  if (savedIds.length > 0) {
+    const sampleIds = [
+      savedIds[0],
+      savedIds[Math.floor(savedIds.length / 2)],
+      savedIds[savedIds.length - 1],
+    ];
+    const verifyRes = await verifyAiKnowledgeDocsInCloud(sampleIds);
+    verifiedCount = verifyRes.verifiedCount;
+  }
+
+  return { saved, failed, savedIds, verifiedCount, error: lastError || undefined };
 }
 
 /**

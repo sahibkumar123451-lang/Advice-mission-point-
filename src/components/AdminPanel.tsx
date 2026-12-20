@@ -75,7 +75,6 @@ import {
   loginAdminWithGoogle,
   loginAdminWithPasscode,
   logoutAdminBackendSession,
-  refreshBackendAdminSession,
 } from '../utils/adminSessionClient';
 import {
   deleteDailyUpdateFromCloud,
@@ -406,17 +405,6 @@ export function AdminPanel({
         handleLockAdmin('Admin session locked due to 30 minutes of inactivity.');
         return;
       }
-      void refreshBackendAdminSession().then((sess) => {
-        if (!sess.authenticated) {
-          handleLockAdmin(
-            sess.expired
-              ? 'Admin session expired. Please authenticate again.'
-              : 'Admin session ended. Please sign in again.',
-          );
-        } else if (sess.expiresAt) {
-          setSessionExpiresAt(sess.expiresAt);
-        }
-      });
     }, 60_000);
     return () => {
       window.removeEventListener('pointerdown', bumpActivity);
@@ -1970,9 +1958,9 @@ export function AdminPanel({
                   <Lock className="w-6 h-6" aria-hidden="true" />
                 </div>
                 <div className="text-center space-y-1">
-                  <h3 className="text-xl font-bold text-white">Administrator Access</h3>
+                  <h3 className="text-xl font-bold text-white">Admin Panel Unlock</h3>
                   <p className="text-xs sm:text-sm text-slate-400">
-                    Authenticate via server-verified passcode or authorized Google Admin account.
+                    Enter your Admin Password to open the Admin Workspace.
                   </p>
                 </div>
 
@@ -2027,16 +2015,16 @@ export function AdminPanel({
                 </button>
               </form>
 
-              <div className="pt-2 border-t border-zinc-800 space-y-2">
+              <div className="pt-2 border-t border-zinc-800/80 text-center">
                 <button
                   type="button"
                   disabled={googleLoggingIn || lockSecondsLeft > 0}
                   onClick={() => void handleGoogleAdminLogin()}
-                  className="w-full py-2.5 px-4 text-xs font-semibold text-slate-200 bg-[#0D2038] hover:bg-[#173453] border border-sky-500/30 disabled:opacity-50 rounded-lg cursor-pointer inline-flex items-center justify-center gap-2"
+                  className="text-xs font-medium text-slate-400 hover:text-sky-300 disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-1.5 py-1.5"
                 >
-                  <Shield className="w-4 h-4 text-sky-400" aria-hidden="true" />
+                  <Shield className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
                   <span>
-                    {googleLoggingIn ? 'Connecting Google Account...' : 'Sign in with Authorized Google Admin'}
+                    {googleLoggingIn ? 'Connecting Google Account...' : 'First-time setup or recovery via Google Admin'}
                   </span>
                 </button>
               </div>

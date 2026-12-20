@@ -14,7 +14,7 @@ const BOOTSTRAPPED_ADMIN_EMAILS = new Set([
   'hariomkumar1169@gmail.com',
 ]);
 
-// Fallback random secret only for a single ephemeral process lifetime if SESSION_SECRET is unset
+// Ephemeral process-lifetime signing key for optional HTTP session cookies (no external SESSION_SECRET needed)
 const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
 interface RateLimitBucket {
@@ -57,10 +57,6 @@ export interface AdminLoginResult {
 const loginRateBuckets = new Map<string, RateLimitBucket>();
 
 function getSessionSigningKey(): string {
-  const configured = process.env.SESSION_SECRET?.trim();
-  if (configured && configured.length >= 16) {
-    return configured;
-  }
   return EPHEMERAL_SESSION_SECRET;
 }
 
