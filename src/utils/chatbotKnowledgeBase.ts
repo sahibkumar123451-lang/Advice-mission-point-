@@ -1,6 +1,12 @@
 import type { SiteData } from '../types/coaching';
 import type { AssistantLang } from './assistantVoice';
 import type { LearnedFact } from './assistantMemory';
+import {
+  formatOfficeHoursHi,
+  matchExpandedGkAndMath,
+  matchRichConversation,
+  pickVariant,
+} from './chatbotExtras';
 
 export type ChatbotActionType =
   | 'nav_home'
@@ -346,15 +352,28 @@ export function matchGreetingOrConversation(
   // Hello / Namaste
   if (/^(hello|hlo|namaste|namaskar|pranam|pranaam|नमस्ते|नमस्कार|प्रणाम|हेलो|हैलो|राम राम|राधे राधे)$/.test(norm)) {
     return lang === 'en'
-      ? 'Hello! Very happy to hear from you. How are you, and how can I help?'
-      : 'नमस्ते जी! आपसे मिलकर बहुत खुशी हुई। आप कैसे हैं? बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?';
+      ? pickVariant(norm, [
+          'Hello! Very happy to hear from you. How are you, and how can I help?',
+          'Namaste! Glad you are here. Tell me, what can I help you with today?',
+        ])
+      : pickVariant(norm, [
+          'नमस्ते जी! आपसे मिलकर बहुत खुशी हुई। आप कैसे हैं? बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?',
+          'प्रणाम जी! आपका बहुत-बहुत स्वागत है। कहिए, आज किस बारे में बात करनी है?',
+          'नमस्ते जी! दिन कैसा चल रहा है आपका? कोई भी सवाल हो तो प्यार से पूछिए।',
+        ]);
   }
 
   // Hi / Hey
   if (/^(hi|hii|hiii|hey|heyy|हाय|हे|हाए)$/.test(norm)) {
     return lang === 'en'
-      ? 'Hi! So glad you dropped by. How is your day going?'
-      : 'नमस्ते जी! कैसे हैं आप और आपका आज का दिन कैसा चल रहा है? बताइए, मैं क्या मदद करूँ?';
+      ? pickVariant(norm, [
+          'Hi! So glad you dropped by. How is your day going?',
+          'Hey there! Happy to chat with you. How can I help?',
+        ])
+      : pickVariant(norm, [
+          'नमस्ते जी! कैसे हैं आप और आपका आज का दिन कैसा चल रहा है? बताइए, मैं क्या मदद करूँ?',
+          'जी कहिए! बड़ी खुशी हुई आपको देखकर। आज क्या पूछना या जानना चाहते हैं?',
+        ]);
   }
 
   // Hello + how are you combined
@@ -411,7 +430,7 @@ export function matchGreetingOrConversation(
       : 'जी, मुझे हरिओम कुमार ने बहुत मेहनत और प्यार से एडवाइस कोचिंग क्लासेस के लिए बनाया है। वे सुरेंद्र सर के सबसे पहले छात्र हैं।';
   }
 
-  return null;
+  return matchRichConversation(norm, lang);
 }
 
 /**
@@ -580,7 +599,7 @@ export function matchGeneralKnowledge(
       return lang === 'en' ? entry.en : entry.hi;
     }
   }
-  return null;
+  return matchExpandedGkAndMath(rawQuery, norm, lang);
 }
 
 /**
@@ -928,7 +947,7 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
       const partsHi = [`जी, एडवाइस कोचिंग क्लासेस ${addrHi}, बिहार में स्थित है।`];
       if (phone) partsHi.push(`फोन नंबर है: ${phone}।`);
       if (email) partsHi.push(`ईमेल पता है: ${email}।`);
-      if (hours) partsHi.push(`समय: ${hours}।`);
+      if (hours) partsHi.push(`समय: ${formatOfficeHoursHi(hours)}।`);
       if (!phone) partsHi.push('संपर्क के बाकी विकल्प देखने के लिए आप संपर्क पन्ना खोल सकते हैं।');
 
       return { text: partsHi.join(' '), suggestedActions: actions };
@@ -961,7 +980,7 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
         };
       }
 
-      const extraHi = hours ? ` अभी यहाँ दर्ज समय: ${hours}।` : '';
+      const extraHi = hours ? ` अभी यहाँ दर्ज समय: ${formatOfficeHoursHi(hours)}।` : '';
       return {
         text: `जी, अभी ऐप के डेटा में सटीक फीस, बैच का समय या प्रवेश की तारीख दर्ज नहीं है।${extraHi} सही जानकारी के लिए कृपया सीधे सुरेंद्र सर से संपर्क कर लीजिए, वे आपको पूरी जानकारी प्यार से बता देंगे।`,
         suggestedActions: actions,

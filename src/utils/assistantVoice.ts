@@ -8,7 +8,6 @@ export interface SpeakCallbacks {
   onError?: (code: SpeakErrorCode) => void;
 }
 
-// Tiny silent WAV used purely to unlock HTMLAudioElement inside a user gesture
 const SILENT_UNLOCK_WAV =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
@@ -18,11 +17,24 @@ let activeSpeechToken = 0;
 let activeKeepAliveTimer: number | null = null;
 let pendingStartTimer: number | null = null;
 let activeWatchdogTimer: number | null = null;
+
+// Persistent Web Audio API context — once resumed inside a tap/click,
+// decoded MP3 buffers play reliably on Android Chrome, iOS Safari, & WebViews
+// even AFTER async fetch() calls!
+let sharedAudioCtx: AudioContext | null = null;
+let activeBufferSource: AudioBufferSourceNode | null = null;
+
+// Direct HTMLAudioElement fallback (used when AudioContext isn't available or decode fails)
 let sharedAudioEl: HTMLAudioElement | null = null;
-let audioUnlocked = false;
+let audioElUnlocked = false;
 let activeObjectUrl: string | null = null;
 let activeAbortController: AbortController | null = null;
-// Remember if server /api/tts is unavailable on static hosts so we skip repeated 404 waits
+
+// Client-side MP3 ArrayBuffer cache for instant 0ms replay on Listen button taps
+const clientTtsCache = new Map<string, ArrayBuffer>();
+const CLIENT_CACHE_MAX = 40;
+
+// Short backoff only when /api/tts returns 404/405 (static host without backend)
 let serverTtsDisabledUntil = 0;
 
 function isBrowserSpeechAvailable(): boolean {
@@ -37,7 +49,29 @@ function isHtmlAudioAvailable(): boolean {
   return typeof window !== 'undefined' && typeof Audio !== 'undefined';
 }
 
-function getSharedAudio(): HTMLAudioElement | null {
+function getAudioContextCtor(): (typeof AudioContext) | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+  };
+  return w.AudioContext || w.webkitAudioContext || null;
+}
+
+function getOrCreateAudioContext(): AudioContext | null {
+  const Ctor = getAudioContextCtor();
+  if (!Ctor) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    try {
+      sharedAudioCtx = new Ctor();
+    } catch {
+      return null;
+    }
+  }
+  return sharedAudioCtx;
+}
+
+function getSharedAudioEl(): HTMLAudioElement | null {
   if (!isHtmlAudioAvailable()) return null;
   if (!sharedAudioEl) {
     sharedAudioEl = new Audio();
@@ -90,27 +124,32 @@ function bindVoiceListener(): void {
 }
 
 /**
- * Call early (on mount) and inside user gestures (Send / Click) to ensure:
- * 1. Browser voices are loaded/cached.
- * 2. The shared HTMLAudioElement is unlocked for autoplay after async replies.
+ * Unlock BOTH Web Audio API (AudioContext) AND HTMLAudioElement AND Web Speech API
+ * right inside the user's tap/click/Enter gesture so audio plays smoothly on every phone.
  */
 export function primeSpeechEngine(): void {
-  if (isBrowserSpeechAvailable()) {
-    bindVoiceListener();
-    refreshCachedVoices();
+  // 1. Unlock persistent AudioContext (best cross-mobile unlock mechanism!)
+  const ctx = getOrCreateAudioContext();
+  if (ctx) {
     try {
-      if (window.speechSynthesis.paused) {
-        window.speechSynthesis.resume();
+      if (ctx.state === 'suspended') {
+        void ctx.resume();
       }
+      // Play 1-frame silent buffer to satisfy strict Android WebView & iOS autoplay gates
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
     } catch {
       // ignore
     }
   }
 
-  // Unlock HTMLAudioElement during user gesture so subsequent MP3 chunks always play
-  const audio = getSharedAudio();
-  if (audio && !audioUnlocked) {
-    audioUnlocked = true;
+  // 2. Unlock reusable HTMLAudioElement fallback
+  const audio = getSharedAudioEl();
+  if (audio && !audioElUnlocked) {
+    audioElUnlocked = true;
     try {
       const prevMuted = audio.muted;
       audio.muted = true;
@@ -125,20 +164,33 @@ export function primeSpeechEngine(): void {
           })
           .catch(() => {
             audio.muted = prevMuted;
-            audioUnlocked = false;
+            audioElUnlocked = false;
           });
       } else {
         audio.muted = prevMuted;
       }
     } catch {
-      audioUnlocked = false;
+      audioElUnlocked = false;
+    }
+  }
+
+  // 3. Prime Web Speech voices cache
+  if (isBrowserSpeechAvailable()) {
+    bindVoiceListener();
+    refreshCachedVoices();
+    try {
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+    } catch {
+      // ignore
     }
   }
 }
 
 /**
  * Clean markdown and convert common English acronyms/ordinals into natural Hindi
- * spoken equivalents when speaking in Hindi, so TTS avoids awkward pronunciation.
+ * spoken equivalents when speaking in Hindi.
  */
 export function prepareTextForSpeech(rawText: string, lang: AssistantLang): string {
   let text = rawText
@@ -234,7 +286,7 @@ export function prepareTextForSpeech(rawText: string, lang: AssistantLang): stri
 }
 
 /**
- * Split long responses into short sentence chunks so playback stays smooth and fast.
+ * Split long responses into short sentence chunks so playback stays crisp and fast.
  */
 export function splitTextIntoSpeechChunks(text: string, maxLen = 175): string[] {
   const cleaned = text.trim();
@@ -278,9 +330,6 @@ export function splitTextIntoSpeechChunks(text: string, maxLen = 175): string[] 
   return chunks;
 }
 
-/**
- * Rank available voices, preferring local offline-safe voices when offline.
- */
 export function rankVoicesForLang(
   voices: SpeechSynthesisVoice[],
   lang: AssistantLang,
@@ -367,6 +416,17 @@ export function stopAssistantSpeech(): void {
     activeAbortController = null;
   }
 
+  if (activeBufferSource) {
+    try {
+      activeBufferSource.onended = null;
+      activeBufferSource.stop();
+      activeBufferSource.disconnect();
+    } catch {
+      // ignore
+    }
+    activeBufferSource = null;
+  }
+
   if (sharedAudioEl) {
     try {
       sharedAudioEl.onended = null;
@@ -390,11 +450,11 @@ export function stopAssistantSpeech(): void {
 }
 
 export function isSpeechSupported(): boolean {
-  return isHtmlAudioAvailable() || isBrowserSpeechAvailable();
+  return Boolean(getAudioContextCtor()) || isHtmlAudioAvailable() || isBrowserSpeechAvailable();
 }
 
 /**
- * Fallback Engine: Web Speech API with aggressive voice fallback & silent-hang watchdog.
+ * Last-resort offline fallback: browser Web Speech API with multi-voice retry + silent-hang watchdog.
  */
 function speakViaWebSpeechFallback(
   chunks: string[],
@@ -496,11 +556,6 @@ function speakViaWebSpeechFallback(
         clearTimers();
         return;
       }
-      if (errCode === 'not-allowed') {
-        clearTimers();
-        callbacks.onError?.('blocked');
-        return;
-      }
       if (attemptIndex + 1 < attempts.length) {
         attemptIndex += 1;
         try {
@@ -511,11 +566,13 @@ function speakViaWebSpeechFallback(
         pendingStartTimer = window.setTimeout(() => {
           pendingStartTimer = null;
           speakCurrentChunk();
-        }, 40);
+        }, 45);
         return;
       }
       clearTimers();
-      if (errCode === 'language-unavailable' || errCode === 'voice-unavailable') {
+      if (errCode === 'not-allowed') {
+        callbacks.onError?.('blocked');
+      } else if (errCode === 'language-unavailable' || errCode === 'voice-unavailable') {
         callbacks.onError?.('no-voice');
       } else {
         callbacks.onError?.('failed');
@@ -555,13 +612,12 @@ function speakViaWebSpeechFallback(
       synth.speak(utterance);
       if (synth.paused) synth.resume();
 
-      // Watchdog: if voice never triggers onstart within 1800ms, try next fallback voice
       clearWatchdog();
       activeWatchdogTimer = window.setTimeout(() => {
         if (!chunkStarted && !synth.speaking && myToken === activeSpeechToken && !handled) {
           advanceOrFail('silent-hang');
         }
-      }, 1800);
+      }, 1700);
     } catch {
       advanceOrFail('failed');
     }
@@ -577,21 +633,158 @@ function speakViaWebSpeechFallback(
   }
 }
 
+async function fetchTtsArrayBuffer(
+  lang: AssistantLang,
+  chunkText: string,
+  signal: AbortSignal,
+): Promise<ArrayBuffer | null> {
+  const key = `${lang}:${chunkText}`;
+  const cached = clientTtsCache.get(key);
+  if (cached) {
+    return cached.slice(0); // copy because decodeAudioData detaches buffer
+  }
+
+  try {
+    const url = `/api/tts?lang=${encodeURIComponent(lang)}&q=${encodeURIComponent(chunkText)}`;
+    const res = await fetch(url, {
+      signal,
+      cache: 'no-store',
+      headers: { Accept: 'audio/mpeg,*/*' },
+    });
+    if (!res.ok) {
+      if (res.status === 404 || res.status === 405) {
+        serverTtsDisabledUntil = Date.now() + 2 * 60 * 1000;
+      }
+      return null;
+    }
+    const ctype = (res.headers.get('content-type') || '').toLowerCase();
+    // Guard against SPA index.html fallback being returned with 200 OK
+    if (!ctype.includes('audio') && !ctype.includes('octet-stream')) {
+      serverTtsDisabledUntil = Date.now() + 2 * 60 * 1000;
+      return null;
+    }
+    const ab = await res.arrayBuffer();
+    if (ab.byteLength < 100) return null;
+
+    if (clientTtsCache.size >= CLIENT_CACHE_MAX) {
+      const oldest = clientTtsCache.keys().next().value;
+      if (oldest) clientTtsCache.delete(oldest);
+    }
+    clientTtsCache.set(key, ab.slice(0));
+    return ab;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Primary Engine: Server-proxied MP3 audio (/api/tts) played through a gesture-unlocked
- * HTMLAudioElement, with seamless automatic fallback to browser Web Speech API when offline
- * or when /api/tts is unavailable.
+ * Play MP3 ArrayBuffer through the unlocked Web Audio API AudioContext.
+ * Returns 'ok', 'error', or 'aborted'.
  */
-async function playViaServerTtsThenFallback(
+async function playViaAudioContext(
+  ab: ArrayBuffer,
+  myToken: number,
+  onStarted: () => void,
+): Promise<'ok' | 'error' | 'aborted'> {
+  const ctx = getOrCreateAudioContext();
+  if (!ctx) return 'error';
+  try {
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    if (myToken !== activeSpeechToken) return 'aborted';
+
+    const decoded = await ctx.decodeAudioData(ab.slice(0));
+    if (myToken !== activeSpeechToken) return 'aborted';
+
+    return await new Promise<'ok' | 'error' | 'aborted'>((resolve) => {
+      if (myToken !== activeSpeechToken) {
+        resolve('aborted');
+        return;
+      }
+      const source = ctx.createBufferSource();
+      source.buffer = decoded;
+      source.connect(ctx.destination);
+      activeBufferSource = source;
+      source.onended = () => {
+        if (activeBufferSource === source) {
+          activeBufferSource = null;
+        }
+        resolve(myToken === activeSpeechToken ? 'ok' : 'aborted');
+      };
+      onStarted();
+      source.start(0);
+    });
+  } catch {
+    return 'error';
+  }
+}
+
+/**
+ * Play MP3 via direct HTMLAudioElement (either /api/tts direct URL or Blob URL).
+ */
+async function playViaHtmlAudioUrl(
+  srcUrl: string,
+  myToken: number,
+  onStarted: () => void,
+): Promise<'ok' | 'blocked' | 'error' | 'aborted'> {
+  const audio = getSharedAudioEl();
+  if (!audio) return 'error';
+
+  return new Promise((resolve) => {
+    if (myToken !== activeSpeechToken) {
+      resolve('aborted');
+      return;
+    }
+
+    let settled = false;
+    const finish = (status: 'ok' | 'blocked' | 'error' | 'aborted') => {
+      if (settled) return;
+      settled = true;
+      audio.onplay = null;
+      audio.onended = null;
+      audio.onerror = null;
+      resolve(status);
+    };
+
+    audio.muted = false;
+    audio.volume = 1.0;
+    audio.src = srcUrl;
+    audio.onplay = () => {
+      if (myToken === activeSpeechToken) onStarted();
+    };
+    audio.onended = () => finish(myToken === activeSpeechToken ? 'ok' : 'aborted');
+    audio.onerror = () => finish(myToken === activeSpeechToken ? 'error' : 'aborted');
+
+    try {
+      const p = audio.play();
+      if (p && typeof p.then === 'function') {
+        p.catch((err: unknown) => {
+          const name =
+            err && typeof err === 'object' && 'name' in err
+              ? String((err as { name: string }).name)
+              : '';
+          if (myToken !== activeSpeechToken) finish('aborted');
+          else if (name === 'NotAllowedError') finish('blocked');
+          else finish('error');
+        });
+      }
+    } catch {
+      finish('error');
+    }
+  });
+}
+
+async function playChunksMultiEngine(
   chunks: string[],
   lang: AssistantLang,
   myToken: number,
   callbacks: SpeakCallbacks,
 ): Promise<void> {
-  const audio = getSharedAudio();
   const isOnline = typeof navigator === 'undefined' || navigator.onLine;
+  const canUseServer = isOnline && Date.now() >= serverTtsDisabledUntil;
 
-  if (!audio || !isOnline || Date.now() < serverTtsDisabledUntil) {
+  if (!canUseServer) {
     speakViaWebSpeechFallback(chunks, lang, myToken, callbacks);
     return;
   }
@@ -599,120 +792,63 @@ async function playViaServerTtsThenFallback(
   const controller = new AbortController();
   activeAbortController = controller;
 
-  const fetchChunkBlob = async (chunkText: string): Promise<Blob | null> => {
-    try {
-      const url = `/api/tts?lang=${encodeURIComponent(lang)}&q=${encodeURIComponent(chunkText)}`;
-      const res = await fetch(url, { signal: controller.signal });
-      if (!res.ok) {
-        if (res.status === 404 || res.status === 405) {
-          // Static deploy without /api/tts — skip server TTS for 5 minutes
-          serverTtsDisabledUntil = Date.now() + 5 * 60 * 1000;
-        }
-        return null;
-      }
-      const ctype = (res.headers.get('content-type') || '').toLowerCase();
-      if (!ctype.includes('audio')) return null;
-      const blob = await res.blob();
-      return blob.size > 100 ? blob : null;
-    } catch {
-      return null;
+  let startedNotified = false;
+  const notifyStart = () => {
+    if (!startedNotified && myToken === activeSpeechToken) {
+      startedNotified = true;
+      callbacks.onStart?.();
     }
   };
 
-  let startedNotified = false;
-  let nextBlobPromise: Promise<Blob | null> | null = fetchChunkBlob(chunks[0]);
+  let nextBufferPromise: Promise<ArrayBuffer | null> | null = fetchTtsArrayBuffer(
+    lang,
+    chunks[0],
+    controller.signal,
+  );
 
   for (let i = 0; i < chunks.length; i += 1) {
     if (myToken !== activeSpeechToken) return;
 
-    const blob = await nextBlobPromise;
+    const ab = await nextBufferPromise;
     if (myToken !== activeSpeechToken) return;
 
-    if (!blob) {
-      // Seamless fallback to Web Speech API for remaining chunks
-      activeAbortController = null;
-      speakViaWebSpeechFallback(chunks.slice(i), lang, myToken, {
-        onStart: () => {
-          if (!startedNotified) {
-            startedNotified = true;
-            callbacks.onStart?.();
-          }
-        },
-        onEnd: callbacks.onEnd,
-        onError: callbacks.onError,
-      });
-      return;
-    }
+    if (ab) {
+      nextBufferPromise =
+        i + 1 < chunks.length ? fetchTtsArrayBuffer(lang, chunks[i + 1], controller.signal) : null;
 
-    // Prefetch next chunk in background while current chunk plays
-    nextBlobPromise = i + 1 < chunks.length ? fetchChunkBlob(chunks[i + 1]) : null;
+      // Engine 1: Web Audio API (most reliable across Android Chrome / WebViews / iOS!)
+      const ctxResult = await playViaAudioContext(ab, myToken, notifyStart);
+      if (ctxResult === 'aborted' || myToken !== activeSpeechToken) return;
+      if (ctxResult === 'ok') continue;
 
-    const playedOk = await new Promise<'ok' | 'blocked' | 'error' | 'aborted'>((resolve) => {
-      if (myToken !== activeSpeechToken) {
-        resolve('aborted');
-        return;
-      }
-
+      // Engine 2: HTMLAudioElement Blob fallback
       revokeActiveObjectUrl();
-      const objUrl = URL.createObjectURL(blob);
+      const objUrl = URL.createObjectURL(new Blob([ab], { type: 'audio/mpeg' }));
       activeObjectUrl = objUrl;
+      const elResult = await playViaHtmlAudioUrl(objUrl, myToken, notifyStart);
+      revokeActiveObjectUrl();
+      if (elResult === 'aborted' || myToken !== activeSpeechToken) return;
+      if (elResult === 'ok') continue;
+    }
 
-      audio.muted = false;
-      audio.volume = 1.0;
-      audio.src = objUrl;
-      audio.onplay = () => {
-        if (myToken !== activeSpeechToken) return;
-        if (!startedNotified) {
-          startedNotified = true;
-          callbacks.onStart?.();
-        }
-      };
-      audio.onended = () => {
-        resolve(myToken === activeSpeechToken ? 'ok' : 'aborted');
-      };
-      audio.onerror = () => {
-        resolve(myToken === activeSpeechToken ? 'error' : 'aborted');
-      };
+    // Engine 3: Direct streaming URL via HTMLAudioElement (zero blob / zero fetch CORS issues)
+    const directUrl = `/api/tts?lang=${encodeURIComponent(lang)}&q=${encodeURIComponent(chunks[i])}`;
+    const directResult = await playViaHtmlAudioUrl(directUrl, myToken, notifyStart);
+    if (directResult === 'aborted' || myToken !== activeSpeechToken) return;
+    if (directResult === 'ok') {
+      nextBufferPromise =
+        i + 1 < chunks.length ? fetchTtsArrayBuffer(lang, chunks[i + 1], controller.signal) : null;
+      continue;
+    }
 
-      const p = audio.play();
-      if (p && typeof p.then === 'function') {
-        p.catch((err: unknown) => {
-          const name = err && typeof err === 'object' && 'name' in err ? String((err as { name: string }).name) : '';
-          if (myToken !== activeSpeechToken) {
-            resolve('aborted');
-          } else if (name === 'NotAllowedError') {
-            resolve('blocked');
-          } else {
-            resolve('error');
-          }
-        });
-      }
+    // Engine 4: Offline / device Web Speech API fallback for remaining chunks
+    activeAbortController = null;
+    speakViaWebSpeechFallback(chunks.slice(i), lang, myToken, {
+      onStart: notifyStart,
+      onEnd: callbacks.onEnd,
+      onError: callbacks.onError,
     });
-
-    if (playedOk === 'aborted' || myToken !== activeSpeechToken) {
-      return;
-    }
-    if (playedOk === 'blocked') {
-      activeAbortController = null;
-      revokeActiveObjectUrl();
-      // Autoplay blocked on audio element -> try synchronous speechSynthesis or show gentle Listen prompt
-      speakViaWebSpeechFallback(chunks.slice(i), lang, myToken, {
-        onStart: callbacks.onStart,
-        onEnd: callbacks.onEnd,
-        onError: callbacks.onError,
-      });
-      return;
-    }
-    if (playedOk === 'error') {
-      activeAbortController = null;
-      revokeActiveObjectUrl();
-      speakViaWebSpeechFallback(chunks.slice(i), lang, myToken, {
-        onStart: callbacks.onStart,
-        onEnd: callbacks.onEnd,
-        onError: callbacks.onError,
-      });
-      return;
-    }
+    return;
   }
 
   activeAbortController = null;
@@ -723,9 +859,11 @@ async function playViaServerTtsThenFallback(
 }
 
 /**
- * Speak assistant text reliably across Android, iOS, Desktop browsers, and iframes.
- * Uses real Hindi/English MP3 audio via /api/tts first, and seamlessly falls back
- * to browser Web Speech API when offline or on static hosts.
+ * Multi-layer rock-solid Hindi & English TTS player:
+ * 1. Unlocked Web Audio API (AudioContext) playing real MP3 bytes from /api/tts (works on all mobile browsers & WebViews!)
+ * 2. HTMLAudioElement Blob playback fallback
+ * 3. Direct streaming /api/tts URL fallback
+ * 4. Offline browser Web Speech API fallback with multi-voice retry + silent-hang watchdog
  */
 export function speakAssistantText(
   rawText: string,
@@ -749,10 +887,17 @@ export function speakAssistantText(
     return false;
   }
 
-  // Stop any prior playback and claim a fresh token
   stopAssistantSpeech();
   const myToken = activeSpeechToken;
 
-  void playViaServerTtsThenFallback(chunks, lang, myToken, callbacks);
+  // If offline or server TTS recently failed, jump straight into synchronous Web Speech API
+  // so Android preserves the click gesture activation immediately!
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine;
+  if (!isOnline || Date.now() < serverTtsDisabledUntil) {
+    speakViaWebSpeechFallback(chunks, lang, myToken, callbacks);
+    return true;
+  }
+
+  void playChunksMultiEngine(chunks, lang, myToken, callbacks);
   return true;
 }

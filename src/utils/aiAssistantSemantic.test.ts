@@ -7,6 +7,7 @@ import {
   matchGeneralKnowledge,
   matchGreetingOrConversation,
 } from './chatbotKnowledgeBase';
+import { formatOfficeHoursHi } from './chatbotExtras';
 import {
   buildLearnedFactRecord,
   buildQaLearnedFactRecord,
@@ -87,10 +88,10 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
 
   it('gives warm, loving everyday conversation replies and never guesses Good Night by clock time', async () => {
     const hello = matchGreetingOrConversation('Hello', 'hi');
-    assert.ok(hello && hello.includes('नमस्ते जी'));
+    assert.ok(hello && /नमस्ते जी|प्रणाम जी/.test(hello));
 
     const hi = matchGreetingOrConversation('Hi', 'hi');
-    assert.ok(hi && hi.includes('कैसे हैं आप'));
+    assert.ok(hi && /नमस्ते जी|जी कहिए/.test(hi));
 
     const gm = matchGreetingOrConversation('Good Morning', 'hi');
     assert.ok(gm && gm.includes('सुप्रभात जी'));
@@ -302,5 +303,48 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
 
     const hit2 = matchLearnedFact('coaching ki fess kitni hai', [qa]);
     assert.ok(hit2 && hit2.factText.includes('कक्षा अनुसार'));
+  });
+
+  it('understands every website feature, formats office hours in pure Hindi, and answers expanded GK/math/chat', async () => {
+    const rating = await processAssistantQuery('वेबसाइट पर रेटिंग और सुझाव कैसे दें?');
+    assert.equal(rating.topicId, 'feature_rating_feedback');
+    assert.ok(rating.text.includes('संपर्क') && rating.suggestedActions.some((a) => a.action === 'nav_contact'));
+
+    const settings = await processAssistantQuery('सेटिंग्स में क्या-क्या सुविधाएँ हैं?');
+    assert.equal(settings.topicId, 'feature_settings_overview');
+    assert.ok(settings.text.includes('रंग') && settings.text.includes('ऑफ़लाइन'));
+
+    const notif = await processAssistantQuery('notification kaise chalu kare');
+    assert.equal(notif.topicId, 'feature_settings_notifications');
+
+    const backup = await processAssistantQuery('अपनी कॉपी का बैकअप कैसे लें?');
+    assert.equal(backup.topicId, 'feature_self_notes_tools');
+
+    const share = await processAssistantQuery('वेबसाइट दोस्तों को शेयर कैसे करें?');
+    assert.equal(share.topicId, 'feature_settings_share');
+
+    const updates = await processAssistantQuery('ताज़ा सूचना और अपडेट कहाँ दिखते हैं?');
+    assert.equal(updates.topicId, 'feature_daily_updates');
+
+    const hrsHi = formatOfficeHoursHi('Mon–Sat: 5:30 AM – 9:00 PM');
+    assert.ok(hrsHi.includes('सोमवार') && hrsHi.includes('शनिवार') && hrsHi.includes('सुबह 5:30') && hrsHi.includes('रात 9:00'));
+
+    const districts = await processAssistantQuery('बिहार में कितने जिले हैं?');
+    assert.ok(districts.text.includes('38'));
+
+    const table = await processAssistantQuery('7 का पहाड़ा');
+    assert.ok(table.text.includes('7, 14, 21') && table.text.includes('70'));
+
+    const sq = await processAssistantQuery('12 का वर्ग');
+    assert.ok(sq.text.includes('144'));
+
+    const sqrt = await processAssistantQuery('64 का वर्गमूल');
+    assert.ok(sqrt.text.includes('8'));
+
+    const joke = await processAssistantQuery('चुटकुला सुनाओ');
+    assert.equal(joke.kind, 'chitchat');
+
+    const motive = await processAssistantQuery('मोटिवेशन बताओ');
+    assert.equal(motive.kind, 'chitchat');
   });
 });

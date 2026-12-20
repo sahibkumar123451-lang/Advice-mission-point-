@@ -6,6 +6,7 @@ import {
   matchLearnedFact,
   parseSaveCommand,
 } from './assistantMemory';
+import { matchWebsiteFeature } from './chatbotExtras';
 import {
   CLARIFICATION_RESPONSE_EN,
   CLARIFICATION_RESPONSE_HI,
@@ -282,6 +283,19 @@ export async function processAssistantQuery(
       kind: 'save_prompt',
       suggestedActions: [],
       pendingFactToSave: effectiveQuery,
+    };
+  }
+
+  // 8b. Deep understanding of EVERY website feature (Rating, Settings, Notifications, Camera, Offline Storage, Share, Typing Assets, Updates, Profile, Self Notes Backup, Videos, About cards, Assistant guide)
+  const featureHit = matchWebsiteFeature(queryNorm, activeLang);
+  if (featureHit) {
+    return {
+      text: featureHit.text,
+      responseLanguage: activeLang,
+      topicId: featureHit.topicId,
+      kind: 'exact_kb',
+      suggestedActions: featureHit.suggestedActions,
+      followUp: featureHit.followUp,
     };
   }
 

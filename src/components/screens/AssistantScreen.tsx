@@ -103,6 +103,8 @@ const MENU_TOPICS: Array<{
       { label: 'डेवलपर हरिओम कुमार', query: 'हरिओम कुमार कौन है?' },
       { label: 'हरिओम कुमार की पढ़ाई', query: 'हरिओम कुमार क्या पढ़ाई कर रहा है?' },
       { label: 'ऐप कैसे इनस्टॉल करें', query: 'यह ऐप मोबाइल में कैसे इनस्टॉल करें?' },
+      { label: 'रेटिंग और सुझाव कैसे दें', query: 'रेटिंग और फीडबैक कैसे दें?' },
+      { label: 'सेटिंग्स में क्या-क्या सुविधाएँ हैं', query: 'सेटिंग्स में क्या-क्या सुविधाएँ हैं?' },
       { label: 'रंग और प्रोफाइल कैसे बदलें', query: 'थीम और प्रोफाइल कैसे बदलें?' },
     ],
   },
@@ -500,7 +502,10 @@ export function AssistantScreen({
   const speechReady = isSpeechSupported();
 
   return (
-    <div className="min-h-dvh h-dvh flex flex-col bg-[var(--acc-bg)] text-[var(--acc-text)] selection:bg-[#38BDF8]/25 overflow-hidden">
+    <div
+      onPointerDown={() => primeSpeechEngine()}
+      className="min-h-dvh h-dvh flex flex-col bg-[var(--acc-bg)] text-[var(--acc-text)] selection:bg-[#38BDF8]/25 overflow-hidden"
+    >
       {/* Minimal Top Bar */}
       <header className="shrink-0 h-14 px-3 sm:px-5 border-b border-[var(--acc-border)] bg-[var(--acc-bg)]/95 backdrop-blur-md flex items-center justify-between gap-2 z-20">
         <div className="flex items-center gap-1.5 min-w-0">
