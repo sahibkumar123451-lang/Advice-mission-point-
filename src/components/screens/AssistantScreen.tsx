@@ -7,7 +7,13 @@ import {
   Copy,
   MapPin,
   Menu,
+  MessageSquare,
+  Mic,
+  MicOff,
+  MoreVertical,
   Phone,
+  Settings,
+  ShieldCheck,
   Sparkles,
   SquarePen,
   Trash2,
@@ -26,6 +32,12 @@ import {
   type AssistantLang,
   type SpeakErrorCode,
 } from '../../utils/assistantVoice';
+import {
+  isSpeechInputSupported,
+  startSpeechInput,
+  stopSpeechInput,
+  type MicErrorCode,
+} from '../../utils/assistantSpeechInput';
 import { processAssistantQuery } from '../../utils/aiAssistantSemantic';
 import {
   addLocalLearnedFact,
@@ -36,9 +48,27 @@ import {
   type LearnedFact,
 } from '../../utils/assistantMemory';
 import {
+  loadAiKnowledgeBaseFromCloud,
   loadAssistantLearnedFactsFromCloud,
   saveAssistantLearnedFactToCloud,
 } from '../../utils/firebaseClient';
+import {
+  loadCachedAiKnowledge,
+  mergeKnowledgeLists,
+  saveCachedAiKnowledgeBulk,
+  type CloudAiKnowledgeItem,
+} from '../../utils/aiKnowledgeStore';
+import {
+  createEmptySession,
+  deleteSessionFromList,
+  deriveSessionTitle,
+  loadActiveSessionId,
+  loadChatSessions,
+  saveActiveSessionId,
+  upsertSessionInList,
+  type AssistantChatSession,
+} from '../../utils/assistantSessions';
+import { AiTrainingModePanel } from '../assistant/AiTrainingModePanel';
 import type {
   AssistantContext,
   ChatbotActionType,
@@ -61,9 +91,10 @@ interface AssistantScreenProps {
   onNavigate: (screen: AppScreen) => void;
   onBack: () => void;
   onOpenProfileModal?: () => void;
+  adminProofHash?: string | null;
+  onAdminSessionChange?: (unlocked: boolean, proofHash?: string | null) => void;
 }
 
-const CHAT_STORAGE_KEY = 'acc_assistant_history_v2';
 const LANG_STORAGE_KEY = 'acc_assistant_lang_v2';
 const AUTOSPEAK_STORAGE_KEY = 'acc_assistant_autospeak_v1';
 
@@ -110,18 +141,6 @@ const MENU_TOPICS: Array<{
   },
 ];
 
-function loadSavedMessages(): AssistantMessage[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
 function loadSavedResponseLang(): AssistantLang {
   if (typeof window === 'undefined') return 'hi';
   try {
@@ -140,28 +159,137 @@ function loadSavedAutoSpeak(): boolean {
   }
 }
 
+function getInitialSessionState(): {
+  sessions: AssistantChatSession[];
+  activeSession: AssistantChatSession;
+} {
+  const savedSessions = loadChatSessions();
+  const savedActiveId = loadActiveSessionId();
+  const matched = savedActiveId ? savedSessions.find((s) => s.id === savedActiveId) : undefined;
+  const fallbackLang = loadSavedResponseLang();
+  const activeSession = matched
+    ? {
+        ...matched,
+        context: matched.context
+          ? { ...matched.context, responseLanguage: matched.responseLang || fallbackLang }
+          : { responseLanguage: matched.responseLang || fallbackLang },
+      }
+    : createEmptySession(fallbackLang);
+  return { sessions: savedSessions, activeSession };
+}
+
+function formatSessionDate(iso: string, lang: AssistantLang): string {
+  try {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return '';
+    return dt.toLocaleDateString(lang === 'en' ? 'en-IN' : 'hi-IN', {
+      day: 'numeric',
+      month: 'short',
+    });
+  } catch {
+    return '';
+  }
+}
+
 export function AssistantScreen({
   siteData,
   onNavigate,
   onBack,
   onOpenProfileModal,
+  adminProofHash = null,
+  onAdminSessionChange,
 }: AssistantScreenProps) {
-  const [messages, setMessages] = useState<AssistantMessage[]>(() => loadSavedMessages());
-  const [responseLang, setResponseLang] = useState<AssistantLang>(() => loadSavedResponseLang());
+  const initialRef = useRef<{
+    sessions: AssistantChatSession[];
+    activeSession: AssistantChatSession;
+  } | null>(null);
+  if (!initialRef.current) {
+    initialRef.current = getInitialSessionState();
+  }
+
+  const [sessions, setSessions] = useState<AssistantChatSession[]>(
+    () => initialRef.current!.sessions,
+  );
+  const [activeSessionId, setActiveSessionId] = useState<string>(
+    () => initialRef.current!.activeSession.id,
+  );
+  const [messages, setMessages] = useState<AssistantMessage[]>(
+    () => initialRef.current!.activeSession.messages,
+  );
+  const [responseLang, setResponseLang] = useState<AssistantLang>(
+    () => initialRef.current!.activeSession.responseLang || loadSavedResponseLang(),
+  );
   const [autoSpeak, setAutoSpeak] = useState<boolean>(() => loadSavedAutoSpeak());
   const [inputQuery, setInputQuery] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [trainingModeOpen, setTrainingModeOpen] = useState(false);
+  const [localAdminProofHash, setLocalAdminProofHash] = useState<string | null>(adminProofHash);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [isListening, setIsListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [learnedFacts, setLearnedFacts] = useState<LearnedFact[]>(() => loadLocalLearnedFacts());
+  const [knowledgeBase, setKnowledgeBase] = useState<CloudAiKnowledgeItem[]>([]);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+  const micBaseTextRef = useRef<string>('');
   const contextRef = useRef<AssistantContext>({
-    responseLanguage: responseLang,
+    ...(initialRef.current!.activeSession.context || {}),
+    responseLanguage: initialRef.current!.activeSession.responseLang || loadSavedResponseLang(),
   });
+  const activeSessionCreatedAtRef = useRef<string>(
+    initialRef.current!.activeSession.createdAt,
+  );
+
+  // Sync admin proof hash from parent app when unlocked in Settings/AdminPanel
+  useEffect(() => {
+    if (adminProofHash) {
+      setLocalAdminProofHash(adminProofHash);
+    } else {
+      setLocalAdminProofHash(null);
+    }
+  }, [adminProofHash]);
+
+  const effectiveAdminProofHash = localAdminProofHash || adminProofHash || null;
+
+  const showNotice = useCallback((text: string, durationMs = 4500) => {
+    if (noticeTimerRef.current) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    setVoiceNotice(text);
+    if (text) {
+      noticeTimerRef.current = window.setTimeout(() => {
+        setVoiceNotice('');
+        noticeTimerRef.current = null;
+      }, durationMs);
+    }
+  }, []);
+
+  // Load permanent AI Knowledge Base (IndexedDB instant cache + Firestore sync)
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const cached = await loadCachedAiKnowledge();
+      if (active && cached.length > 0) {
+        setKnowledgeBase(cached);
+      }
+      const cloud = await loadAiKnowledgeBaseFromCloud(600);
+      if (!active || cloud.length === 0) return;
+      const merged = mergeKnowledgeLists(cloud, cached);
+      setKnowledgeBase(merged);
+      void saveCachedAiKnowledgeBulk(merged);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Load shared learned facts from Firestore once on mount (gracefully keeps local facts offline)
   useEffect(() => {
@@ -179,7 +307,19 @@ export function AssistantScreen({
     };
   }, []);
 
-  // Keep context ref synchronized
+  // Close Three-Dot dropdown on outside click
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [moreMenuOpen]);
+
+  // Keep context ref & language preference synchronized
   useEffect(() => {
     contextRef.current.responseLanguage = responseLang;
     try {
@@ -189,29 +329,42 @@ export function AssistantScreen({
     }
   }, [responseLang]);
 
-  // Persist messages locally
+  // Persist active session id and upsert non-empty active session with isolated context
   useEffect(() => {
-    try {
-      if (messages.length > 0) {
-        localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-40)));
-      } else {
-        localStorage.removeItem(CHAT_STORAGE_KEY);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, [messages]);
+    saveActiveSessionId(activeSessionId);
+    if (messages.length === 0) return;
+    const updatedSession: AssistantChatSession = {
+      id: activeSessionId,
+      title: deriveSessionTitle(messages, responseLang),
+      createdAt: activeSessionCreatedAtRef.current,
+      updatedAt: messages[messages.length - 1]?.createdAt || new Date().toISOString(),
+      responseLang,
+      messages,
+      context: {
+        responseLanguage: responseLang,
+        lastTopicId: contextRef.current.lastTopicId,
+        lastFollowUpTopicId: contextRef.current.lastFollowUpTopicId,
+        lastFollowUpQuestion: contextRef.current.lastFollowUpQuestion,
+        pendingFactToSave: contextRef.current.pendingFactToSave,
+      },
+    };
+    setSessions((prev) => upsertSessionInList(prev, updatedSession));
+  }, [activeSessionId, messages, responseLang]);
 
   // Smooth auto-scroll on new messages or typing state
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, isGenerating]);
 
-  // Preload browser speech voices & persist auto-speak toggle
+  // Preload browser speech voices & stop TTS/Mic cleanly on unmount
   useEffect(() => {
     primeSpeechEngine();
     return () => {
       stopAssistantSpeech();
+      stopSpeechInput();
+      if (noticeTimerRef.current) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
     };
   }, []);
 
@@ -226,40 +379,120 @@ export function AssistantScreen({
   const showVoiceErrorNotice = useCallback(
     (code: SpeakErrorCode, lang: AssistantLang) => {
       if (code === 'unsupported') {
-        setVoiceNotice(
+        showNotice(
           lang === 'en'
             ? 'Voice playback is not supported in this browser.'
             : 'इस ब्राउज़र में बोलकर सुनाने की सुविधा उपलब्ध नहीं है।',
         );
       } else if (code === 'no-voice') {
-        setVoiceNotice(
+        showNotice(
           lang === 'en'
             ? 'No matching voice is installed on this device.'
             : 'इस फ़ोन/ब्राउज़र में हिंदी आवाज़ उपलब्ध नहीं है।',
         );
       } else if (code === 'blocked') {
-        setVoiceNotice(
+        showNotice(
           lang === 'en'
             ? 'Tap "Listen" to hear this answer.'
             : 'आवाज़ सुनने के लिए उत्तर के नीचे "सुनें" बटन दबाएँ।',
         );
       } else {
-        setVoiceNotice(
+        showNotice(
           lang === 'en'
             ? 'Voice could not play on this device right now.'
             : 'अभी इस फ़ोन में आवाज़ नहीं चल सकी, कृपया "सुनें" दबाकर प्रयास करें।',
         );
       }
-      window.setTimeout(() => {
-        setVoiceNotice((prev) => (prev ? '' : prev));
-      }, 4500);
     },
-    [],
+    [showNotice],
   );
+
+  const showMicErrorNotice = useCallback(
+    (code: MicErrorCode, lang: AssistantLang) => {
+      if (code === 'unsupported') {
+        showNotice(
+          lang === 'en'
+            ? 'Voice typing is not supported on this browser.'
+            : 'इस ब्राउज़र में माइक से बोलकर लिखने की सुविधा उपलब्ध नहीं है।',
+        );
+      } else if (code === 'permission-denied') {
+        showNotice(
+          lang === 'en'
+            ? 'Microphone permission denied. Please allow mic access in browser settings.'
+            : 'माइक्रोफ़ोन की अनुमति बंद है। कृपया ब्राउज़र सेटिंग्स में माइक चालू करें।',
+        );
+      } else if (code === 'no-speech') {
+        showNotice(
+          lang === 'en'
+            ? 'No voice detected. Please tap the mic and speak clearly.'
+            : 'कोई आवाज़ सुनाई नहीं दी। माइक दबाकर थोड़ा स्पष्ट बोलें।',
+        );
+      } else if (code === 'network') {
+        showNotice(
+          lang === 'en'
+            ? 'Network error during voice input. Please check your connection.'
+            : 'नेटवर्क की दिक्कत से आवाज़ लिख नहीं पाई। कृपया इंटरनेट जाँचें।',
+        );
+      } else {
+        showNotice(
+          lang === 'en'
+            ? 'Could not capture voice right now. Please try typing.'
+            : 'अभी माइक काम नहीं कर सका। कृपया दोबारा प्रयास करें या लिखकर पूछें।',
+        );
+      }
+    },
+    [showNotice],
+  );
+
+  const handleStopMic = useCallback(() => {
+    stopSpeechInput();
+    setIsListening(false);
+  }, []);
+
+  const handleMicToggle = useCallback(() => {
+    if (isListening) {
+      handleStopMic();
+      return;
+    }
+
+    if (!isSpeechInputSupported()) {
+      showMicErrorNotice('unsupported', responseLang);
+      return;
+    }
+
+    // Stop any assistant playback first so microphone doesn't record speaker output
+    stopAssistantSpeech();
+    setSpeakingId(null);
+    showNotice('');
+
+    micBaseTextRef.current = inputQuery.trim();
+    const started = startSpeechInput(responseLang, {
+      onStart: () => {
+        setIsListening(true);
+      },
+      onTranscript: (transcript) => {
+        const base = micBaseTextRef.current;
+        const merged = base ? `${base} ${transcript}` : transcript;
+        setInputQuery(merged);
+      },
+      onEnd: () => {
+        setIsListening(false);
+        textareaRef.current?.focus();
+      },
+      onError: (code) => {
+        setIsListening(false);
+        showMicErrorNotice(code, responseLang);
+      },
+    });
+
+    if (!started) {
+      setIsListening(false);
+    }
+  }, [handleStopMic, inputQuery, isListening, responseLang, showMicErrorNotice, showNotice]);
 
   const startSpeakingMessage = useCallback(
     (msg: Pick<AssistantMessage, 'id' | 'text' | 'lang'>) => {
-      setVoiceNotice('');
+      showNotice('');
       setSpeakingId(msg.id);
       const started = speakAssistantText(msg.text, msg.lang, {
         onStart: () => setSpeakingId(msg.id),
@@ -273,7 +506,7 @@ export function AssistantScreen({
         setSpeakingId((cur) => (cur === msg.id ? null : cur));
       }
     },
-    [showVoiceErrorNotice],
+    [showNotice, showVoiceErrorNotice],
   );
 
   // Auto-resize textarea cleanly
@@ -291,6 +524,7 @@ export function AssistantScreen({
   const handleActionClick = useCallback(
     (actionType: ChatbotActionType) => {
       stopAssistantSpeech();
+      handleStopMic();
       setSpeakingId(null);
       switch (actionType) {
         case 'nav_home':
@@ -327,7 +561,8 @@ export function AssistantScreen({
           const wa = siteData.socialLinks.whatsapp || siteData.coaching.phone || '';
           if (wa) {
             const digits = wa.replace(/[^0-9]/g, '');
-            const finalNum = digits.startsWith('91') && digits.length > 10 ? digits : `91${digits.slice(-10)}`;
+            const finalNum =
+              digits.startsWith('91') && digits.length > 10 ? digits : `91${digits.slice(-10)}`;
             window.open(
               `https://wa.me/${finalNum}?text=${encodeURIComponent('नमस्ते सुरेंद्र सर, मुझे Advice Coaching Classes के बारे में जानकारी चाहिए।')}`,
               '_blank',
@@ -349,7 +584,7 @@ export function AssistantScreen({
           break;
       }
     },
-    [onNavigate, onOpenProfileModal, siteData],
+    [handleStopMic, onNavigate, onOpenProfileModal, siteData],
   );
 
   const sendMessage = useCallback(
@@ -360,10 +595,13 @@ export function AssistantScreen({
       // Unlock speech engine right inside the user gesture (click / Enter)
       primeSpeechEngine();
       stopAssistantSpeech();
+      handleStopMic();
       setSpeakingId(null);
-      setVoiceNotice('');
+      showNotice('');
       setMenuOpen(false);
+      setMoreMenuOpen(false);
       setInputQuery('');
+      micBaseTextRef.current = '';
 
       const userMessage: AssistantMessage = {
         id: `u-${Date.now()}`,
@@ -373,20 +611,31 @@ export function AssistantScreen({
         createdAt: new Date().toISOString(),
       };
 
+      const targetSessionId = activeSessionId;
+      const isolatedRecentTurns = messages
+        .slice(-6)
+        .map((m) => ({ role: m.role, text: m.text }));
+
       setMessages((prev) => [...prev, userMessage]);
       setIsGenerating(true);
 
       try {
         const result = await processAssistantQuery(query, {
           siteData,
+          knowledgeBase,
           context: {
             ...contextRef.current,
             responseLanguage: responseLang,
             learnedFacts,
-            recentTurns: messages.slice(-6).map((m) => ({ role: m.role, text: m.text })),
+            recentTurns: isolatedRecentTurns,
           },
           enableSemanticModel: true,
         });
+
+        // Ignore response if user switched chats while generating
+        if (targetSessionId !== activeSessionId) {
+          return;
+        }
 
         if (result.responseLanguage !== responseLang) {
           setResponseLang(result.responseLanguage);
@@ -404,9 +653,10 @@ export function AssistantScreen({
           lastTopicId: result.topicId || contextRef.current.lastTopicId,
           lastFollowUpTopicId: result.followUp?.topicId,
           lastFollowUpQuestion: result.followUp?.question,
-          pendingFactToSave: result.kind === 'save_confirmed'
-            ? undefined
-            : result.pendingFactToSave ?? contextRef.current.pendingFactToSave,
+          pendingFactToSave:
+            result.kind === 'save_confirmed'
+              ? undefined
+              : result.pendingFactToSave ?? contextRef.current.pendingFactToSave,
         };
 
         const assistantMessage: AssistantMessage = {
@@ -428,6 +678,7 @@ export function AssistantScreen({
           startSpeakingMessage(assistantMessage);
         }
       } catch {
+        if (targetSessionId !== activeSessionId) return;
         const fallbackText =
           responseLang === 'en'
             ? 'Sorry, I could not process that right now. Please try again.'
@@ -450,10 +701,27 @@ export function AssistantScreen({
         }, 60);
       }
     },
-    [autoSpeak, isGenerating, learnedFacts, messages, responseLang, siteData, startSpeakingMessage],
+    [
+      activeSessionId,
+      autoSpeak,
+      handleStopMic,
+      isGenerating,
+      knowledgeBase,
+      learnedFacts,
+      messages,
+      responseLang,
+      showNotice,
+      siteData,
+      startSpeakingMessage,
+    ],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Escape' && isListening) {
+      e.preventDefault();
+      handleStopMic();
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void sendMessage(inputQuery);
@@ -467,11 +735,12 @@ export function AssistantScreen({
         setSpeakingId(null);
         return;
       }
+      handleStopMic();
       // Call synchronously inside click handler to keep mobile user gesture active
       primeSpeechEngine();
       startSpeakingMessage(msg);
     },
-    [speakingId, startSpeakingMessage],
+    [handleStopMic, speakingId, startSpeakingMessage],
   );
 
   const handleCopy = useCallback((id: string, text: string) => {
@@ -482,24 +751,126 @@ export function AssistantScreen({
     });
   }, []);
 
+  // Save current non-empty chat to history and start a completely fresh isolated chat session
   const handleNewChat = useCallback(() => {
     stopAssistantSpeech();
+    handleStopMic();
     setSpeakingId(null);
+    showNotice('');
+
+    if (messages.length > 0) {
+      const snapshot: AssistantChatSession = {
+        id: activeSessionId,
+        title: deriveSessionTitle(messages, responseLang),
+        createdAt: activeSessionCreatedAtRef.current,
+        updatedAt: messages[messages.length - 1]?.createdAt || new Date().toISOString(),
+        responseLang,
+        messages,
+        context: {
+          responseLanguage: responseLang,
+          lastTopicId: contextRef.current.lastTopicId,
+          lastFollowUpTopicId: contextRef.current.lastFollowUpTopicId,
+          lastFollowUpQuestion: contextRef.current.lastFollowUpQuestion,
+          pendingFactToSave: contextRef.current.pendingFactToSave,
+        },
+      };
+      setSessions((prev) => upsertSessionInList(prev, snapshot));
+    }
+
+    const fresh = createEmptySession(responseLang);
+    activeSessionCreatedAtRef.current = fresh.createdAt;
+    contextRef.current = { responseLanguage: responseLang };
+    setActiveSessionId(fresh.id);
+    saveActiveSessionId(fresh.id);
     setMessages([]);
     setInputQuery('');
+    micBaseTextRef.current = '';
     setMenuOpen(false);
-    contextRef.current = {
-      responseLanguage: responseLang,
-    };
-  }, [responseLang]);
+    setMoreMenuOpen(false);
+  }, [activeSessionId, handleStopMic, messages, responseLang, showNotice]);
+
+  // Reopen an old saved chat session with its own isolated context
+  const handleOpenSession = useCallback(
+    (session: AssistantChatSession) => {
+      stopAssistantSpeech();
+      handleStopMic();
+      setSpeakingId(null);
+      showNotice('');
+
+      const nextLang: AssistantLang = session.responseLang === 'en' ? 'en' : 'hi';
+      activeSessionCreatedAtRef.current = session.createdAt;
+      contextRef.current = {
+        ...(session.context || {}),
+        responseLanguage: nextLang,
+      };
+      setActiveSessionId(session.id);
+      saveActiveSessionId(session.id);
+      setResponseLang(nextLang);
+      setMessages(session.messages);
+      setInputQuery('');
+      micBaseTextRef.current = '';
+      setMenuOpen(false);
+    },
+    [handleStopMic, showNotice],
+  );
+
+  const handleDeleteSession = useCallback(
+    (sessionId: string) => {
+      setSessions((prev) => deleteSessionFromList(prev, sessionId));
+      if (sessionId === activeSessionId) {
+        const fresh = createEmptySession(responseLang);
+        activeSessionCreatedAtRef.current = fresh.createdAt;
+        contextRef.current = { responseLanguage: responseLang };
+        setActiveSessionId(fresh.id);
+        saveActiveSessionId(fresh.id);
+        setMessages([]);
+        setInputQuery('');
+      }
+    },
+    [activeSessionId, responseLang],
+  );
 
   const handleLanguageSwitch = useCallback((nextLang: AssistantLang) => {
     setResponseLang(nextLang);
     contextRef.current.responseLanguage = nextLang;
   }, []);
 
+  const handleOpenTrainingMode = useCallback(() => {
+    stopAssistantSpeech();
+    handleStopMic();
+    setSpeakingId(null);
+    setMoreMenuOpen(false);
+    setSettingsModalOpen(false);
+    setTrainingModeOpen(true);
+  }, [handleStopMic]);
+
+  const handleAdminAuthenticated = useCallback(
+    (proofHash: string) => {
+      setLocalAdminProofHash(proofHash);
+      onAdminSessionChange?.(true, proofHash);
+    },
+    [onAdminSessionChange],
+  );
+
   const latestAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
   const speechReady = isSpeechSupported();
+  const micReady = isSpeechInputSupported();
+  const isHindi = responseLang !== 'en';
+
+  if (trainingModeOpen) {
+    return (
+      <AiTrainingModePanel
+        isHindi={isHindi}
+        siteData={siteData}
+        adminProofHash={effectiveAdminProofHash}
+        knowledgeBase={knowledgeBase}
+        learnedFacts={learnedFacts}
+        onKnowledgeChange={setKnowledgeBase}
+        onAdminAuthenticated={handleAdminAuthenticated}
+        onExit={() => setTrainingModeOpen(false)}
+      />
+    );
+  }
 
   return (
     <div
@@ -513,9 +884,10 @@ export function AssistantScreen({
             type="button"
             onClick={() => {
               stopAssistantSpeech();
+              handleStopMic();
               onBack();
             }}
-            aria-label="वापस जाएं"
+            aria-label={isHindi ? 'वापस जाएं' : 'Go back'}
             className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-muted)] hover:text-[var(--acc-text)] hover:bg-[var(--acc-secondary)]/70 transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-5 h-5" />
@@ -524,8 +896,8 @@ export function AssistantScreen({
           <button
             type="button"
             onClick={() => setMenuOpen(true)}
-            aria-label="विषय मेनू खोलें"
-            title="विषय मेनू"
+            aria-label={isHindi ? 'मेनू और चैट इतिहास खोलें' : 'Open menu and chat history'}
+            title={isHindi ? 'मेनू और इतिहास' : 'Menu & History'}
             className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-muted)] hover:text-[var(--acc-text)] hover:bg-[var(--acc-secondary)]/70 transition-colors cursor-pointer shrink-0"
           >
             <Menu className="w-5 h-5" />
@@ -554,30 +926,200 @@ export function AssistantScreen({
               }}
               aria-pressed={autoSpeak}
               aria-label={autoSpeak ? 'ऑटो बोलना बंद करें' : 'ऑटो बोलना चालू करें'}
-              title={autoSpeak ? 'आवाज़ चालू (बंद करने के लिए टैप करें)' : 'आवाज़ बंद (चालू करने के लिए टैप करें)'}
+              title={
+                autoSpeak
+                  ? isHindi
+                    ? 'आवाज़ चालू (बंद करने के लिए टैप करें)'
+                    : 'Auto-speak on'
+                  : isHindi
+                    ? 'आवाज़ बंद (चालू करने के लिए टैप करें)'
+                    : 'Auto-speak off'
+              }
               className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                 autoSpeak
                   ? 'text-sky-300 bg-sky-500/15 hover:bg-sky-500/25'
                   : 'text-[var(--acc-muted)] hover:text-[var(--acc-text)] hover:bg-[var(--acc-secondary)]/70'
               }`}
             >
-              {autoSpeak ? <Volume2 className="w-[18px] h-[18px]" /> : <VolumeX className="w-[18px] h-[18px]" />}
+              {autoSpeak ? (
+                <Volume2 className="w-[18px] h-[18px]" />
+              ) : (
+                <VolumeX className="w-[18px] h-[18px]" />
+              )}
             </button>
           )}
 
           <button
             type="button"
             onClick={handleNewChat}
-            aria-label="नई बातचीत"
-            title="नई बातचीत"
+            aria-label={isHindi ? 'नई बातचीत' : 'New chat'}
+            title={isHindi ? 'नई बातचीत' : 'New chat'}
             className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-muted)] hover:text-[var(--acc-text)] hover:bg-[var(--acc-secondary)]/70 transition-colors cursor-pointer shrink-0"
           >
             <SquarePen className="w-[18px] h-[18px]" />
           </button>
+
+          {/* Three-Dot Menu -> Settings -> AI Training Mode */}
+          <div className="relative" ref={moreMenuRef}>
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((prev) => !prev)}
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
+              aria-label={isHindi ? 'अधिक विकल्प' : 'More options'}
+              title={isHindi ? 'अधिक विकल्प' : 'More options'}
+              className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-muted)] hover:text-[var(--acc-text)] hover:bg-[var(--acc-secondary)]/70 transition-colors cursor-pointer shrink-0"
+            >
+              <MoreVertical className="w-[18px] h-[18px]" />
+            </button>
+
+            {moreMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-1.5 w-48 rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] shadow-2xl p-1.5 z-40"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setSettingsModalOpen(true);
+                  }}
+                  className="w-full h-10 px-3 rounded-xl flex items-center gap-2.5 text-sm text-[var(--acc-text)] hover:bg-[var(--acc-secondary)]/80 transition-colors cursor-pointer"
+                >
+                  <Settings className="w-4 h-4 text-sky-300" />
+                  <span>{isHindi ? 'सेटिंग्स' : 'Settings'}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* Slide-out Compact 3-Line Menu Drawer */}
+      {/* Compact Settings Dialog (includes protected AI Training Mode) */}
+      {settingsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setSettingsModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={isHindi ? 'सहायक सेटिंग्स' : 'Assistant Settings'}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between px-4 h-14 border-b border-[var(--acc-border)]">
+              <div className="flex items-center gap-2">
+                <Settings className="w-4 h-4 text-sky-300" />
+                <h2 className="font-display text-sm font-semibold text-[var(--acc-text)]">
+                  {isHindi ? 'सेटिंग्स' : 'Settings'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettingsModalOpen(false)}
+                aria-label={isHindi ? 'बंद करें' : 'Close'}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--acc-muted)] hover:bg-[var(--acc-secondary)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-4">
+              {/* Language Switch */}
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-[var(--acc-muted)]">
+                  {isHindi ? 'उत्तर की भाषा' : 'Response Language'}
+                </p>
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)]">
+                  <button
+                    type="button"
+                    onClick={() => handleLanguageSwitch('hi')}
+                    className={`h-9 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                      responseLang === 'hi'
+                        ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35'
+                        : 'text-[var(--acc-muted)] hover:text-[var(--acc-text)]'
+                    }`}
+                  >
+                    हिंदी
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLanguageSwitch('en')}
+                    className={`h-9 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                      responseLang === 'en'
+                        ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/35'
+                        : 'text-[var(--acc-muted)] hover:text-[var(--acc-text)]'
+                    }`}
+                  >
+                    English
+                  </button>
+                </div>
+              </div>
+
+              {/* Auto-Speak Toggle */}
+              {speechReady && (
+                <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] px-3.5 py-3">
+                  <div>
+                    <p className="text-xs font-medium text-[var(--acc-text)]">
+                      {isHindi ? 'उत्तर अपने आप बोलें' : 'Auto-speak replies'}
+                    </p>
+                    <p className="text-[11px] text-[var(--acc-muted)]">
+                      {isHindi
+                        ? 'जवाब दिखते ही आवाज़ में सुनाया जाएगा'
+                        : 'Read answers aloud automatically'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (autoSpeak) {
+                        stopAssistantSpeech();
+                        setSpeakingId(null);
+                      }
+                      setAutoSpeak((prev) => !prev);
+                    }}
+                    aria-pressed={autoSpeak}
+                    className={`px-3 h-8 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 ${
+                      autoSpeak
+                        ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                        : 'bg-[var(--acc-secondary)] text-[var(--acc-muted)] border border-[var(--acc-border)]'
+                    }`}
+                  >
+                    {autoSpeak ? (isHindi ? 'चालू' : 'On') : isHindi ? 'बंद' : 'Off'}
+                  </button>
+                </div>
+              )}
+
+              {/* Protected AI Training Mode Entry */}
+              <div className="pt-2 border-t border-[var(--acc-border)]">
+                <button
+                  type="button"
+                  onClick={handleOpenTrainingMode}
+                  className="w-full rounded-xl border border-indigo-400/35 bg-indigo-500/12 hover:bg-indigo-500/20 px-3.5 py-3 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                >
+                  <span className="w-9 h-9 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-sky-300 shrink-0">
+                    <ShieldCheck className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-[var(--acc-text)]">
+                      {isHindi ? 'AI प्रशिक्षण मोड' : 'AI Training Mode'}
+                    </p>
+                    <p className="text-[11px] text-[var(--acc-muted)] truncate">
+                      {isHindi
+                        ? 'एडमिन कोड से सुरक्षित · PDF, JSON, CSV ज्ञान जोड़ें'
+                        : 'Admin protected · Manage permanent AI knowledge'}
+                    </p>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Slide-out Compact 3-Line Menu Drawer with Chat History */}
       {menuOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex"
@@ -588,16 +1130,16 @@ export function AssistantScreen({
             aria-modal="true"
             aria-label="Advice Assistant Menu"
             onClick={(e) => e.stopPropagation()}
-            className="w-[82vw] max-w-xs h-full bg-[var(--acc-card)] border-r border-[var(--acc-border)] flex flex-col justify-between shadow-2xl"
+            className="w-[84vw] max-w-xs h-full bg-[var(--acc-card)] border-r border-[var(--acc-border)] flex flex-col justify-between shadow-2xl"
           >
             <div className="flex items-center justify-between px-4 h-14 border-b border-[var(--acc-border)] shrink-0">
               <span className="font-display text-sm font-semibold text-[var(--acc-text)]">
-                सहायता विषय
+                {isHindi ? 'चैट और विषय' : 'Chats & Topics'}
               </span>
               <button
                 type="button"
                 onClick={() => setMenuOpen(false)}
-                aria-label="मेनू बंद करें"
+                aria-label={isHindi ? 'मेनू बंद करें' : 'Close menu'}
                 className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-muted)] hover:bg-[var(--acc-secondary)] cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -605,10 +1147,68 @@ export function AssistantScreen({
             </div>
 
             <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+              {/* New Chat Button inside Drawer */}
+              <button
+                type="button"
+                onClick={handleNewChat}
+                className="w-full h-10 px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <SquarePen className="w-3.5 h-3.5" />
+                <span>{isHindi ? 'नई बातचीत शुरू करें' : 'New Chat'}</span>
+              </button>
+
+              {/* Chat History (Isolated Sessions) */}
+              {sessions.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="px-2 text-[11px] font-medium text-[var(--acc-muted)] uppercase tracking-wider">
+                    {isHindi ? `चैट इतिहास (${sessions.length})` : `Chat History (${sessions.length})`}
+                  </p>
+                  <div className="space-y-1">
+                    {sessions.map((sess) => {
+                      const isActive = sess.id === activeSessionId;
+                      return (
+                        <div
+                          key={sess.id}
+                          className={`group flex items-center gap-1 rounded-xl border transition-colors ${
+                            isActive
+                              ? 'bg-indigo-500/15 border-indigo-400/35'
+                              : 'border-transparent hover:bg-[var(--acc-secondary)]/65'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleOpenSession(sess)}
+                            className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-2 text-left cursor-pointer"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5 text-[var(--acc-muted)] shrink-0" />
+                            <span className="flex-1 min-w-0">
+                              <span className="block text-xs font-medium text-[var(--acc-text)] truncate">
+                                {sess.title}
+                              </span>
+                              <span className="block text-[10px] text-[var(--acc-muted)]">
+                                {formatSessionDate(sess.updatedAt, responseLang)}
+                              </span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSession(sess.id)}
+                            aria-label={isHindi ? 'यह बातचीत हटाएँ' : 'Delete chat'}
+                            className="w-7 h-7 mr-1 rounded-lg flex items-center justify-center text-[var(--acc-muted)] hover:text-rose-400 hover:bg-rose-500/10 shrink-0 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Language Switch */}
-              <div className="px-1 space-y-2">
+              <div className="px-1 space-y-2 pt-2 border-t border-[var(--acc-border)]">
                 <p className="text-[11px] font-medium text-[var(--acc-muted)] uppercase tracking-wider">
-                  उत्तर की भाषा
+                  {isHindi ? 'उत्तर की भाषा' : 'Response Language'}
                 </p>
                 <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)]">
                   <button
@@ -658,10 +1258,22 @@ export function AssistantScreen({
               {/* Learned Facts Memory Viewer */}
               <div className="space-y-2 pt-2 border-t border-[var(--acc-border)]">
                 <p className="px-2 text-[11px] font-medium text-[var(--acc-muted)] uppercase tracking-wider">
-                  याद की गई बातें ({learnedFacts.length})
+                  {isHindi
+                    ? `याद की गई बातें (${learnedFacts.length})`
+                    : `Saved Facts (${learnedFacts.length})`}
                 </p>
                 <p className="px-2 text-[11px] text-[var(--acc-muted)] leading-relaxed">
-                  कोई जानकारी लिखने के बाद <span className="text-sky-300 font-medium">advice.ai.save</span> लिखें—मैं उसे याद रखूँगा।
+                  {isHindi ? (
+                    <>
+                      कोई जानकारी लिखने के बाद{' '}
+                      <span className="text-sky-300 font-medium">advice.ai.save</span> लिखें—मैं उसे याद रखूँगा।
+                    </>
+                  ) : (
+                    <>
+                      After sharing a fact, write{' '}
+                      <span className="text-sky-300 font-medium">advice.ai.save</span> to save it.
+                    </>
+                  )}
                 </p>
                 {learnedFacts.length > 0 && (
                   <div className="space-y-1.5 px-1">
@@ -674,7 +1286,11 @@ export function AssistantScreen({
                         <button
                           type="button"
                           onClick={() => setLearnedFacts(removeLocalLearnedFact(fact.id))}
-                          aria-label="इस जानकारी को इस फ़ोन से हटाएँ"
+                          aria-label={
+                            isHindi
+                              ? 'इस जानकारी को इस फ़ोन से हटाएँ'
+                              : 'Remove this fact from this device'
+                          }
                           className="text-[var(--acc-muted)] hover:text-rose-400 p-0.5 cursor-pointer shrink-0"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -692,8 +1308,8 @@ export function AssistantScreen({
                 onClick={handleNewChat}
                 className="w-full h-10 rounded-xl flex items-center justify-center gap-2 text-xs font-medium text-[var(--acc-muted)] hover:text-[var(--acc-text)] hover:bg-[var(--acc-secondary)]/70 border border-[var(--acc-border)] transition-colors cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>बातचीत साफ़ करें</span>
+                <SquarePen className="w-3.5 h-3.5" />
+                <span>{isHindi ? 'नई बातचीत' : 'New Chat'}</span>
               </button>
             </div>
           </aside>
@@ -714,7 +1330,7 @@ export function AssistantScreen({
                 <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-balance bg-gradient-to-r from-sky-200 via-indigo-200 to-purple-200 bg-clip-text text-transparent">
                   {responseLang === 'en'
                     ? 'Hello, how can I help you?'
-                    : 'नमस्ते जी, मैं आपकी क्या मदद करूँ?'}
+                    : 'नमस्ते, मैं आपकी क्या मदद करूँ?'}
                 </h1>
 
                 <p className="text-sm text-[var(--acc-muted)] leading-relaxed">
@@ -793,18 +1409,20 @@ export function AssistantScreen({
                         <button
                           type="button"
                           onClick={() => handleCopy(msg.id, msg.text)}
-                          aria-label="कॉपी करें"
+                          aria-label={isHindi ? 'कॉपी करें' : 'Copy'}
                           className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs text-[var(--acc-muted)] hover:text-[var(--acc-text)] hover:bg-[var(--acc-secondary)]/70 transition-colors cursor-pointer"
                         >
                           {isCopied ? (
                             <>
                               <Check className="w-3.5 h-3.5 text-emerald-400" />
-                              <span className="text-emerald-400">कॉपी हुआ</span>
+                              <span className="text-emerald-400">
+                                {isHindi ? 'कॉपी हुआ' : 'Copied'}
+                              </span>
                             </>
                           ) : (
                             <>
                               <Copy className="w-3.5 h-3.5" />
-                              <span>कॉपी</span>
+                              <span>{isHindi ? 'कॉपी' : 'Copy'}</span>
                             </>
                           )}
                         </button>
@@ -845,7 +1463,10 @@ export function AssistantScreen({
                   <span className="w-7 h-7 rounded-full bg-gradient-to-br from-sky-500/20 via-indigo-500/25 to-purple-500/25 border border-indigo-400/30 flex items-center justify-center shrink-0">
                     <Sparkles className="w-3.5 h-3.5 text-sky-300 animate-pulse" aria-hidden="true" />
                   </span>
-                  <div className="flex items-center gap-1.5 py-2" aria-label="जवाब तैयार हो रहा है">
+                  <div
+                    className="flex items-center gap-1.5 py-2"
+                    aria-label={isHindi ? 'जवाब तैयार हो रहा है' : 'Preparing answer'}
+                  >
                     <span className="w-1.5 h-1.5 rounded-full bg-sky-300/80 animate-bounce [animation-delay:-0.3s]" />
                     <span className="w-1.5 h-1.5 rounded-full bg-indigo-300/80 animate-bounce [animation-delay:-0.15s]" />
                     <span className="w-1.5 h-1.5 rounded-full bg-purple-300/80 animate-bounce" />
@@ -859,7 +1480,7 @@ export function AssistantScreen({
         </div>
       </main>
 
-      {/* Modern Compact Gemini-Style Composer */}
+      {/* Modern Compact Gemini-Style Composer with Editable Voice Input */}
       <footer className="shrink-0 px-3 sm:px-6 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-[var(--acc-bg)]/95 backdrop-blur-md">
         <div className="max-w-3xl mx-auto w-full space-y-1.5">
           {voiceNotice && (
@@ -870,12 +1491,29 @@ export function AssistantScreen({
               {voiceNotice}
             </p>
           )}
+          {isListening && (
+            <p
+              role="status"
+              className="text-center text-xs text-sky-200 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-400/30 w-fit mx-auto flex items-center gap-2"
+            >
+              <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse" />
+              <span>
+                {isHindi
+                  ? 'सुन रहा हूँ… बोलें, फिर भेजने से पहले चाहें तो बदल लें।'
+                  : 'Listening… speak now, then edit before sending if needed.'}
+              </span>
+            </p>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void sendMessage(inputQuery);
             }}
-            className="flex items-end gap-2 rounded-[26px] bg-[var(--acc-card)] border border-[var(--acc-border)] focus-within:border-indigo-400/60 focus-within:ring-2 focus-within:ring-indigo-500/15 pl-4 pr-2 py-1.5 shadow-lg transition-all"
+            className={`flex items-end gap-1.5 rounded-[26px] bg-[var(--acc-card)] border pl-4 pr-2 py-1.5 shadow-lg transition-all ${
+              isListening
+                ? 'border-sky-400/70 ring-2 ring-sky-500/20'
+                : 'border-[var(--acc-border)] focus-within:border-indigo-400/60 focus-within:ring-2 focus-within:ring-indigo-500/15'
+            }`}
           >
             <textarea
               ref={textareaRef}
@@ -885,17 +1523,59 @@ export function AssistantScreen({
               onKeyDown={handleKeyDown}
               disabled={isGenerating}
               placeholder={
-                responseLang === 'en'
-                  ? 'Ask Advice Assistant...'
-                  : 'Advice Assistant से पूछिए...'
+                isListening
+                  ? isHindi
+                    ? 'आपकी आवाज़ यहाँ लिखी जाएगी...'
+                    : 'Your voice will appear here...'
+                  : responseLang === 'en'
+                    ? 'Ask Advice Assistant...'
+                    : 'Advice Assistant से पूछिए...'
               }
-              aria-label="अपना सवाल लिखें"
+              aria-label={isHindi ? 'अपना सवाल लिखें' : 'Type your question'}
               className="flex-1 bg-transparent text-[var(--acc-text)] text-[15px] leading-6 py-2 max-h-[124px] resize-none focus:outline-none placeholder:text-[var(--acc-muted)] disabled:opacity-60"
             />
+
+            {/* Real Speech-to-Text Microphone Button */}
+            <button
+              type="button"
+              onClick={handleMicToggle}
+              disabled={isGenerating}
+              aria-pressed={isListening}
+              aria-label={
+                isListening
+                  ? isHindi
+                    ? 'माइक बंद करें'
+                    : 'Stop microphone'
+                  : isHindi
+                    ? 'बोलकर लिखें'
+                    : 'Speak to type'
+              }
+              title={
+                micReady
+                  ? isListening
+                    ? isHindi
+                      ? 'सुनना बंद करें'
+                      : 'Stop listening'
+                    : isHindi
+                      ? 'बोलकर सवाल लिखें'
+                      : 'Voice input'
+                  : isHindi
+                    ? 'इस ब्राउज़र में माइक उपलब्ध नहीं है'
+                    : 'Voice input unsupported'
+              }
+              className={`w-10 h-10 mb-0.5 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all active:scale-95 disabled:opacity-35 ${
+                isListening
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-400/50 animate-pulse'
+                  : 'text-[var(--acc-muted)] hover:text-sky-300 hover:bg-[var(--acc-secondary)]/80'
+              }`}
+            >
+              {isListening ? <MicOff className="w-[18px] h-[18px]" /> : <Mic className="w-[18px] h-[18px]" />}
+            </button>
+
             <button
               type="submit"
               disabled={!inputQuery.trim() || isGenerating}
-              aria-label="संदेश भेजें"
+              aria-label={isHindi ? 'संदेश भेजें' : 'Send message'}
               className="w-10 h-10 mb-0.5 rounded-full bg-gradient-to-br from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 disabled:opacity-35 disabled:pointer-events-none text-white flex items-center justify-center shrink-0 cursor-pointer transition-all active:scale-95"
             >
               <ArrowUp className="w-5 h-5" />

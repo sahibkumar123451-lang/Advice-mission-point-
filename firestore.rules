@@ -83,7 +83,7 @@ service cloud.firestore {
     }
 
     function hasDeleteTicket(colName, docId) {
-      return colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles', 'assistantLearnedFacts'] &&
+      return colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles', 'assistantLearnedFacts', 'aiKnowledgeBase'] &&
         existsAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)) &&
         getAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)).data.createdAt == request.time &&
         getAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)).data.proofHash == effectiveAdminPassHash();
@@ -336,6 +336,33 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidAiKnowledgeItem(data, itemId) {
+      return data.keys().hasAll([
+          'id', 'questionText', 'answerText', 'category', 'keywordsText',
+          'sourceName', 'contentType', 'normalizedHash', 'active', 'schemaVersion',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'questionText', 'answerText', 'category', 'keywordsText',
+          'sourceName', 'contentType', 'normalizedHash', 'active', 'schemaVersion',
+          'lastAuthNonce', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(itemId) &&
+        data.id == itemId &&
+        data.questionText is string && data.questionText.size() <= 500 &&
+        data.answerText is string && data.answerText.size() >= 2 && data.answerText.size() <= 8000 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.keywordsText is string && data.keywordsText.size() <= 800 &&
+        data.sourceName is string && data.sourceName.size() <= 160 &&
+        data.contentType in ['qa', 'knowledge', 'pdf', 'dataset'] &&
+        data.normalizedHash is string && data.normalizedHash.size() >= 8 && data.normalizedHash.size() <= 128 &&
+        data.active is bool &&
+        data.schemaVersion is int && data.schemaVersion == 1 &&
+        (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /test/{testId} {
       allow get: if isValidId(testId) && testId == 'connection';
@@ -352,7 +379,7 @@ service cloud.firestore {
     match /adminDeleteTickets/{colName}/items/{docId} {
       allow get, list, delete: if false;
       allow create, update: if isValidId(docId) &&
-        colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles', 'assistantLearnedFacts'] &&
+        colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles', 'assistantLearnedFacts', 'aiKnowledgeBase'] &&
         isValidAdminWriteAuth(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().proofHash == effectiveAdminPassHash();
@@ -560,6 +587,29 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(factId) && (isAdmin() || hasDeleteTicket('assistantLearnedFacts', factId));
+    }
+
+    match /aiKnowledgeBase/{itemId} {
+      allow get: if isValidId(itemId) && (
+        resource == null || (existing().schemaVersion == 1 && existing().active == true) || isAdmin()
+      );
+      allow list: if (resource.data.schemaVersion == 1 && resource.data.active == true) || isBootstrappedAdmin();
+      allow create: if isValidId(itemId) &&
+        isValidAiKnowledgeItem(incoming(), itemId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        canAdminWrite(incoming());
+      allow update: if isValidId(itemId) &&
+        isValidAiKnowledgeItem(incoming(), itemId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'questionText', 'answerText', 'category', 'keywordsText',
+          'sourceName', 'contentType', 'normalizedHash', 'active',
+          'lastAuthNonce', 'updatedAt'
+        ]) &&
+        canAdminWrite(incoming());
+      allow delete: if isValidId(itemId) && (isAdmin() || hasDeleteTicket('aiKnowledgeBase', itemId));
     }
   }
 }

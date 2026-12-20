@@ -103,9 +103,6 @@ export default function App() {
     return false;
   });
 
-  const [isResumeSplashVisible, setIsResumeSplashVisible] = useState(false);
-  const wasHiddenRef = useRef(false);
-
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
   const [activeScreen, setActiveScreen] = useState<AppScreen>('home');
@@ -316,22 +313,8 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Show loading animation when the app is minimized/backgrounded and reopened
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        wasHiddenRef.current = true;
-      } else if (document.visibilityState === 'visible' && wasHiddenRef.current) {
-        wasHiddenRef.current = false;
-        if (revealDone && !adminOpen) {
-          setIsResumeSplashVisible(true);
-        }
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [adminOpen, revealDone]);
+  // Smart Loading: opening splash runs ONLY on cold start (full open/relaunch).
+  // Minimizing, backgrounding, or switching via Recent Apps preserves chat and app state without replaying loading.
 
   const syncPendingNotes = useCallback(async () => {
     setIsSyncingNotes(true);
@@ -748,6 +731,11 @@ export default function App() {
                 }}
                 onBack={navigateBack}
                 onOpenProfileModal={() => setIsProfileModalOpen(true)}
+                adminProofHash={adminProofHash}
+                onAdminSessionChange={(unlocked, proofHash) => {
+                  setIsAdminUnlocked(unlocked);
+                  setAdminProofHash(unlocked ? proofHash || null : null);
+                }}
               />
             )}
           </AppShell>
@@ -789,14 +777,6 @@ export default function App() {
             }}
           />
 
-          {isResumeSplashVisible ? (
-            <StudentLoginWelcomeFlow
-              key="resume-splash"
-              mode="resume"
-              isHindi={settings.language === 'hi'}
-              onComplete={() => setIsResumeSplashVisible(false)}
-            />
-          ) : null}
         </>
       )}
     </MotionConfig>

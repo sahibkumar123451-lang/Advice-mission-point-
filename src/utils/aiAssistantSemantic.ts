@@ -8,6 +8,10 @@ import {
 } from './assistantMemory';
 import { matchReasoningAndConcepts, matchWebsiteFeature } from './chatbotExtras';
 import {
+  searchAiKnowledgeBase,
+  type CloudAiKnowledgeItem,
+} from './aiKnowledgeStore';
+import {
   CLARIFICATION_RESPONSE_EN,
   CLARIFICATION_RESPONSE_HI,
   KNOWLEDGE_BASE_ITEMS,
@@ -115,11 +119,29 @@ function buildResultFromItem(
   };
 }
 
+/**
+ * Remove repetitive robotic openings ("जी,", "जी बिल्कुल!", "जी, इसका जवाब यह होगा")
+ * so every reply reads naturally like a helpful teacher/assistant.
+ */
+export function stripRoboticPrefix(text: string, lang: AssistantLang): string {
+  if (lang !== 'hi') return text.trim();
+  let out = text.trim();
+  out = out.replace(/^जी,?\s*(?:इसका जवाब यह होगा|इसका उत्तर यह है|उत्तर यह है)[:—–\-\s]*/u, '');
+  out = out.replace(/^जी,\s+/u, '');
+  out = out.replace(/^जी बिल्कुल[!,।]\s+/u, '');
+  return out.trim() || text.trim();
+}
+
 export interface ProcessQueryOptions {
   siteData?: SiteData;
   context?: AssistantContext;
   preferredLanguage?: AssistantLang;
   enableSemanticModel?: boolean;
+  knowledgeBase?: CloudAiKnowledgeItem[];
+}
+
+export interface UpgradedQueryResult extends ProcessedQueryResult {
+  matchedSource?: string;
 }
 
 async function fetchLiveKnowledge(
@@ -160,7 +182,18 @@ async function fetchLiveKnowledge(
 export async function processAssistantQuery(
   rawQuery: string,
   options: ProcessQueryOptions = {},
-): Promise<ProcessedQueryResult> {
+): Promise<UpgradedQueryResult> {
+  const result = await processAssistantQueryInternal(rawQuery, options);
+  return {
+    ...result,
+    text: stripRoboticPrefix(result.text, result.responseLanguage),
+  };
+}
+
+async function processAssistantQueryInternal(
+  rawQuery: string,
+  options: ProcessQueryOptions = {},
+): Promise<UpgradedQueryResult> {
   const trimmed = rawQuery.trim();
   const baseLang: AssistantLang =
     options.context?.responseLanguage || options.preferredLanguage || 'hi';
@@ -267,17 +300,37 @@ export async function processAssistantQuery(
     };
   }
 
-  // 5. Recall user-taught learned facts FIRST (cross-user shared memory via advice.ai.save!)
+  // 5. Recall admin-trained permanent AI Knowledge Base FIRST (highest curated authority!)
+  if (
+    options.knowledgeBase &&
+    options.knowledgeBase.length > 0 &&
+    !isTeachableFactStatement(effectiveQuery)
+  ) {
+    const kbContextHint = options.context?.lastTopicId || undefined;
+    const kbMatch = searchAiKnowledgeBase(effectiveQuery, options.knowledgeBase, kbContextHint);
+    if (kbMatch && kbMatch.score >= 22) {
+      return {
+        text: kbMatch.item.answerText,
+        responseLanguage: activeLang,
+        kind: 'learned_memory',
+        matchedSource: `Training DB (${kbMatch.item.category})`,
+        suggestedActions: [],
+      };
+    }
+  }
+
+  // 5b. Recall user-taught learned facts (cross-user shared memory via advice.ai.save!)
   if (options.context?.learnedFacts && options.context.learnedFacts.length > 0 && !isTeachableFactStatement(effectiveQuery)) {
     const matchedFact = matchLearnedFact(effectiveQuery, options.context.learnedFacts);
     if (matchedFact) {
       return {
         text:
           activeLang === 'en'
-            ? `From what I have learned: ${matchedFact.factText}`
-            : `जी, मुझे जो जानकारी सिखाई गई है, उसके अनुसार— ${matchedFact.factText}`,
+            ? `${matchedFact.factText}`
+            : `${matchedFact.factText}`,
         responseLanguage: activeLang,
         kind: 'learned_memory',
+        matchedSource: 'Shared Memory (advice.ai.save)',
         suggestedActions: [],
       };
     }

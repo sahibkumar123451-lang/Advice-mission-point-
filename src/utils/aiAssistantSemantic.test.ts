@@ -1,11 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cosineSimilarity, processAssistantQuery } from './aiAssistantSemantic';
+import { cosineSimilarity, processAssistantQuery, stripRoboticPrefix } from './aiAssistantSemantic';
 import {
   detectLanguageRequest,
   isOutOfDomainQuery,
   matchGeneralKnowledge,
   matchGreetingOrConversation,
+  normalizeQueryText,
 } from './chatbotKnowledgeBase';
 import { formatOfficeHoursHi } from './chatbotExtras';
 import {
@@ -16,6 +17,19 @@ import {
   parseBulkTrainingLines,
   parseSaveCommand,
 } from './assistantMemory';
+import {
+  buildKnowledgeItem,
+  chunkKnowledgeText,
+  collapseExtraLetters,
+  deduplicateKnowledgeItems,
+  exportKnowledgeAsCsv,
+  exportKnowledgeAsJson,
+  parseCsvDataset,
+  parseJsonDataset,
+  parseJsonlDataset,
+  searchAiKnowledgeBase,
+} from './aiKnowledgeStore';
+import { createEmptySession, deriveSessionTitle } from './assistantSessions';
 import {
   prepareTextForSpeech,
   rankVoicesForLang,
@@ -405,5 +419,111 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     assert.equal(isTeachableFactStatement('न्यूटन के नियम समझाओ'), false);
     assert.equal(isTeachableFactStatement('ओम का नियम क्या होता है'), false);
     assert.equal(isTeachableFactStatement('सुरेंद्र सर के पापा का नाम श्री रामजी है'), true);
+  });
+
+  it('normalizes extra letters, Hinglish typos, and strips repetitive robotic Hindi prefixes', async () => {
+    assert.equal(collapseExtraLetters('hellloooo'), 'helloo');
+    assert.equal(collapseExtraLetters('feeeessss'), 'feess');
+    assert.equal(normalizeQueryText('surrendra sir ki feeeessss timmming'), 'surendra sir ki fees timing');
+
+    assert.equal(
+      stripRoboticPrefix('जी, इसका जवाब यह होगा: भारत की राजधानी नई दिल्ली है।', 'hi'),
+      'भारत की राजधानी नई दिल्ली है।',
+    );
+    assert.equal(stripRoboticPrefix('जी, आज सोमवार है।', 'hi'), 'आज सोमवार है।');
+    assert.equal(stripRoboticPrefix('जी बिल्कुल! मैं मदद करूँगा।', 'hi'), 'मैं मदद करूँगा।');
+    assert.equal(stripRoboticPrefix('Sure, I can help.', 'en'), 'Sure, I can help.');
+
+    const pm = await processAssistantQuery('भारत का प्रधानमंत्री कौन है?');
+    assert.ok(!/^जी,/.test(pm.text), `Unexpected robotic opening: ${pm.text}`);
+    assert.ok(!/^जी,\s*इसका जवाब/.test(pm.text), `Unexpected robotic opening: ${pm.text}`);
+  });
+
+  it('searches, deduplicates, parses, chunks, and exports permanent AI Knowledge Base records', async () => {
+    const items = [
+      buildKnowledgeItem({
+        questionText: 'कक्षा 10 की बोर्ड परीक्षा की तैयारी कैसे शुरू करें?',
+        answerText: 'रोज़ाना एनसीईआरटी के अध्याय पढ़ें और पिछले पाँच वर्षों के प्रश्न हल करें।',
+        category: 'Exams & Results',
+        keywordsText: 'class 10 board exam taiyari',
+      }),
+      buildKnowledgeItem({
+        questionText: 'क्या रविवार को टेस्ट होता है?',
+        answerText: 'हाँ, हर रविवार सुबह 7 बजे साप्ताहिक टेस्ट आयोजित किया जाता है।',
+        category: 'Fees & Batch',
+        keywordsText: 'sunday test weekly ravivar',
+      }),
+    ];
+
+    const hitTypo = searchAiKnowledgeBase('ravivaaar ko tessst hota hai kya', items);
+    assert.ok(hitTypo && hitTypo.item.answerText.includes('सुबह 7 बजे'));
+
+    const resFromKb = await processAssistantQuery('Sunday weekly test kab hota hai?', {
+      siteData: DEFAULT_SITE_DATA,
+      knowledgeBase: items,
+    });
+    assert.equal(resFromKb.kind, 'learned_memory');
+    assert.ok(resFromKb.matchedSource?.includes('Training DB'));
+    assert.ok(resFromKb.text.includes('सुबह 7 बजे'));
+
+    // Deduplication removes exact normalized duplicates
+    const dup = buildKnowledgeItem({
+      questionText: 'क्या रविवार को टेस्ट होता है',
+      answerText: 'हाँ, हर रविवार सुबह 7 बजे साप्ताहिक टेस्ट आयोजित किया जाता है।',
+      category: 'Fees & Batch',
+    });
+    const deduped = deduplicateKnowledgeItems([dup, ...items], items);
+    assert.equal(deduped.unique.length, 0);
+    assert.equal(deduped.duplicates, 3);
+
+    // JSON / JSONL / CSV parsers
+    const jsonRows = parseJsonDataset(
+      JSON.stringify([{ question: 'प्रयोगशाला कहाँ है?', answer: 'दूसरी मंज़िल पर है।', category: 'Coaching' }]),
+    );
+    assert.equal(jsonRows.length, 1);
+    assert.ok(jsonRows[0].answerText.includes('दूसरी मंज़िल'));
+
+    const jsonlRows = parseJsonlDataset(
+      '{"q":"Q1","a":"Answer one"}\nnot-json\n{"prompt":"Q2","completion":"Answer two"}',
+    );
+    assert.equal(jsonlRows.length, 2);
+
+    const csvRows = parseCsvDataset(
+      'question,answer,category,keywords\n"Fee, batch?","Depends on class, please contact.","Fees & Batch","fee,batch"',
+    );
+    assert.equal(csvRows.length, 1);
+    assert.equal(csvRows[0].questionText, 'Fee, batch?');
+    assert.equal(csvRows[0].answerText, 'Depends on class, please contact.');
+
+    // Long text chunking & export
+    const longDoc = `${'यह एक लंबा अध्याय है। '.repeat(40)}\n\n${'दूसरा भाग यहाँ से शुरू होता है। '.repeat(40)}`;
+    const chunks = chunkKnowledgeText(longDoc, 'science_notes.pdf', 'Document', 'pdf', 500);
+    assert.ok(chunks.length >= 2);
+    assert.ok(chunks.every((c) => c.answerText.length <= 500));
+
+    const exportedJson = exportKnowledgeAsJson(items);
+    assert.equal(parseJsonDataset(exportedJson).length, 2);
+    const exportedCsv = exportKnowledgeAsCsv(items);
+    assert.equal(parseCsvDataset(exportedCsv).length, 2);
+  });
+
+  it('keeps chat session contexts strictly isolated per conversation', () => {
+    const s1 = createEmptySession('hi');
+    const s2 = createEmptySession('en');
+    assert.notEqual(s1.id, s2.id);
+
+    s1.context.lastTopicId = 'teacher_surendra_sir';
+    s1.context.pendingFactToSave = 'रविवार को टेस्ट है';
+
+    assert.equal(s2.context.lastTopicId, undefined);
+    assert.equal(s2.context.pendingFactToSave, undefined);
+    assert.equal(deriveSessionTitle([], 'hi'), 'नई बातचीत');
+    assert.equal(
+      deriveSessionTitle(
+        [{ id: 'u1', role: 'user', text: 'सुरेंद्र सर के बारे में बताइए', lang: 'hi', createdAt: new Date().toISOString() }],
+        'hi',
+      ),
+      'सुरेंद्र सर के बारे में बताइए',
+    );
   });
 });

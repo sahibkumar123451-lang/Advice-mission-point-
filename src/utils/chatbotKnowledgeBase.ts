@@ -71,28 +71,33 @@ export const OUT_OF_DOMAIN_RESPONSE_EN =
   'I am sorry, I do not have confirmed information about that topic right now. If you would like to teach me, write the fact and follow it with advice.ai.save.';
 
 export const UNKNOWN_QUERY_RESPONSE_HI =
-  'जी, माफ़ कीजिएगा, अभी मेरे पास इसकी सटीक जानकारी नहीं है और मैं आपको गलत बात नहीं बताना चाहता। अगर यह कोचिंग से जुड़ा सवाल है, तो कृपया सुरेंद्र सर से पूछ लीजिए। और अगर आप मुझे यह बात सिखाना चाहते हैं, तो पहले जानकारी लिखकर फिर advice.ai.save लिख दीजिए।';
+  'अभी मेरे पास इसकी पक्की जानकारी नहीं है, और मैं गलत अंदाज़ा लगाना नहीं चाहता। कोचिंग से जुड़ी बात हो तो सुरेंद्र सर से पूछ लीजिए, या सही जानकारी लिखकर advice.ai.save भेज दीजिए ताकि मैं उसे याद रख सकूँ।';
 
 export const UNKNOWN_QUERY_RESPONSE_EN =
-  'Sorry, I do not have verified information on that right now, and I do not want to guess. You can confirm with Surendra Sir, or teach me by writing the fact and typing advice.ai.save.';
+  'I do not have verified information on that right now, and I prefer not to guess. For coaching details, please check with Surendra Sir—or teach me by writing the fact followed by advice.ai.save.';
 
 export const CLARIFICATION_RESPONSE_HI =
-  'जी, आपका सवाल मैं पूरी तरह समझ नहीं पाया। कोई बात नहीं, आप थोड़ा और आसान शब्दों में लिखिए—मैं पूरी खुशी से आपकी मदद करूँगा।';
+  'आपका सवाल थोड़ा साफ़ नहीं हो पाया। थोड़ा और आसान या पूरा लिख दीजिए, मैं सही जवाब देने में मदद करूँगा।';
 
 export const CLARIFICATION_RESPONSE_EN =
-  'I did not quite catch that. Please share a little more detail and I will gladly help you.';
+  'I did not quite catch that. Could you share a little more detail so I can help properly?';
 
 /**
- * Normalize text for robust Hindi, English, Hinglish and typo-tolerant matching.
+ * Normalize text for robust Hindi, English, Hinglish, extra-letter and typo-tolerant matching.
  */
 export function normalizeQueryText(input: string): string {
   return input
     .toLowerCase()
+    .replace(/([a-z])\1{2,}/gi, '$1$1')
+    .replace(/([\u0900-\u097F])\1{2,}/g, '$1$1')
     .replace(/[?!.,।;:'"()[\]{}]/g, ' ')
     .replace(/\bramouli\b|\bramoli\b|\bramaulii\b/g, 'ramauli')
-    .replace(/\bsurinder\b|\bsurendr\b|\bsurandra\b|\bsurendar\b/g, 'surendra')
+    .replace(/\bsurinder\b|\bsurr?endr\b|\bsurr?endra\b|\bsurandra\b|\bsurr?endar\b|\bsurndra\b|\bsurendara\b/g, 'surendra')
     .replace(/सुरेन्द्र/g, 'सुरेंद्र')
     .replace(/\bhari\s+om\b/g, 'hariom')
+    .replace(/\bfee+s+\b|\bfess+\b|\bfis+\b|\bphiss?\b/g, 'fees')
+    .replace(/\btim+i?ng+s?\b|\btyming\b|\btimng\b/g, 'timing')
+    .replace(/\badm+is+i?o+n\b|\badmison\b|\badmishn\b/g, 'admission')
     .replace(/\s+/g, ' ')
     .trim();
 }
