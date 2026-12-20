@@ -1,10 +1,16 @@
 import {
   enqueueSyncOperation,
   reconcileRemoteWithLocalNotes,
+  scheduleSyncRetryFailure,
   setActiveNotesDraftScope,
   type SelfNoteDocument,
   type SyncQueueEntry,
 } from './selfNotesLogic';
+import {
+  deleteStudentNoteFromCloud,
+  pullStudentNotesFromCloud,
+  syncStudentNoteToCloud,
+} from './firebaseClient';
 
 const DB_VERSION = 1;
 const STORE_NOTES = 'notes';
@@ -241,12 +247,35 @@ export async function deleteSelfNoteLocallyAndQueue(
   return nextQueue;
 }
 
+export interface PullNotesAdapter {
+  pullNotes?: () => Promise<{ ok: boolean; notes: SelfNoteDocument[] }>;
+  isOnline?: () => boolean;
+}
+
 export async function pullStudentNotesFromServer(
   _studentToken?: string,
+  adapter?: PullNotesAdapter,
 ): Promise<SelfNoteDocument[]> {
   const { fallbackNotesKey, remoteCacheKey } = getScopedStorageKeys();
   const localNotes = await idbGetAll<SelfNoteDocument>(STORE_NOTES, fallbackNotesKey);
   const queue = await listSyncQueueFromDb();
+
+  const online = adapter?.isOnline
+    ? adapter.isOnline()
+    : typeof navigator === 'undefined' || navigator.onLine !== false;
+
+  if (online) {
+    try {
+      const pullFn = adapter?.pullNotes || pullStudentNotesFromCloud;
+      const cloudRes = await pullFn();
+      if (cloudRes.ok && Array.isArray(cloudRes.notes)) {
+        writeFallbackList(remoteCacheKey, cloudRes.notes);
+      }
+    } catch {
+      // Preserve existing cached mirror and local notes cleanly on error
+    }
+  }
+
   return reconcileRemoteWithLocalNotes(
     localNotes,
     readFallbackList<SelfNoteDocument>(remoteCacheKey),
@@ -262,10 +291,24 @@ export interface SyncNotesResult {
   lastError?: string;
 }
 
-export async function flushSelfNoteSyncQueue(): Promise<SyncNotesResult> {
+export interface FlushSyncAdapter {
+  syncNote?: (
+    note: SelfNoteDocument,
+  ) => Promise<{ ok: boolean; offlineOrSkipped?: boolean; error?: string }>;
+  deleteNote?: (
+    noteId: string,
+  ) => Promise<{ ok: boolean; offlineOrSkipped?: boolean; error?: string }>;
+  isOnline?: () => boolean;
+}
+
+export async function flushSelfNoteSyncQueue(
+  nowMs = Date.now(),
+  adapter?: FlushSyncAdapter,
+): Promise<SyncNotesResult> {
   const { fallbackNotesKey, fallbackQueueKey, remoteCacheKey } = getScopedStorageKeys();
   const queue = await listSyncQueueFromDb();
   const notes = await idbGetAll<SelfNoteDocument>(STORE_NOTES, fallbackNotesKey);
+
   if (queue.length === 0) {
     return {
       syncedCount: 0,
@@ -275,40 +318,97 @@ export async function flushSelfNoteSyncQueue(): Promise<SyncNotesResult> {
     };
   }
 
+  const online = adapter?.isOnline
+    ? adapter.isOnline()
+    : typeof navigator === 'undefined' || navigator.onLine !== false;
+
+  // Never falsely mark queued edits as "synced" while offline
+  if (!online) {
+    return {
+      syncedCount: 0,
+      failedCount: 0,
+      remainingQueue: queue,
+      notes: notes.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    };
+  }
+
+  const syncFn = adapter?.syncNote || syncStudentNoteToCloud;
+  const deleteFn = adapter?.deleteNote || deleteStudentNoteFromCloud;
+
   let mirror = readFallbackList<SelfNoteDocument>(remoteCacheKey);
   let syncedCount = 0;
+  let failedCount = 0;
+  let lastError: string | undefined;
+  const remainingQueue: SyncQueueEntry[] = [];
   const nextNotesMap = new Map(notes.map((n) => [n.id, n]));
-  const nowIso = new Date().toISOString();
+  const nowIso = new Date(nowMs).toISOString();
 
   for (const item of queue) {
-    if (item.operation === 'delete') {
-      mirror = mirror.filter((m) => m.id !== item.noteId);
-      nextNotesMap.delete(item.noteId);
-    } else {
-      const localNote = nextNotesMap.get(item.noteId);
-      if (localNote) {
-        const syncedNote: SelfNoteDocument = {
-          ...localNote,
-          syncStatus: 'synced',
-          lastSyncedAt: nowIso,
-        };
-        nextNotesMap.set(syncedNote.id, syncedNote);
-        mirror = [syncedNote, ...mirror.filter((m) => m.id !== syncedNote.id)];
-        await idbPut(STORE_NOTES, syncedNote, fallbackNotesKey);
-      }
+    if (item.nextRetryAt && item.nextRetryAt > nowMs) {
+      remainingQueue.push(item);
+      continue;
     }
-    syncedCount += 1;
+
+    if (item.operation === 'delete') {
+      const res = await deleteFn(item.noteId);
+      if (res.ok) {
+        mirror = mirror.filter((m) => m.id !== item.noteId);
+        nextNotesMap.delete(item.noteId);
+        syncedCount += 1;
+      } else if (res.offlineOrSkipped) {
+        remainingQueue.push(item);
+        lastError = res.error || lastError;
+      } else {
+        failedCount += 1;
+        lastError = res.error || 'Could not delete note from cloud.';
+        remainingQueue.push(scheduleSyncRetryFailure(item, lastError, nowMs));
+      }
+      continue;
+    }
+
+    const localNote = nextNotesMap.get(item.noteId);
+    if (!localNote) {
+      // Orphan upsert where local note no longer exists
+      continue;
+    }
+
+    const res = await syncFn(localNote);
+    if (res.ok) {
+      const syncedNote: SelfNoteDocument = {
+        ...localNote,
+        syncStatus: 'synced',
+        lastSyncedAt: nowIso,
+      };
+      nextNotesMap.set(syncedNote.id, syncedNote);
+      mirror = [syncedNote, ...mirror.filter((m) => m.id !== syncedNote.id)];
+      await idbPut(STORE_NOTES, syncedNote, fallbackNotesKey);
+      syncedCount += 1;
+    } else if (res.offlineOrSkipped) {
+      remainingQueue.push(item);
+      lastError = res.error || lastError;
+    } else {
+      failedCount += 1;
+      lastError = res.error || 'Cloud sync failed. Saved locally for automatic retry.';
+      const failedLocalNote: SelfNoteDocument = {
+        ...localNote,
+        syncStatus: 'failed',
+      };
+      nextNotesMap.set(failedLocalNote.id, failedLocalNote);
+      await idbPut(STORE_NOTES, failedLocalNote, fallbackNotesKey);
+      remainingQueue.push(scheduleSyncRetryFailure(item, lastError, nowMs));
+    }
   }
 
   writeFallbackList(remoteCacheKey, mirror);
-  await idbReplaceAll(STORE_SYNC_QUEUE, [], fallbackQueueKey);
+  await idbReplaceAll(STORE_SYNC_QUEUE, remainingQueue, fallbackQueueKey);
 
   return {
     syncedCount,
-    failedCount: 0,
-    remainingQueue: [],
+    failedCount,
+    remainingQueue,
     notes: Array.from(nextNotesMap.values()).sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt),
     ),
+    lastError,
   };
 }

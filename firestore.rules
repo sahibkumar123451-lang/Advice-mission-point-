@@ -45,18 +45,18 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == uid;
     }
 
-    function defaultAdminPassHash() {
-      return '2f8f390e55a606cfac21a4b4ed46b6a7fb673bc46fde638e9488ce9627eca1d1';
-    }
-
     function effectiveAdminPassHash() {
       return exists(/databases/$(database)/documents/adminConfig/security)
         ? get(/databases/$(database)/documents/adminConfig/security).data.passcodeHash
-        : defaultAdminPassHash();
+        : '';
     }
 
     function isValidSha256Hex(val) {
       return val is string && val.size() == 64 && val.matches('^[0-9a-f]{64}$');
+    }
+
+    function hasConfiguredAdminPassHash() {
+      return effectiveAdminPassHash() != '' && isValidSha256Hex(effectiveAdminPassHash());
     }
 
     function isValidAdminWriteAuth(data) {
@@ -75,7 +75,8 @@ service cloud.firestore {
     }
 
     function hasBatchAdminProof(data) {
-      return 'lastAuthNonce' in data &&
+      return hasConfiguredAdminPassHash() &&
+        'lastAuthNonce' in data &&
         isValidId(data.lastAuthNonce) &&
         !exists(/databases/$(database)/documents/adminWriteAuth/$(data.lastAuthNonce)) &&
         existsAfter(/databases/$(database)/documents/adminWriteAuth/$(data.lastAuthNonce)) &&
@@ -83,7 +84,8 @@ service cloud.firestore {
     }
 
     function hasDeleteTicket(colName, docId) {
-      return colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles', 'assistantLearnedFacts', 'aiKnowledgeBase'] &&
+      return hasConfiguredAdminPassHash() &&
+        colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles', 'assistantLearnedFacts', 'aiKnowledgeBase', 'aiLearningQueue'] &&
         existsAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)) &&
         getAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)).data.createdAt == request.time &&
         getAfter(/databases/$(database)/documents/adminDeleteTickets/$(colName)/items/$(docId)).data.proofHash == effectiveAdminPassHash();
@@ -309,9 +311,10 @@ service cloud.firestore {
 
     function isValidStudentProfile(data, studentDocId) {
       return data.keys().hasAll(['id', 'studentId', 'name', 'classLevel', 'avatarId', 'isActive', 'schemaVersion', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'studentId', 'name', 'classLevel', 'avatarId', 'photoUrl', 'isActive', 'schemaVersion', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'studentId', 'name', 'classLevel', 'avatarId', 'photoUrl', 'isActive', 'schemaVersion', 'createdAt', 'updatedAt']) &&
         isValidId(studentDocId) &&
         data.id == studentDocId &&
+        (!('ownerUid' in data) || isValidId(data.ownerUid)) &&
         data.studentId is string && data.studentId.size() >= 3 && data.studentId.size() <= 40 &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
         data.classLevel is string && data.classLevel.size() >= 2 && data.classLevel.size() <= 40 &&
@@ -325,7 +328,7 @@ service cloud.firestore {
 
     function isValidAssistantLearnedFact(data, factId) {
       return data.keys().hasAll(['id', 'factText', 'questionHint', 'keywordsText', 'active', 'schemaVersion', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'factText', 'questionHint', 'keywordsText', 'active', 'schemaVersion', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'factText', 'questionHint', 'keywordsText', 'active', 'schemaVersion', 'lastAuthNonce', 'createdAt']) &&
         isValidId(factId) &&
         data.id == factId &&
         data.factText is string && data.factText.size() >= 4 && data.factText.size() <= 600 &&
@@ -333,7 +336,39 @@ service cloud.firestore {
         data.keywordsText is string && data.keywordsText.size() <= 400 &&
         data.active is bool &&
         data.schemaVersion is int && data.schemaVersion == 1 &&
+        (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidAiLearningQueueItem(data, itemId) {
+      return data.keys().hasAll([
+          'id', 'candidateQuestion', 'candidateAnswer', 'category',
+          'learningType', 'language', 'sourceSummary', 'normalizedHash',
+          'hitCount', 'confidenceScore', 'status', 'schemaVersion',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'candidateQuestion', 'candidateAnswer', 'category',
+          'learningType', 'language', 'sourceSummary', 'normalizedHash',
+          'hitCount', 'confidenceScore', 'status', 'schemaVersion',
+          'lastAuthNonce', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(itemId) &&
+        data.id == itemId &&
+        data.candidateQuestion is string && data.candidateQuestion.size() >= 2 && data.candidateQuestion.size() <= 400 &&
+        data.candidateAnswer is string && data.candidateAnswer.size() <= 2000 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.learningType in ['general_fact', 'language_pattern', 'unanswered_question'] &&
+        data.language in ['hi', 'en', 'hinglish'] &&
+        data.sourceSummary in ['anonymous_chat', 'anonymous_pattern', 'anonymous_unanswered'] &&
+        data.normalizedHash is string && data.normalizedHash.size() >= 8 && data.normalizedHash.size() <= 128 &&
+        data.hitCount is int && data.hitCount >= 1 && data.hitCount <= 100000 &&
+        data.confidenceScore is int && data.confidenceScore >= 0 && data.confidenceScore <= 100 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.schemaVersion is int && data.schemaVersion == 1 &&
+        (!('lastAuthNonce' in data) || isValidId(data.lastAuthNonce)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     function isValidAiKnowledgeItem(data, itemId) {
@@ -363,6 +398,36 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidStudentNote(data, noteId, uid) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'title', 'content', 'subject', 'classLevel', 'chapter',
+          'pinned', 'favorite', 'isTrashed', 'wordCount', 'updatedAtMs', 'schemaVersion',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'title', 'content', 'subject', 'classLevel', 'chapter',
+          'pinned', 'favorite', 'isTrashed', 'wordCount', 'updatedAtMs', 'schemaVersion',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(noteId) &&
+        isValidId(uid) &&
+        data.id == noteId &&
+        data.ownerUid == uid &&
+        data.title is string && data.title.size() <= 240 &&
+        data.content is string && data.content.size() <= 40000 &&
+        data.subject is string && data.subject.size() <= 80 &&
+        data.classLevel is string && data.classLevel.size() <= 40 &&
+        data.chapter is string && data.chapter.size() <= 120 &&
+        data.pinned is bool &&
+        data.favorite is bool &&
+        data.isTrashed is bool &&
+        data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 50000 &&
+        data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+        data.schemaVersion is int && data.schemaVersion == 1 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /test/{testId} {
       allow get: if isValidId(testId) && testId == 'connection';
@@ -371,6 +436,7 @@ service cloud.firestore {
     match /adminWriteAuth/{nonceId} {
       allow get, list, update, delete: if false;
       allow create: if isValidId(nonceId) &&
+        hasConfiguredAdminPassHash() &&
         isValidAdminWriteAuth(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().proofHash == effectiveAdminPassHash();
@@ -379,7 +445,8 @@ service cloud.firestore {
     match /adminDeleteTickets/{colName}/items/{docId} {
       allow get, list, delete: if false;
       allow create, update: if isValidId(docId) &&
-        colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles', 'assistantLearnedFacts', 'aiKnowledgeBase'] &&
+        hasConfiguredAdminPassHash() &&
+        colName in ['galleryItems', 'learningHubItems', 'dailyUpdates', 'feedbackRatings', 'studentProfiles', 'assistantLearnedFacts', 'aiKnowledgeBase', 'aiLearningQueue'] &&
         isValidAdminWriteAuth(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().proofHash == effectiveAdminPassHash();
@@ -387,10 +454,10 @@ service cloud.firestore {
 
     match /adminConfig/{configId} {
       allow get, list, delete: if false;
-      allow create: if isValidId(configId) && configId == 'security' &&
+      allow create: if isAdmin() &&
+        isValidId(configId) && configId == 'security' &&
         isValidAdminSecurityConfig(incoming()) &&
-        incoming().updatedAt == request.time &&
-        canAdminWrite(incoming());
+        incoming().updatedAt == request.time;
       allow update: if isValidId(configId) && configId == 'security' &&
         isValidAdminSecurityConfig(incoming()) &&
         incoming().updatedAt == request.time &&
@@ -475,8 +542,8 @@ service cloud.firestore {
     }
 
     match /galleryItems/{itemId} {
-      allow get: if isValidId(itemId) && (resource == null || existing().published is bool || isAdmin());
-      allow list: if resource.data.published == true || resource.data.published == false || isBootstrappedAdmin();
+      allow get: if isValidId(itemId) && (resource == null || existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
       allow create: if isValidId(itemId) &&
         isValidGalleryItem(incoming(), itemId) &&
         incoming().createdAt == request.time &&
@@ -496,8 +563,8 @@ service cloud.firestore {
     }
 
     match /learningHubItems/{itemId} {
-      allow get: if isValidId(itemId) && (resource == null || existing().published is bool || isAdmin());
-      allow list: if resource.data.published == true || resource.data.published == false || isBootstrappedAdmin();
+      allow get: if isValidId(itemId) && (resource == null || existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
       allow create: if isValidId(itemId) &&
         isValidLearningResource(incoming(), itemId) &&
         incoming().updatedAt == request.time &&
@@ -515,8 +582,8 @@ service cloud.firestore {
     }
 
     match /dailyUpdates/{updateId} {
-      allow get: if isValidId(updateId) && (resource == null || existing().published is bool || isAdmin());
-      allow list: if resource.data.published == true || resource.data.published == false || isBootstrappedAdmin();
+      allow get: if isValidId(updateId) && (resource == null || existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
       allow create: if isValidId(updateId) &&
         isValidDailyUpdate(incoming(), updateId) &&
         incoming().createdAt == request.time &&
@@ -536,10 +603,12 @@ service cloud.firestore {
 
     match /feedbackRatings/{feedbackId} {
       allow get: if isValidId(feedbackId) && (
-        (existing().schemaVersion == 2 && existing().rating >= 1) || isAdmin()
+        resource == null ||
+        (existing().schemaVersion == 2 && existing().rating >= 1 && existing().approvedForPublic == true) ||
+        isAdmin()
       );
-      allow list: if (resource.data.schemaVersion == 2 && resource.data.rating >= 1) ||
-        isBootstrappedAdmin();
+      allow list: if (resource.data.schemaVersion == 2 && resource.data.rating >= 1 && resource.data.approvedForPublic == true) ||
+        isAdmin();
       allow create: if isValidId(feedbackId) &&
         isValidFeedbackRating(incoming(), feedbackId) &&
         (!('approvedForPublic' in incoming()) || incoming().approvedForPublic == false) &&
@@ -561,15 +630,23 @@ service cloud.firestore {
     }
 
     match /studentProfiles/{studentDocId} {
-      allow get: if isValidId(studentDocId) && (resource == null || existing().schemaVersion == 1 || isAdmin());
-      allow list: if (resource.data.schemaVersion == 1 && resource.data.isActive == true) || isBootstrappedAdmin();
+      allow get: if isValidId(studentDocId) && (
+        isAdmin() ||
+        (isSignedIn() && (resource == null || ('ownerUid' in existing() && existing().ownerUid == request.auth.uid)))
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
       allow create: if isValidId(studentDocId) &&
+        isSignedIn() &&
         isValidStudentProfile(incoming(), studentDocId) &&
+        'ownerUid' in incoming() &&
+        incoming().ownerUid == request.auth.uid &&
         incoming().isActive == true &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(studentDocId) &&
         isValidStudentProfile(incoming(), studentDocId) &&
+        (isAdmin() || (isSignedIn() && 'ownerUid' in existing() && existing().ownerUid == request.auth.uid)) &&
+        (!('ownerUid' in existing()) || ('ownerUid' in incoming() && incoming().ownerUid == existing().ownerUid)) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'classLevel', 'avatarId', 'photoUrl', 'isActive', 'updatedAt']);
@@ -578,13 +655,16 @@ service cloud.firestore {
 
     match /assistantLearnedFacts/{factId} {
       allow get: if isValidId(factId) && (
-        (existing().schemaVersion == 1 && existing().active == true) || isAdmin()
+        resource == null ||
+        (existing().schemaVersion == 1 && existing().active == true) ||
+        isAdmin()
       );
-      allow list: if (resource.data.schemaVersion == 1 && resource.data.active == true) || isBootstrappedAdmin();
+      allow list: if (resource.data.schemaVersion == 1 && resource.data.active == true) || isAdmin();
       allow create: if isValidId(factId) &&
         isValidAssistantLearnedFact(incoming(), factId) &&
         incoming().active == true &&
-        incoming().createdAt == request.time;
+        incoming().createdAt == request.time &&
+        canAdminWrite(incoming());
       allow update: if false;
       allow delete: if isValidId(factId) && (isAdmin() || hasDeleteTicket('assistantLearnedFacts', factId));
     }
@@ -593,7 +673,7 @@ service cloud.firestore {
       allow get: if isValidId(itemId) && (
         resource == null || (existing().schemaVersion == 1 && existing().active == true) || isAdmin()
       );
-      allow list: if (resource.data.schemaVersion == 1 && resource.data.active == true) || isBootstrappedAdmin();
+      allow list: if (resource.data.schemaVersion == 1 && resource.data.active == true) || isAdmin();
       allow create: if isValidId(itemId) &&
         isValidAiKnowledgeItem(incoming(), itemId) &&
         incoming().createdAt == request.time &&
@@ -610,6 +690,45 @@ service cloud.firestore {
         ]) &&
         canAdminWrite(incoming());
       allow delete: if isValidId(itemId) && (isAdmin() || hasDeleteTicket('aiKnowledgeBase', itemId));
+    }
+
+    match /aiLearningQueue/{itemId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(itemId) &&
+        isValidAiLearningQueueItem(incoming(), itemId) &&
+        incoming().status == 'pending' &&
+        incoming().hitCount == 1 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) &&
+        isValidAiLearningQueueItem(incoming(), itemId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'candidateQuestion', 'candidateAnswer', 'category',
+          'status', 'confidenceScore', 'lastAuthNonce', 'updatedAt'
+        ]) &&
+        canAdminWrite(incoming());
+      allow delete: if isValidId(itemId) && (isAdmin() || hasDeleteTicket('aiLearningQueue', itemId));
+    }
+
+    match /studentNotes/{uid}/items/{noteId} {
+      allow get: if isValidId(uid) && isValidId(noteId) && isSignedIn() && request.auth.uid == uid;
+      allow list: if isValidId(uid) && isSignedIn() && request.auth.uid == uid && resource.data.ownerUid == request.auth.uid;
+      allow create: if isValidId(uid) && isValidId(noteId) && isSignedIn() && request.auth.uid == uid &&
+        isValidStudentNote(incoming(), noteId, uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) && isValidId(noteId) && isSignedIn() && request.auth.uid == uid &&
+        isValidStudentNote(incoming(), noteId, uid) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'content', 'subject', 'classLevel', 'chapter',
+          'pinned', 'favorite', 'isTrashed', 'wordCount', 'updatedAtMs', 'updatedAt'
+        ]);
+      allow delete: if isValidId(uid) && isValidId(noteId) && isSignedIn() && request.auth.uid == uid;
     }
   }
 }

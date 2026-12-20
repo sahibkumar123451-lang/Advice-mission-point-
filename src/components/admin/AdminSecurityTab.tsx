@@ -90,7 +90,8 @@ export function AdminSecurityTab({
             <span>Change Admin Passcode</span>
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Protected with SHA-256 verification directly inside Cloud Firestore Security Rules.
+            Protected with server-verified sessions and SHA-256 verification inside Cloud Firestore Security Rules.
+            When rotating passcode, also update <code className="text-sky-300">ADMIN_PASSCODE</code> in server secrets.
           </p>
         </div>
 
@@ -254,19 +255,19 @@ export function AdminSecurityTab({
         <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300">
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-            <span>Single-use replay-proof SHA-256 verification enforced in Firestore Rules.</span>
+            <span>Server-side HMAC HttpOnly sessions with brute-force rate limiting and idle timeout.</span>
           </li>
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-            <span>Zero server API dependency — edits sync directly to every open PWA.</span>
+            <span>Zero hardcoded credentials — drafts, unapproved reviews, and profiles are protected.</span>
           </li>
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-            <span>Private visitor contact emails are isolated away from public reads.</span>
+            <span>Private visitor contact emails and student notes are owner-isolated from public reads.</span>
           </li>
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-            <span>Automatic local draft recovery prevents data loss while offline.</span>
+            <span>Automatic local draft recovery and retry queue prevent data loss while offline.</span>
           </li>
         </ul>
       </div>

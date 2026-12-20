@@ -67,7 +67,7 @@ export function AdminAiTrainerCard({ isHindi, adminProofHash }: AdminAiTrainerCa
       const next = mergeLearnedFacts([record], facts);
       setFacts(next);
       saveLocalLearnedFacts(next);
-      const cloudOk = await saveAssistantLearnedFactToCloud(record);
+      const cloudOk = await saveAssistantLearnedFactToCloud(record, adminProofHash);
       setQuestionInput('');
       setAnswerInput('');
       flashFeedback(
@@ -101,7 +101,7 @@ export function AdminAiTrainerCard({ isHindi, adminProofHash }: AdminAiTrainerCa
       saveLocalLearnedFacts(next);
       let synced = 0;
       for (const item of parsed) {
-        const ok = await saveAssistantLearnedFactToCloud(item);
+        const ok = await saveAssistantLearnedFactToCloud(item, adminProofHash);
         if (ok) synced += 1;
       }
       setBulkInput('');

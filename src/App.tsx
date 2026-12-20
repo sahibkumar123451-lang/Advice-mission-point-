@@ -35,6 +35,7 @@ import {
   flushSelfNoteSyncQueue,
   listSelfNotesFromDb,
   listSyncQueueFromDb,
+  pullStudentNotesFromServer,
   saveSelfNoteLocallyAndQueue,
   setActiveNotesStudentScope,
 } from './utils/notesIndexedDb';
@@ -185,7 +186,7 @@ export default function App() {
     );
   }, [adminOpen, activeScreen]);
 
-  // Keep per-student IndexedDB scope synchronized and load scoped notes
+  // Keep per-student IndexedDB scope synchronized and load + pull scoped notes
   const loadScopedNotes = useCallback(async () => {
     const studentId = studentProfile?.id;
     setActiveNotesStudentScope(studentId);
@@ -195,6 +196,10 @@ export default function App() {
     ]);
     setSelfNotes(notes);
     setPendingSyncCount(queue.length);
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      const reconciled = await pullStudentNotesFromServer();
+      setSelfNotes(reconciled);
+    }
   }, [studentProfile?.id]);
 
   useEffect(() => {
@@ -316,7 +321,13 @@ export default function App() {
   // Smart Loading: opening splash runs ONLY on cold start (full open/relaunch).
   // Minimizing, backgrounding, or switching via Recent Apps preserves chat and app state without replaying loading.
 
+  const syncRetryTimerRef = useRef<number | null>(null);
+
   const syncPendingNotes = useCallback(async () => {
+    if (syncRetryTimerRef.current) {
+      window.clearTimeout(syncRetryTimerRef.current);
+      syncRetryTimerRef.current = null;
+    }
     setIsSyncingNotes(true);
     setSyncError('');
     try {
@@ -325,6 +336,16 @@ export default function App() {
       setPendingSyncCount(result.remainingQueue.length);
       if (result.lastError) {
         setSyncError(result.lastError);
+      }
+      const nextRetry = result.remainingQueue
+        .map((q) => q.nextRetryAt)
+        .filter((ts): ts is number => typeof ts === 'number' && Number.isFinite(ts))
+        .sort((a, b) => a - b)[0];
+      if (nextRetry && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        const delayMs = Math.max(1500, Math.min(60_000, nextRetry - Date.now()));
+        syncRetryTimerRef.current = window.setTimeout(() => {
+          void syncPendingNotes();
+        }, delayMs);
       }
     } catch (err) {
       setSyncError(err instanceof Error ? err.message : t.status.syncFailed);
@@ -337,6 +358,12 @@ export default function App() {
     if (isOnline && pendingSyncCount > 0) {
       void syncPendingNotes();
     }
+    return () => {
+      if (syncRetryTimerRef.current) {
+        window.clearTimeout(syncRetryTimerRef.current);
+        syncRetryTimerRef.current = null;
+      }
+    };
   }, [isOnline, pendingSyncCount, syncPendingNotes]);
 
   const handleCreateSelfNote = useCallback(async () => {
@@ -731,6 +758,7 @@ export default function App() {
                 }}
                 onBack={navigateBack}
                 onOpenProfileModal={() => setIsProfileModalOpen(true)}
+                isAdminUnlocked={isAdminUnlocked}
                 adminProofHash={adminProofHash}
                 onAdminSessionChange={(unlocked, proofHash) => {
                   setIsAdminUnlocked(unlocked);

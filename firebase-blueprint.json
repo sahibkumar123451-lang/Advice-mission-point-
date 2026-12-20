@@ -216,10 +216,11 @@
     },
     "StudentDirectoryProfile": {
       "title": "StudentDirectoryProfile",
-      "description": "Student profile directory entry storing student ID, full name, class level (Class 6 to Class 12), avatar, and optional photo without PII.",
+      "description": "Student profile directory entry storing student ID, owner Firebase UID, full name, class level (Class 6 to Class 12), avatar, and optional photo without PII.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "studentId": { "type": "string", "minLength": 3, "maxLength": 40 },
         "name": { "type": "string", "minLength": 2, "maxLength": 120 },
         "classLevel": { "type": "string", "minLength": 2, "maxLength": 40 },
@@ -243,9 +244,33 @@
         "keywordsText": { "type": "string", "maxLength": 400 },
         "active": { "type": "boolean" },
         "schemaVersion": { "type": "integer" },
+        "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "factText", "questionHint", "keywordsText", "active", "schemaVersion", "createdAt"]
+    },
+    "AiLearningQueueItem": {
+      "title": "AiLearningQueueItem",
+      "description": "Anonymized, PII-filtered learning candidate queued from user conversations for Admin review before promotion to the shared AI Knowledge Base.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidateQuestion": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "candidateAnswer": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "learningType": { "type": "string", "enum": ["general_fact", "language_pattern", "unanswered_question"] },
+        "language": { "type": "string", "enum": ["hi", "en", "hinglish"] },
+        "sourceSummary": { "type": "string", "enum": ["anonymous_chat", "anonymous_pattern", "anonymous_unanswered"] },
+        "normalizedHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "hitCount": { "type": "integer" },
+        "confidenceScore": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "schemaVersion": { "type": "integer" },
+        "lastAuthNonce": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "candidateQuestion", "candidateAnswer", "category", "learningType", "language", "sourceSummary", "normalizedHash", "hitCount", "confidenceScore", "status", "schemaVersion", "createdAt", "updatedAt"]
     },
     "AiKnowledgeItem": {
       "title": "AiKnowledgeItem",
@@ -267,6 +292,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "questionText", "answerText", "category", "keywordsText", "sourceName", "contentType", "normalizedHash", "active", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "StudentCloudNote": {
+      "title": "StudentCloudNote",
+      "description": "Owner-isolated personal study note synchronized from student device offline storage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 240 },
+        "content": { "type": "string", "maxLength": 40000 },
+        "subject": { "type": "string", "maxLength": 80 },
+        "classLevel": { "type": "string", "maxLength": 40 },
+        "chapter": { "type": "string", "maxLength": 120 },
+        "pinned": { "type": "boolean" },
+        "favorite": { "type": "boolean" },
+        "isTrashed": { "type": "boolean" },
+        "wordCount": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "title", "content", "subject", "classLevel", "chapter", "pinned", "favorite", "isTrashed", "wordCount", "updatedAtMs", "schemaVersion", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -333,6 +381,14 @@
     "/aiKnowledgeBase/{itemId}": {
       "schema": { "$ref": "#/entities/AiKnowledgeItem" },
       "description": "Admin-managed permanent AI knowledge base (Q&A, articles, PDF chunks, JSON/JSONL/CSV imports) readable by all users."
+    },
+    "/aiLearningQueue/{itemId}": {
+      "schema": { "$ref": "#/entities/AiLearningQueueItem" },
+      "description": "Anonymous, PII-filtered automatic AI learning candidates awaiting Admin verification before joining aiKnowledgeBase."
+    },
+    "/studentNotes/{uid}/items/{noteId}": {
+      "schema": { "$ref": "#/entities/StudentCloudNote" },
+      "description": "Owner-isolated personal student notes synced securely across online and offline sessions."
     }
   }
 }

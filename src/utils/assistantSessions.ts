@@ -8,6 +8,8 @@ export interface StoredAssistantMessage {
   lang: AssistantLang;
   createdAt: string;
   topicId?: string;
+  replyToId?: string;
+  status?: 'sent' | 'failed';
   suggestedActions?: ChatbotSuggestedAction[];
   followUp?: { question: string; topicId: string };
 }

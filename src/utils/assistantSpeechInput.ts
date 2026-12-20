@@ -53,25 +53,51 @@ export interface SpeechInputCallbacks {
 }
 
 let activeRecognition: SpeechRecognitionInstance | null = null;
+let recognitionToken = 0;
+
+function detachHandlers(rec: SpeechRecognitionInstance): void {
+  rec.onstart = null;
+  rec.onresult = null;
+  rec.onerror = null;
+  rec.onend = null;
+}
 
 export function stopSpeechInput(): void {
+  recognitionToken += 1;
   if (activeRecognition) {
+    const rec = activeRecognition;
+    activeRecognition = null;
+    detachHandlers(rec);
     try {
-      activeRecognition.stop();
+      rec.stop();
     } catch {
       try {
-        activeRecognition.abort();
+        rec.abort();
       } catch {
         // ignore
       }
     }
+  }
+}
+
+export function abortSpeechInput(): void {
+  recognitionToken += 1;
+  if (activeRecognition) {
+    const rec = activeRecognition;
     activeRecognition = null;
+    detachHandlers(rec);
+    try {
+      rec.abort();
+    } catch {
+      // ignore
+    }
   }
 }
 
 /**
  * Starts real browser Speech-to-Text microphone input in Hindi (hi-IN) or English (en-IN).
  * Streams transcript straight into the editable message box without auto-sending.
+ * Uses a generation token so late results after Send/Stop are strictly ignored.
  */
 export function startSpeechInput(
   lang: AssistantLang,
@@ -83,7 +109,8 @@ export function startSpeechInput(
     return false;
   }
 
-  stopSpeechInput();
+  abortSpeechInput();
+  const myToken = recognitionToken;
 
   try {
     const recognition = new Ctor();
@@ -95,10 +122,12 @@ export function startSpeechInput(
     let finalText = '';
 
     recognition.onstart = () => {
+      if (myToken !== recognitionToken) return;
       callbacks.onStart?.();
     };
 
     recognition.onresult = (event) => {
+      if (myToken !== recognitionToken) return;
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         const res = event.results[i];
@@ -116,6 +145,7 @@ export function startSpeechInput(
     };
 
     recognition.onerror = (event) => {
+      if (myToken !== recognitionToken) return;
       const code = String(event?.error || '');
       if (code === 'not-allowed' || code === 'service-not-allowed') {
         callbacks.onError?.('permission-denied');
@@ -132,6 +162,7 @@ export function startSpeechInput(
       if (activeRecognition === recognition) {
         activeRecognition = null;
       }
+      if (myToken !== recognitionToken) return;
       callbacks.onEnd?.();
     };
 
@@ -140,7 +171,9 @@ export function startSpeechInput(
     return true;
   } catch {
     activeRecognition = null;
-    callbacks.onError?.('failed');
+    if (myToken === recognitionToken) {
+      callbacks.onError?.('failed');
+    }
     return false;
   }
 }

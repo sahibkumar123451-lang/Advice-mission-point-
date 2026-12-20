@@ -1,7 +1,14 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInAnonymously,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
@@ -11,9 +18,15 @@ import {
   onSnapshot,
   query,
   serverTimestamp,
+  setDoc,
+  startAfter,
   Timestamp,
   where,
   writeBatch,
+  type DocumentData,
+  type Query,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
@@ -36,7 +49,6 @@ import {
   hashNormalizedEmail,
   isTransientFirebaseNetworkError,
   retryWithExponentialBackoff,
-  setStoredAdminPassHash,
   sortDailyUpdatesByDate,
   validateFeedbackInput,
 } from './coachingLogic';
@@ -46,6 +58,14 @@ import {
   removeLocalStudentFromDirectory,
   upsertLocalStudentDirectory,
 } from './studentProfile';
+import type { AiLearningQueueItem, LearningQueueStatus } from './aiLearningQueue';
+import type { SelfNoteDocument } from './selfNotesLogic';
+
+export const ADMIN_GOOGLE_PROOF_SENTINEL = 'GOOGLE_VERIFIED_ADMIN_SESSION';
+
+function isGoogleSessionSentinel(adminProofHash?: string | null): boolean {
+  return adminProofHash === ADMIN_GOOGLE_PROOF_SENTINEL && Boolean(getSignedInAdminQueueEmail());
+}
 
 function isQuotaOrOfflineError(error: unknown): boolean {
   if (isTransientFirebaseNetworkError(error)) {
@@ -391,10 +411,12 @@ export async function changeAdminPasscodeInCloud(
     const newProofHash = await computeAdminProofHash(cleanNew);
     const nonceId = createAdminAuthNonceId();
     const batch = writeBatch(db);
-    batch.set(doc(db, 'adminWriteAuth', nonceId), {
-      proofHash: currentProofHash,
-      createdAt: serverTimestamp(),
-    });
+    if (!isGoogleSessionSentinel(currentPasscode)) {
+      batch.set(doc(db, 'adminWriteAuth', nonceId), {
+        proofHash: currentProofHash,
+        createdAt: serverTimestamp(),
+      });
+    }
     batch.set(doc(db, 'adminConfig', 'security'), {
       passcodeHash: newProofHash,
       lastAuthNonce: nonceId,
@@ -405,12 +427,11 @@ export async function changeAdminPasscodeInCloud(
       baseDelayMs: 450,
       maxDelayMs: 1800,
     });
-    setStoredAdminPassHash(newProofHash);
     return { ok: true, newProofHash };
   } catch (error) {
     const text = extractFirebaseErrorText(error).toLowerCase();
     if (text.includes('permission-denied') || text.includes('missing or insufficient permissions')) {
-      return { ok: false, error: 'Current passcode is incorrect.' };
+      return { ok: false, error: 'Current passcode is incorrect or requires Google Admin auth to initialize.' };
     }
     return { ok: false, error: 'Could not update admin passcode right now. Please try again.' };
   }
@@ -527,6 +548,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
       collection(db, 'feedbackRatings'),
       where('schemaVersion', '==', 2),
       where('rating', '>=', 1),
+      where('approvedForPublic', '==', true),
     );
     const pubFbSnap = await retryWithExponentialBackoff(
       () => getDocs(pubFbQuery),
@@ -680,6 +702,7 @@ export function subscribeToPublicSiteFromFirestore(
       collection(db, 'feedbackRatings'),
       where('schemaVersion', '==', 2),
       where('rating', '>=', 1),
+      where('approvedForPublic', '==', true),
     ),
     (snap) => {
       if (!snap.empty || hasSeenCloudPublicFeedbacks) {
@@ -736,17 +759,22 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
   const result = await loadPublicSiteFromFirestore();
 
   const listAllByPublishedFlag = async (collectionName: string) => {
-    const [pubSnap, draftSnap] = await retryWithExponentialBackoff(
-      () =>
-        Promise.all([
-          getDocs(query(collection(db, collectionName), where('published', '==', true))),
-          getDocs(query(collection(db, collectionName), where('published', '==', false))),
-        ]),
+    const pubSnap = await retryWithExponentialBackoff(
+      () => getDocs(query(collection(db, collectionName), where('published', '==', true))),
       { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
     );
     const byId = new Map<string, Record<string, unknown>>();
     for (const d of pubSnap.docs) byId.set(d.id, d.data());
-    for (const d of draftSnap.docs) byId.set(d.id, d.data());
+    if (getSignedInAdminQueueEmail()) {
+      try {
+        const draftSnap = await getDocs(
+          query(collection(db, collectionName), where('published', '==', false)),
+        );
+        for (const d of draftSnap.docs) byId.set(d.id, d.data());
+      } catch {
+        // Ignore if Google admin claims are unavailable
+      }
+    }
     return Array.from(byId.entries());
   };
 
@@ -789,25 +817,29 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
     }
   }
 
-  try {
-    const fbSnap = await retryWithExponentialBackoff(
-      () =>
-        getDocs(
-          query(
-            collection(db, 'feedbackRatings'),
-            where('schemaVersion', '==', 2),
-            where('rating', '>=', 1),
+  if (getSignedInAdminQueueEmail()) {
+    try {
+      const fbSnap = await retryWithExponentialBackoff(
+        () =>
+          getDocs(
+            query(
+              collection(db, 'feedbackRatings'),
+              where('schemaVersion', '==', 2),
+              where('rating', '>=', 1),
+            ),
           ),
-        ),
-      { maxRetries: 2, baseDelayMs: 400, maxDelayMs: 1800 },
-    );
-    if (!fbSnap.empty) {
-      result.feedbacks = fbSnap.docs
-        .map((d) => mapFeedbackDoc(d.id, d.data()))
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        { maxRetries: 2, baseDelayMs: 400, maxDelayMs: 1800 },
+      );
+      if (!fbSnap.empty) {
+        result.feedbacks = fbSnap.docs
+          .map((d) => mapFeedbackDoc(d.id, d.data()))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      }
+    } catch {
+      // Ignore if unpopulated or permission denied
     }
-  } catch {
-    // Ignore if unpopulated or quota-limited
+  } else if (result.publicFeedbacks) {
+    result.feedbacks = result.publicFeedbacks.map((f) => ({ ...f }));
   }
 
   result.students = await loadStudentDirectoryFromCloud();
@@ -825,12 +857,15 @@ export async function saveCoachingAndSocialsToCloud(
   }
 
   const nonceId = createAdminAuthNonceId();
+  const useGoogleAuth = isGoogleSessionSentinel(adminProofHash);
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'adminWriteAuth', nonceId), {
-      proofHash: adminProofHash,
-      createdAt: serverTimestamp(),
-    });
+    if (!useGoogleAuth) {
+      batch.set(doc(db, 'adminWriteAuth', nonceId), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+    }
     batch.set(
       doc(db, 'coachingConfig', 'main'),
       stripUndefined({
@@ -891,12 +926,15 @@ export async function saveTeacherToCloud(
   }
 
   const nonceId = createAdminAuthNonceId();
+  const useGoogleAuth = isGoogleSessionSentinel(adminProofHash);
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'adminWriteAuth', nonceId), {
-      proofHash: adminProofHash,
-      createdAt: serverTimestamp(),
-    });
+    if (!useGoogleAuth) {
+      batch.set(doc(db, 'adminWriteAuth', nonceId), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+    }
     batch.set(
       doc(db, 'teacherConfig', 'main'),
       stripUndefined({
@@ -979,10 +1017,12 @@ export async function saveGalleryItemToCloud(
       }
 
       const batch = writeBatch(db);
-      batch.set(doc(db, 'adminWriteAuth', nonceId), {
-        proofHash: adminProofHash,
-        createdAt: serverTimestamp(),
-      });
+      if (!isGoogleSessionSentinel(adminProofHash)) {
+        batch.set(doc(db, 'adminWriteAuth', nonceId), {
+          proofHash: adminProofHash,
+          createdAt: serverTimestamp(),
+        });
+      }
       batch.set(ref, payload);
       await batch.commit();
     }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
@@ -1002,10 +1042,12 @@ export async function deleteGalleryItemFromCloud(
   try {
     await retryWithExponentialBackoff(async () => {
       const batch = writeBatch(db);
-      batch.set(doc(db, 'adminDeleteTickets', 'galleryItems', 'items', id), {
-        proofHash: adminProofHash,
-        createdAt: serverTimestamp(),
-      });
+      if (!isGoogleSessionSentinel(adminProofHash)) {
+        batch.set(doc(db, 'adminDeleteTickets', 'galleryItems', 'items', id), {
+          proofHash: adminProofHash,
+          createdAt: serverTimestamp(),
+        });
+      }
       batch.delete(doc(db, 'galleryItems', id));
       await batch.commit();
     }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
@@ -1061,10 +1103,12 @@ export async function saveLearningResourceToCloud(
       }
 
       const batch = writeBatch(db);
-      batch.set(doc(db, 'adminWriteAuth', nonceId), {
-        proofHash: adminProofHash,
-        createdAt: serverTimestamp(),
-      });
+      if (!isGoogleSessionSentinel(adminProofHash)) {
+        batch.set(doc(db, 'adminWriteAuth', nonceId), {
+          proofHash: adminProofHash,
+          createdAt: serverTimestamp(),
+        });
+      }
       batch.set(ref, payload);
       await batch.commit();
     }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
@@ -1084,10 +1128,12 @@ export async function deleteLearningResourceFromCloud(
   try {
     await retryWithExponentialBackoff(async () => {
       const batch = writeBatch(db);
-      batch.set(doc(db, 'adminDeleteTickets', 'learningHubItems', 'items', id), {
-        proofHash: adminProofHash,
-        createdAt: serverTimestamp(),
-      });
+      if (!isGoogleSessionSentinel(adminProofHash)) {
+        batch.set(doc(db, 'adminDeleteTickets', 'learningHubItems', 'items', id), {
+          proofHash: adminProofHash,
+          createdAt: serverTimestamp(),
+        });
+      }
       batch.delete(doc(db, 'learningHubItems', id));
       await batch.commit();
     }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
@@ -1137,10 +1183,12 @@ export async function saveDailyUpdateToCloud(
       }
 
       const batch = writeBatch(db);
-      batch.set(doc(db, 'adminWriteAuth', nonceId), {
-        proofHash: adminProofHash,
-        createdAt: serverTimestamp(),
-      });
+      if (!isGoogleSessionSentinel(adminProofHash)) {
+        batch.set(doc(db, 'adminWriteAuth', nonceId), {
+          proofHash: adminProofHash,
+          createdAt: serverTimestamp(),
+        });
+      }
       batch.set(ref, payload);
       await batch.commit();
     }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
@@ -1160,10 +1208,12 @@ export async function deleteDailyUpdateFromCloud(
   try {
     await retryWithExponentialBackoff(async () => {
       const batch = writeBatch(db);
-      batch.set(doc(db, 'adminDeleteTickets', 'dailyUpdates', 'items', id), {
-        proofHash: adminProofHash,
-        createdAt: serverTimestamp(),
-      });
+      if (!isGoogleSessionSentinel(adminProofHash)) {
+        batch.set(doc(db, 'adminDeleteTickets', 'dailyUpdates', 'items', id), {
+          proofHash: adminProofHash,
+          createdAt: serverTimestamp(),
+        });
+      }
       batch.delete(doc(db, 'dailyUpdates', id));
       await batch.commit();
     }, { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 });
@@ -1246,10 +1296,12 @@ export async function updateFeedbackApprovalInCloud(
   const nonceId = createAdminAuthNonceId();
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'adminWriteAuth', nonceId), {
-      proofHash: adminProofHash,
-      createdAt: serverTimestamp(),
-    });
+    if (!isGoogleSessionSentinel(adminProofHash)) {
+      batch.set(doc(db, 'adminWriteAuth', nonceId), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+    }
     batch.update(doc(db, 'feedbackRatings', id), {
       approvedForPublic: Boolean(approvedForPublic),
       lastAuthNonce: nonceId,
@@ -1276,10 +1328,12 @@ export async function deleteFeedbackFromCloud(
   try {
     await retryWithExponentialBackoff(async () => {
       const batch = writeBatch(db);
-      batch.set(doc(db, 'adminDeleteTickets', 'feedbackRatings', 'items', id), {
-        proofHash: adminProofHash,
-        createdAt: serverTimestamp(),
-      });
+      if (!isGoogleSessionSentinel(adminProofHash)) {
+        batch.set(doc(db, 'adminDeleteTickets', 'feedbackRatings', 'items', id), {
+          proofHash: adminProofHash,
+          createdAt: serverTimestamp(),
+        });
+      }
       batch.delete(doc(db, 'feedbackRatings', id));
       batch.delete(doc(db, 'feedbackPrivateContacts', id));
       await batch.commit();
@@ -1300,10 +1354,12 @@ export async function saveAppConfigToCloud(
   const nonceId = createAdminAuthNonceId();
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'adminWriteAuth', nonceId), {
-      proofHash: adminProofHash,
-      createdAt: serverTimestamp(),
-    });
+    if (!isGoogleSessionSentinel(adminProofHash)) {
+      batch.set(doc(db, 'adminWriteAuth', nonceId), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+    }
     batch.set(doc(db, 'appConfig', 'main'), {
       seoTitle: (appConfig.seoTitle || '').slice(0, 200),
       metaDescription: (appConfig.metaDescription || '').slice(0, 600),
@@ -1360,6 +1416,19 @@ export async function syncSiteDataToCloudNonDestructive(
   }
 }
 
+async function ensureStudentAuthUid(): Promise<string | null> {
+  if (auth.currentUser?.uid) return auth.currentUser.uid;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return null;
+  }
+  try {
+    const cred = await signInAnonymously(auth);
+    return cred.user?.uid || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveStudentDirectoryProfileToCloud(
   profile: StudentProfile,
 ): Promise<void> {
@@ -1370,15 +1439,23 @@ export async function saveStudentDirectoryProfileToCloud(
     return;
   }
 
+  const uid = await ensureStudentAuthUid();
+  if (!uid) return;
+
   const ref = doc(db, 'studentProfiles', profile.id);
   try {
     await retryWithExponentialBackoff(
       async () => {
         let createdAt: unknown = serverTimestamp();
+        let ownerUid = uid;
         try {
           const existingSnap = await getDoc(ref);
-          if (existingSnap.exists() && existingSnap.data()?.createdAt) {
-            createdAt = existingSnap.data().createdAt;
+          if (existingSnap.exists()) {
+            const data = existingSnap.data();
+            if (data?.createdAt) createdAt = data.createdAt;
+            if (typeof data?.ownerUid === 'string' && data.ownerUid) {
+              ownerUid = data.ownerUid;
+            }
           }
         } catch {
           // Treat as a new student document if pre-read fails
@@ -1386,6 +1463,7 @@ export async function saveStudentDirectoryProfileToCloud(
 
         const payload: Record<string, unknown> = {
           id: profile.id,
+          ownerUid,
           studentId: (profile.studentId || profile.id).slice(0, 40),
           name: profile.name.trim().slice(0, 120),
           classLevel: (profile.classLevel || 'Class 12').trim().slice(0, 40),
@@ -1416,16 +1494,26 @@ export async function loadStudentDirectoryFromCloud(): Promise<StudentProfile[]>
     return localList;
   }
 
+  // Only verified Google Admin can list the entire student directory; non-admins query only own profile
+  const isGoogleAdmin = Boolean(getSignedInAdminQueueEmail());
+  const uid = auth.currentUser?.uid;
+  if (!isGoogleAdmin && !uid) {
+    return localList;
+  }
+
   try {
+    const q = isGoogleAdmin
+      ? query(
+          collection(db, 'studentProfiles'),
+          where('schemaVersion', '==', 1),
+          where('isActive', '==', true),
+        )
+      : query(
+          collection(db, 'studentProfiles'),
+          where('ownerUid', '==', uid),
+        );
     const snap = await retryWithExponentialBackoff(
-      () =>
-        getDocs(
-          query(
-            collection(db, 'studentProfiles'),
-            where('schemaVersion', '==', 1),
-            where('isActive', '==', true),
-          ),
-        ),
+      () => getDocs(q),
       { maxRetries: 1, baseDelayMs: 400, maxDelayMs: 1200 },
     );
     const cloudList = snap.docs.map((d) => mapStudentDirectoryDoc(d.id, d.data()));
@@ -1449,10 +1537,12 @@ export async function deleteStudentDirectoryProfileFromCloud(
     await retryWithExponentialBackoff(
       async () => {
         const batch = writeBatch(db);
-        batch.set(doc(db, 'adminDeleteTickets', 'studentProfiles', 'items', id), {
-          proofHash: adminProofHash,
-          createdAt: serverTimestamp(),
-        });
+        if (!isGoogleSessionSentinel(adminProofHash)) {
+          batch.set(doc(db, 'adminDeleteTickets', 'studentProfiles', 'items', id), {
+            proofHash: adminProofHash,
+            createdAt: serverTimestamp(),
+          });
+        }
         batch.delete(doc(db, 'studentProfiles', id));
         await batch.commit();
       },
@@ -1476,8 +1566,9 @@ export interface CloudAssistantLearnedFact {
 
 export async function saveAssistantLearnedFactToCloud(
   fact: CloudAssistantLearnedFact,
+  adminProofHash?: string | null,
 ): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  if (!adminProofHash || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
     return false;
   }
   const safeId = fact.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
@@ -1488,7 +1579,14 @@ export async function saveAssistantLearnedFactToCloud(
   try {
     await retryWithExponentialBackoff(
       async () => {
+        const nonceId = createAdminAuthNonceId();
         const batch = writeBatch(db);
+        if (!isGoogleSessionSentinel(adminProofHash)) {
+          batch.set(doc(db, 'adminWriteAuth', nonceId), {
+            proofHash: adminProofHash,
+            createdAt: serverTimestamp(),
+          });
+        }
         batch.set(ref, {
           id: safeId,
           factText: safeText,
@@ -1496,6 +1594,7 @@ export async function saveAssistantLearnedFactToCloud(
           keywordsText: fact.keywordsText.trim().slice(0, 400),
           active: true,
           schemaVersion: 1,
+          lastAuthNonce: nonceId,
           createdAt: serverTimestamp(),
         });
         await batch.commit();
@@ -1562,10 +1661,12 @@ export async function deleteAssistantLearnedFactFromCloud(
     await retryWithExponentialBackoff(
       async () => {
         const batch = writeBatch(db);
-        batch.set(doc(db, 'adminDeleteTickets', 'assistantLearnedFacts', 'items', safeId), {
-          proofHash: adminProofHash,
-          createdAt: serverTimestamp(),
-        });
+        if (!isGoogleSessionSentinel(adminProofHash)) {
+          batch.set(doc(db, 'adminDeleteTickets', 'assistantLearnedFacts', 'items', safeId), {
+            proofHash: adminProofHash,
+            createdAt: serverTimestamp(),
+          });
+        }
         batch.delete(doc(db, 'assistantLearnedFacts', safeId));
         await batch.commit();
       },
@@ -1613,32 +1714,61 @@ function mapAiKnowledgeDoc(docId: string, data: Record<string, unknown>): CloudA
 }
 
 /**
- * Load active curated AI knowledge entries from Firestore (bounded for quota efficiency).
+ * Load active curated AI knowledge entries from Firestore using cursor pagination
+ * so large knowledge bases (thousands of records) load reliably without truncating at 600 items.
  */
 export async function loadAiKnowledgeBaseFromCloud(
-  maxItems = 600,
+  maxItems = 5000,
 ): Promise<CloudAiKnowledgeItem[]> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return [];
   }
+  const targetMax = Math.max(10, Math.min(10000, maxItems));
+  const PAGE_SIZE = 500;
+  const collected: CloudAiKnowledgeItem[] = [];
+  let cursorDoc: QueryDocumentSnapshot | null = null;
+
   try {
-    const q = query(
-      collection(db, 'aiKnowledgeBase'),
-      where('schemaVersion', '==', 1),
-      where('active', '==', true),
-      limit(Math.max(10, Math.min(1000, maxItems))),
-    );
-    const snap = await retryWithExponentialBackoff(() => getDocs(q), {
-      maxRetries: 2,
-      baseDelayMs: 400,
-      maxDelayMs: 1400,
-    });
-    return snap.docs
-      .map((d) => mapAiKnowledgeDoc(d.id, d.data()))
-      .filter((x) => x.answerText.length >= 2)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    while (collected.length < targetMax) {
+      const batchLimit = Math.min(PAGE_SIZE, targetMax - collected.length);
+      const q: Query<DocumentData> = cursorDoc
+        ? query(
+            collection(db, 'aiKnowledgeBase'),
+            where('schemaVersion', '==', 1),
+            where('active', '==', true),
+            startAfter(cursorDoc),
+            limit(batchLimit),
+          )
+        : query(
+            collection(db, 'aiKnowledgeBase'),
+            where('schemaVersion', '==', 1),
+            where('active', '==', true),
+            limit(batchLimit),
+          );
+
+      const snap: QuerySnapshot<DocumentData> = await retryWithExponentialBackoff(
+        () => getDocs(q),
+        {
+          maxRetries: 2,
+          baseDelayMs: 400,
+          maxDelayMs: 1400,
+        },
+      );
+
+      if (snap.empty) break;
+      for (const d of snap.docs) {
+        const mapped = mapAiKnowledgeDoc(d.id, d.data());
+        if (mapped.answerText.length >= 2) {
+          collected.push(mapped);
+        }
+      }
+      if (snap.docs.length < batchLimit) break;
+      cursorDoc = snap.docs[snap.docs.length - 1];
+    }
+
+    return collected.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   } catch {
-    return [];
+    return collected.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 }
 
@@ -1665,6 +1795,7 @@ export async function saveAiKnowledgeItemToCloud(
   }
 
   const ref = doc(db, 'aiKnowledgeBase', safeId);
+  const useGoogleAuth = isGoogleSessionSentinel(adminProofHash);
   try {
     await retryWithExponentialBackoff(
       async () => {
@@ -1677,10 +1808,12 @@ export async function saveAiKnowledgeItemToCloud(
         }
         const nonceId = createAdminAuthNonceId();
         const batch = writeBatch(db);
-        batch.set(doc(db, 'adminWriteAuth', nonceId), {
-          proofHash: adminProofHash,
-          createdAt: serverTimestamp(),
-        });
+        if (!useGoogleAuth) {
+          batch.set(doc(db, 'adminWriteAuth', nonceId), {
+            proofHash: adminProofHash,
+            createdAt: serverTimestamp(),
+          });
+        }
         const payload = {
           id: safeId,
           questionText: item.questionText.trim().slice(0, 500),
@@ -1696,11 +1829,7 @@ export async function saveAiKnowledgeItemToCloud(
           createdAt,
           updatedAt: serverTimestamp(),
         };
-        if (isUpdate) {
-          batch.set(ref, payload);
-        } else {
-          batch.set(ref, payload);
-        }
+        batch.set(ref, payload);
         await batch.commit();
       },
       { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1600 },
@@ -1718,7 +1847,7 @@ export async function saveAiKnowledgeItemToCloud(
   } catch (error) {
     const text = extractFirebaseErrorText(error).toLowerCase();
     if (text.includes('permission-denied') || text.includes('missing or insufficient permissions')) {
-      return { ok: false, error: 'Permission denied. Please re-verify your Admin Code.' };
+      return { ok: false, error: 'Permission denied. Please re-verify your Admin session.' };
     }
     if (text.includes('quota') || text.includes('resource-exhausted')) {
       return { ok: false, error: 'Daily database quota reached. Please try again later.' };
@@ -1728,8 +1857,7 @@ export async function saveAiKnowledgeItemToCloud(
 }
 
 /**
- * Batch-save imported knowledge records (JSON/JSONL/CSV/PDF chunks) to Firestore in safe chunks.
- * Uses ONE adminWriteAuth nonce per batch chunk (Firestore allows up to 500 ops per batch).
+ * Batch-save imported knowledge records (JSON/JSONL/CSV/PDF/TXT chunks) to Firestore in safe chunks.
  */
 export async function batchSaveAiKnowledgeToCloud(
   items: CloudAiKnowledgeItem[],
@@ -1743,7 +1871,8 @@ export async function batchSaveAiKnowledgeToCloud(
     return { saved: 0, failed: items.length, error: 'No internet connection.' };
   }
 
-  const CHUNK_SIZE = 200; // safe margin under Firestore 500 writes/batch limit
+  const CHUNK_SIZE = 200;
+  const useGoogleAuth = isGoogleSessionSentinel(adminProofHash);
   let saved = 0;
   let failed = 0;
   let lastError = '';
@@ -1753,10 +1882,12 @@ export async function batchSaveAiKnowledgeToCloud(
     const nonceId = createAdminAuthNonceId();
     try {
       const batch = writeBatch(db);
-      batch.set(doc(db, 'adminWriteAuth', nonceId), {
-        proofHash: adminProofHash,
-        createdAt: serverTimestamp(),
-      });
+      if (!useGoogleAuth) {
+        batch.set(doc(db, 'adminWriteAuth', nonceId), {
+          proofHash: adminProofHash,
+          createdAt: serverTimestamp(),
+        });
+      }
       for (const item of slice) {
         const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
         const answerText = item.answerText.trim().slice(0, 8000);
@@ -1791,7 +1922,7 @@ export async function batchSaveAiKnowledgeToCloud(
       failed += slice.length;
       const text = extractFirebaseErrorText(error).toLowerCase();
       if (text.includes('permission-denied')) {
-        lastError = 'Permission denied. Please re-verify your Admin Code.';
+        lastError = 'Permission denied. Please re-verify your Admin session.';
         break;
       }
       if (text.includes('quota') || text.includes('resource-exhausted')) {
@@ -1803,6 +1934,117 @@ export async function batchSaveAiKnowledgeToCloud(
   }
 
   return { saved, failed, error: lastError || undefined };
+}
+
+/**
+ * Bulk-update the category of selected knowledge entries in Firestore batches.
+ */
+export async function batchUpdateCategoryAiKnowledgeToCloud(
+  ids: string[],
+  nextCategory: string,
+  adminProofHash: string,
+): Promise<{ updated: number; error?: string }> {
+  if (!adminProofHash || ids.length === 0) {
+    return { updated: 0, error: 'Admin authentication required.' };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { updated: 0, error: 'No internet connection.' };
+  }
+
+  const safeCategory = (nextCategory.trim() || 'General').slice(0, 80);
+  const useGoogleAuth = isGoogleSessionSentinel(adminProofHash);
+  const CHUNK_SIZE = 200;
+  let updated = 0;
+
+  try {
+    for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+      const slice = ids.slice(i, i + CHUNK_SIZE);
+      const nonceId = createAdminAuthNonceId();
+      const batch = writeBatch(db);
+      if (!useGoogleAuth) {
+        batch.set(doc(db, 'adminWriteAuth', nonceId), {
+          proofHash: adminProofHash,
+          createdAt: serverTimestamp(),
+        });
+      }
+      for (const rawId of slice) {
+        const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+        if (!safeId) continue;
+        batch.update(doc(db, 'aiKnowledgeBase', safeId), {
+          category: safeCategory,
+          lastAuthNonce: nonceId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await retryWithExponentialBackoff(() => batch.commit(), {
+        maxRetries: 2,
+        baseDelayMs: 450,
+        maxDelayMs: 1600,
+      });
+      updated += slice.length;
+    }
+    return { updated };
+  } catch (error) {
+    const text = extractFirebaseErrorText(error).toLowerCase();
+    return {
+      updated,
+      error: text.includes('permission-denied')
+        ? 'Permission denied. Please re-verify your Admin session.'
+        : 'Could not bulk-update records right now.',
+    };
+  }
+}
+
+/**
+ * Bulk-delete selected or duplicate knowledge records safely with atomic delete tickets.
+ */
+export async function batchDeleteAiKnowledgeToCloud(
+  ids: string[],
+  adminProofHash: string,
+): Promise<{ deleted: number; error?: string }> {
+  if (!adminProofHash || ids.length === 0) {
+    return { deleted: 0, error: 'Admin authentication required.' };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { deleted: 0, error: 'No internet connection.' };
+  }
+
+  const useGoogleAuth = isGoogleSessionSentinel(adminProofHash);
+  const CHUNK_SIZE = 180; // 2 writes per deleted item = 360 <= 500 batch limit
+  let deleted = 0;
+
+  try {
+    for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+      const slice = ids.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const rawId of slice) {
+        const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+        if (!safeId) continue;
+        if (!useGoogleAuth) {
+          batch.set(doc(db, 'adminDeleteTickets', 'aiKnowledgeBase', 'items', safeId), {
+            proofHash: adminProofHash,
+            createdAt: serverTimestamp(),
+          });
+        }
+        batch.delete(doc(db, 'aiKnowledgeBase', safeId));
+      }
+      await retryWithExponentialBackoff(() => batch.commit(), {
+        maxRetries: 2,
+        baseDelayMs: 450,
+        maxDelayMs: 1600,
+      });
+      deleted += slice.length;
+    }
+    return { deleted };
+  } catch (error) {
+    const text = extractFirebaseErrorText(error).toLowerCase();
+    return {
+      deleted,
+      error: text.includes('permission-denied')
+        ? 'Permission denied. Please re-verify your Admin session.'
+        : 'Could not delete selected records from Cloud Database.',
+    };
+  }
 }
 
 /**
@@ -1827,10 +2069,12 @@ export async function deleteAiKnowledgeItemFromCloud(
     await retryWithExponentialBackoff(
       async () => {
         const batch = writeBatch(db);
-        batch.set(doc(db, 'adminDeleteTickets', 'aiKnowledgeBase', 'items', safeId), {
-          proofHash: adminProofHash,
-          createdAt: serverTimestamp(),
-        });
+        if (!isGoogleSessionSentinel(adminProofHash)) {
+          batch.set(doc(db, 'adminDeleteTickets', 'aiKnowledgeBase', 'items', safeId), {
+            proofHash: adminProofHash,
+            createdAt: serverTimestamp(),
+          });
+        }
         batch.delete(doc(db, 'aiKnowledgeBase', safeId));
         await batch.commit();
       },
@@ -1840,10 +2084,488 @@ export async function deleteAiKnowledgeItemFromCloud(
   } catch (error) {
     const text = extractFirebaseErrorText(error).toLowerCase();
     if (text.includes('permission-denied')) {
-      return { ok: false, error: 'Permission denied. Please re-verify your Admin Code.' };
+      return { ok: false, error: 'Permission denied. Please re-verify your Admin session.' };
     }
     return { ok: false, error: 'Could not delete record from Cloud Database.' };
   }
 }
+
+// ==================== AI LEARNING QUEUE (ANONYMIZED CANDIDATE PIPELINE) ====================
+
+const BOOTSTRAPPED_ADMIN_EMAILS = new Set([
+  'sahibkumar123451@gmail.com',
+  'hariomkumar1169@gmail.com',
+]);
+
+export function getSignedInAdminQueueEmail(): string | null {
+  const user = auth.currentUser;
+  if (!user || !user.email || !user.emailVerified) return null;
+  if (!BOOTSTRAPPED_ADMIN_EMAILS.has(user.email.toLowerCase())) return null;
+  return user.email;
+}
+
+export async function signInAdminWithGoogleForQueue(): Promise<{
+  ok: boolean;
+  email?: string;
+  error?: string;
+}> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, error: 'Please connect to the internet first.' };
+  }
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const cred = await signInWithPopup(auth, provider);
+    const email = cred.user.email?.toLowerCase() || '';
+    if (!cred.user.emailVerified || !BOOTSTRAPPED_ADMIN_EMAILS.has(email)) {
+      await signOut(auth);
+      return {
+        ok: false,
+        error: 'This Google account is not authorized to read the Cloud Learning Queue.',
+      };
+    }
+    return { ok: true, email: cred.user.email || email };
+  } catch (error) {
+    const text = extractFirebaseErrorText(error).toLowerCase();
+    if (text.includes('popup-closed') || text.includes('cancelled')) {
+      return { ok: false, error: 'Sign-in cancelled.' };
+    }
+    return { ok: false, error: 'Could not sign in with Google right now.' };
+  }
+}
+
+function mapAiLearningQueueDoc(
+  docId: string,
+  data: Record<string, unknown>,
+): AiLearningQueueItem {
+  const lType = data.learningType;
+  const learningType: AiLearningQueueItem['learningType'] =
+    lType === 'general_fact' || lType === 'language_pattern' ? lType : 'unanswered_question';
+  const langVal = data.language;
+  const language: AiLearningQueueItem['language'] =
+    langVal === 'en' || langVal === 'hinglish' ? langVal : 'hi';
+  const srcVal = data.sourceSummary;
+  const sourceSummary: AiLearningQueueItem['sourceSummary'] =
+    srcVal === 'anonymous_chat' || srcVal === 'anonymous_pattern'
+      ? srcVal
+      : 'anonymous_unanswered';
+  const statusVal = data.status;
+  const status: LearningQueueStatus =
+    statusVal === 'approved' || statusVal === 'rejected' ? statusVal : 'pending';
+
+  return {
+    id: String(data.id || docId),
+    candidateQuestion: String(data.candidateQuestion || '').trim(),
+    candidateAnswer: String(data.candidateAnswer || '').trim(),
+    category: String(data.category || 'General').trim(),
+    learningType,
+    language,
+    sourceSummary,
+    normalizedHash: String(data.normalizedHash || '').trim(),
+    hitCount: Math.max(1, Number(data.hitCount || 1)),
+    confidenceScore: Math.max(0, Math.min(100, Number(data.confidenceScore || 50))),
+    status,
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+/**
+ * Submit a pre-sanitized, consent-gated anonymous candidate strictly as `pending` (`hitCount == 1`).
+ * Never writes directly to the shared permanent `aiKnowledgeBase`.
+ */
+export async function submitAiLearningCandidateToCloud(
+  item: AiLearningQueueItem,
+): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
+  const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const safeQuestion = item.candidateQuestion.trim().slice(0, 400);
+  const safeHash = item.normalizedHash.trim().slice(0, 128);
+  if (!safeId || safeQuestion.length < 2 || safeHash.length < 8) {
+    return false;
+  }
+
+  try {
+    await retryWithExponentialBackoff(
+      async () => {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'aiLearningQueue', safeId), {
+          id: safeId,
+          candidateQuestion: safeQuestion,
+          candidateAnswer: item.candidateAnswer.trim().slice(0, 2000),
+          category: (item.category.trim() || 'General').slice(0, 80),
+          learningType: item.learningType,
+          language: item.language,
+          sourceSummary: item.sourceSummary,
+          normalizedHash: safeHash,
+          hitCount: 1,
+          confidenceScore: Math.max(0, Math.min(100, Math.round(item.confidenceScore || 50))),
+          status: 'pending',
+          schemaVersion: 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      },
+      { maxRetries: 1, baseDelayMs: 350, maxDelayMs: 1000 },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Read cross-device Learning Queue items from Firestore (strictly requires verified Admin auth).
+ * Gracefully returns [] when not signed in with Google Admin so passcode-only admins still work locally.
+ */
+export async function loadAiLearningQueueFromCloud(
+  maxItems = 150,
+): Promise<{ items: AiLearningQueueItem[]; requiresGoogleAuth: boolean }> {
+  if (!getSignedInAdminQueueEmail()) {
+    return { items: [], requiresGoogleAuth: true };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { items: [], requiresGoogleAuth: false };
+  }
+  try {
+    const q = query(
+      collection(db, 'aiLearningQueue'),
+      limit(Math.max(10, Math.min(300, maxItems))),
+    );
+    const snap = await retryWithExponentialBackoff(() => getDocs(q), {
+      maxRetries: 2,
+      baseDelayMs: 400,
+      maxDelayMs: 1400,
+    });
+    const items = snap.docs
+      .map((d) => mapAiLearningQueueDoc(d.id, d.data()))
+      .filter((x) => x.candidateQuestion.length >= 2)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return { items, requiresGoogleAuth: false };
+  } catch (error) {
+    const text = extractFirebaseErrorText(error).toLowerCase();
+    if (text.includes('permission-denied')) {
+      return { items: [], requiresGoogleAuth: true };
+    }
+    return { items: [], requiresGoogleAuth: false };
+  }
+}
+
+export async function updateAiLearningQueueItemInCloud(
+  id: string,
+  status: LearningQueueStatus,
+  adminProofHash: string,
+  patch?: {
+    candidateQuestion?: string;
+    candidateAnswer?: string;
+    category?: string;
+    confidenceScore?: number;
+  },
+): Promise<{ ok: boolean; notFound?: boolean; error?: string }> {
+  if (!adminProofHash) {
+    return { ok: false, error: 'Admin authentication required.' };
+  }
+  if (!getSignedInAdminQueueEmail()) {
+    return { ok: false, notFound: true };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, error: 'No internet connection.' };
+  }
+  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeId) return { ok: false, error: 'Invalid queue item ID.' };
+
+  const ref = doc(db, 'aiLearningQueue', safeId);
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      return { ok: false, notFound: true };
+    }
+    const nonceId = createAdminAuthNonceId();
+    const batch = writeBatch(db);
+    if (!isGoogleSessionSentinel(adminProofHash)) {
+      batch.set(doc(db, 'adminWriteAuth', nonceId), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+    }
+    const updatePayload: Record<string, unknown> = {
+      status,
+      lastAuthNonce: nonceId,
+      updatedAt: serverTimestamp(),
+    };
+    if (patch?.candidateQuestion !== undefined) {
+      updatePayload.candidateQuestion = patch.candidateQuestion.trim().slice(0, 400);
+    }
+    if (patch?.candidateAnswer !== undefined) {
+      updatePayload.candidateAnswer = patch.candidateAnswer.trim().slice(0, 2000);
+    }
+    if (patch?.category !== undefined) {
+      updatePayload.category = (patch.category.trim() || 'General').slice(0, 80);
+    }
+    if (patch?.confidenceScore !== undefined) {
+      updatePayload.confidenceScore = Math.max(0, Math.min(100, Math.round(patch.confidenceScore)));
+    }
+    batch.update(ref, updatePayload);
+    await batch.commit();
+    return { ok: true };
+  } catch (error) {
+    const text = extractFirebaseErrorText(error).toLowerCase();
+    if (text.includes('not-found')) {
+      return { ok: false, notFound: true };
+    }
+    if (text.includes('permission-denied')) {
+      return { ok: false, error: 'Permission denied. Please re-verify your Admin session.' };
+    }
+    return { ok: false, error: 'Could not update Learning Queue item.' };
+  }
+}
+
+/**
+ * Promote an Admin-verified Learning Queue candidate into the permanent shared `aiKnowledgeBase`
+ * and mark its cloud queue document `approved` atomically (when present in cloud).
+ */
+export async function approveLearningCandidateToKnowledgeCloud(
+  queueItem: AiLearningQueueItem,
+  knowledgeItem: CloudAiKnowledgeItem,
+  adminProofHash: string,
+): Promise<{ ok: boolean; error?: string; item?: CloudAiKnowledgeItem }> {
+  if (!adminProofHash) {
+    return { ok: false, error: 'Admin authentication required.' };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, error: 'No internet connection. Please reconnect to approve.' };
+  }
+
+  const safeKnowledgeId = knowledgeItem.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const answerText = knowledgeItem.answerText.trim().slice(0, 8000);
+  if (!safeKnowledgeId || answerText.length < 2) {
+    return { ok: false, error: 'Verified answer must be at least 2 characters.' };
+  }
+
+  const safeQueueId = queueItem.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  let queueDocExists = false;
+  if (safeQueueId && getSignedInAdminQueueEmail()) {
+    try {
+      const snap = await getDoc(doc(db, 'aiLearningQueue', safeQueueId));
+      queueDocExists = snap.exists();
+    } catch {
+      queueDocExists = false;
+    }
+  }
+
+  const useGoogleAuth = isGoogleSessionSentinel(adminProofHash);
+  try {
+    await retryWithExponentialBackoff(
+      async () => {
+        const nonceId = createAdminAuthNonceId();
+        const batch = writeBatch(db);
+        if (!useGoogleAuth) {
+          batch.set(doc(db, 'adminWriteAuth', nonceId), {
+            proofHash: adminProofHash,
+            createdAt: serverTimestamp(),
+          });
+        }
+        batch.set(doc(db, 'aiKnowledgeBase', safeKnowledgeId), {
+          id: safeKnowledgeId,
+          questionText: knowledgeItem.questionText.trim().slice(0, 500),
+          answerText,
+          category: (knowledgeItem.category.trim() || 'General').slice(0, 80),
+          keywordsText: knowledgeItem.keywordsText.trim().slice(0, 800),
+          sourceName: (knowledgeItem.sourceName.trim() || 'Learning Queue').slice(0, 160),
+          contentType: knowledgeItem.contentType,
+          normalizedHash: (knowledgeItem.normalizedHash.trim() || `h_${safeKnowledgeId}`).slice(0, 128),
+          active: true,
+          schemaVersion: 1,
+          lastAuthNonce: nonceId,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        if (queueDocExists) {
+          batch.update(doc(db, 'aiLearningQueue', safeQueueId), {
+            candidateQuestion: knowledgeItem.questionText.trim().slice(0, 400),
+            candidateAnswer: answerText.slice(0, 2000),
+            category: (knowledgeItem.category.trim() || 'General').slice(0, 80),
+            status: 'approved',
+            lastAuthNonce: nonceId,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      },
+      { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1600 },
+    );
+
+    const nowIso = new Date().toISOString();
+    return {
+      ok: true,
+      item: {
+        ...knowledgeItem,
+        id: safeKnowledgeId,
+        answerText,
+        updatedAt: nowIso,
+      },
+    };
+  } catch (error) {
+    const text = extractFirebaseErrorText(error).toLowerCase();
+    if (text.includes('permission-denied')) {
+      return { ok: false, error: 'Permission denied. Please re-verify your Admin session.' };
+    }
+    return { ok: false, error: 'Could not publish approved item to Cloud Database.' };
+  }
+}
+
+export async function deleteAiLearningQueueItemFromCloud(
+  id: string,
+  adminProofHash: string,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!adminProofHash || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return { ok: false, error: 'Admin session or internet required.' };
+  }
+  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeId) return { ok: false, error: 'Invalid ID.' };
+
+  try {
+    const batch = writeBatch(db);
+    if (!isGoogleSessionSentinel(adminProofHash)) {
+      batch.set(doc(db, 'adminDeleteTickets', 'aiLearningQueue', 'items', safeId), {
+        proofHash: adminProofHash,
+        createdAt: serverTimestamp(),
+      });
+    }
+    batch.delete(doc(db, 'aiLearningQueue', safeId));
+    await batch.commit();
+    return { ok: true };
+  } catch (error) {
+    const text = extractFirebaseErrorText(error).toLowerCase();
+    if (text.includes('permission-denied')) {
+      return { ok: false, error: 'Permission denied. Please re-verify your Admin session.' };
+    }
+    return { ok: false, error: 'Could not delete from Cloud Learning Queue.' };
+  }
+}
+
+// ==================== OWNER-ISOLATED STUDENT CLOUD NOTES SYNC ====================
+
+export async function syncStudentNoteToCloud(
+  note: SelfNoteDocument,
+): Promise<{ ok: boolean; offlineOrSkipped?: boolean; error?: string }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, offlineOrSkipped: true, error: 'Offline' };
+  }
+  const uid = await ensureStudentAuthUid();
+  if (!uid) {
+    return { ok: false, offlineOrSkipped: true, error: 'Firebase auth unavailable on device.' };
+  }
+
+  const safeNoteId = note.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeNoteId) return { ok: false, error: 'Invalid note ID.' };
+
+  const ref = doc(db, 'studentNotes', uid, 'items', safeNoteId);
+  try {
+    let createdAt: unknown = serverTimestamp();
+    try {
+      const existingSnap = await getDoc(ref);
+      if (existingSnap.exists() && existingSnap.data()?.createdAt) {
+        createdAt = existingSnap.data().createdAt;
+      }
+    } catch {
+      // Ignore pre-read miss
+    }
+    const contentPlain = (note.content || '').slice(0, 40000);
+    const wordCount = Math.min(
+      50000,
+      contentPlain.trim() ? contentPlain.trim().split(/\s+/).length : 0,
+    );
+    const updatedAtMs = Math.max(0, Date.parse(note.updatedAt) || Date.now());
+    await setDoc(ref, {
+      id: safeNoteId,
+      ownerUid: uid,
+      title: (note.title || 'Untitled Copy').slice(0, 240),
+      content: contentPlain,
+      subject: (note.subject || 'General').slice(0, 80),
+      classLevel: (note.classLevel || 'Class 12').slice(0, 40),
+      chapter: (note.chapter || '').slice(0, 120),
+      pinned: false,
+      favorite: Boolean(note.isFavorite),
+      isTrashed: Boolean(note.isTrashed),
+      wordCount,
+      updatedAtMs,
+      schemaVersion: 1,
+      createdAt,
+      updatedAt: serverTimestamp(),
+    });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: extractFirebaseErrorText(error) || 'Cloud note sync failed.' };
+  }
+}
+
+export async function deleteStudentNoteFromCloud(
+  noteId: string,
+): Promise<{ ok: boolean; offlineOrSkipped?: boolean; error?: string }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, offlineOrSkipped: true, error: 'Offline' };
+  }
+  const uid = await ensureStudentAuthUid();
+  if (!uid) {
+    return { ok: false, offlineOrSkipped: true, error: 'Firebase auth unavailable.' };
+  }
+  const safeNoteId = noteId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeNoteId) return { ok: false, error: 'Invalid note ID.' };
+
+  try {
+    await deleteDoc(doc(db, 'studentNotes', uid, 'items', safeNoteId));
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: extractFirebaseErrorText(error) || 'Cloud note delete failed.' };
+  }
+}
+
+export async function pullStudentNotesFromCloud(): Promise<{
+  ok: boolean;
+  notes: SelfNoteDocument[];
+}> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, notes: [] };
+  }
+  const uid = auth.currentUser?.uid || (await ensureStudentAuthUid());
+  if (!uid) return { ok: false, notes: [] };
+
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'studentNotes', uid, 'items'),
+        where('ownerUid', '==', uid),
+        limit(200),
+      ),
+    );
+    const notes: SelfNoteDocument[] = snap.docs.map((d) => {
+      const data = d.data();
+      const updatedMs = Number(data.updatedAtMs || 0);
+      const updatedIso = updatedMs > 0 ? new Date(updatedMs).toISOString() : toIsoString(data.updatedAt);
+      return {
+        id: String(data.id || d.id),
+        title: String(data.title || 'Untitled Copy'),
+        content: String(data.content || ''),
+        subject: String(data.subject || 'General'),
+        classLevel: String(data.classLevel || 'Class 12'),
+        chapter: String(data.chapter || ''),
+        isFavorite: Boolean(data.favorite),
+        isTrashed: Boolean(data.isTrashed),
+        createdAt: toIsoString(data.createdAt, updatedIso),
+        updatedAt: updatedIso,
+        syncStatus: 'synced',
+        lastSyncedAt: new Date().toISOString(),
+      };
+    });
+    return { ok: true, notes };
+  } catch {
+    return { ok: false, notes: [] };
+  }
+}
+
 
 

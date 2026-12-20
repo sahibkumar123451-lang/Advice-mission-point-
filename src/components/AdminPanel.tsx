@@ -47,15 +47,12 @@ import {
   CLASS_12_ENGLISH_CHAPTERS,
   CLASS_LEVEL_OPTIONS,
   clearAdminDraftFromStorage,
-  computeAdminProofHash,
-  DEFAULT_ADMIN_PASS_HASH,
   detectUploadCategoryAndType,
   filterAdminGalleryItems,
   filterAdminLearningResources,
   formatDisplayDate,
   formatFirebaseAdminError,
   formatTitleFromFilename,
-  getEffectiveAdminPassHash,
   getYouTubeEmbedUrl,
   isPdfFileOrUrl,
   isVideoFileOrUrl,
@@ -67,12 +64,19 @@ import {
   normalizeWhatsAppUrl,
   resolveHeroCaptionDisplay,
   saveAdminDraftToStorage,
-  setStoredAdminPassHash,
   validateCoachingInfo,
   validateGalleryInput,
   validateLearningResourceInput,
   validateTeacherProfile,
 } from '../utils/coachingLogic';
+import {
+  DEFAULT_ADMIN_IDLE_TIMEOUT_MS,
+  formatLockoutCountdown,
+  loginAdminWithGoogle,
+  loginAdminWithPasscode,
+  logoutAdminBackendSession,
+  refreshBackendAdminSession,
+} from '../utils/adminSessionClient';
 import {
   deleteDailyUpdateFromCloud,
   deleteFeedbackFromCloud,
@@ -89,7 +93,6 @@ import {
   saveTeacherToCloud,
   syncSiteDataToCloudNonDestructive,
   updateFeedbackApprovalInCloud,
-  verifyAdminPasscodeInCloud,
 } from '../utils/firebaseClient';
 import { compressImageToDataUrl, readSmallPdfAsDataUrl } from '../utils/mediaHelpers';
 import { loadOfflineSiteSnapshot } from '../utils/offlineCache';
@@ -168,6 +171,11 @@ export function AdminPanel({
   const [adminProofHash, setAdminProofHash] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
+  const [googleLoggingIn, setGoogleLoggingIn] = useState(false);
+  const [lockedUntilMs, setLockedUntilMs] = useState<number>(0);
+  const [lockSecondsLeft, setLockSecondsLeft] = useState<number>(0);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<number>(0);
+  const lastActivityRef = useRef<number>(Date.now());
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string;
     description: string;
@@ -342,14 +350,80 @@ export function AdminPanel({
     setHasRetryAction(false);
   }
 
-  function handleLockAdmin() {
+  function handleLockAdmin(reason?: string) {
     setAdminProofHash(null);
     setAdminData(null);
+    setSessionExpiresAt(0);
     setPasscode('');
-    setAuthError(null);
+    setAuthError(reason || null);
     setStatusMessage(null);
     clearErrorBanner();
+    void logoutAdminBackendSession();
   }
+
+  useEffect(() => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('acc_admin_passcode_hash_v1');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!lockedUntilMs || lockedUntilMs <= Date.now()) {
+      setLockSecondsLeft(0);
+      return;
+    }
+    const updateTick = () => {
+      const rem = Math.max(0, Math.ceil((lockedUntilMs - Date.now()) / 1000));
+      setLockSecondsLeft(rem);
+      if (rem <= 0) {
+        setLockedUntilMs(0);
+      }
+    };
+    updateTick();
+    const timer = window.setInterval(updateTick, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockedUntilMs]);
+
+  useEffect(() => {
+    if (!adminProofHash) return;
+    lastActivityRef.current = Date.now();
+    const bumpActivity = () => {
+      lastActivityRef.current = Date.now();
+    };
+    window.addEventListener('pointerdown', bumpActivity, { passive: true });
+    window.addEventListener('keydown', bumpActivity, { passive: true });
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+      if (sessionExpiresAt > 0 && now >= sessionExpiresAt) {
+        handleLockAdmin('Admin session expired. Please sign in again.');
+        return;
+      }
+      if (now - lastActivityRef.current >= DEFAULT_ADMIN_IDLE_TIMEOUT_MS) {
+        handleLockAdmin('Admin session locked due to 30 minutes of inactivity.');
+        return;
+      }
+      void refreshBackendAdminSession().then((sess) => {
+        if (!sess.authenticated) {
+          handleLockAdmin(
+            sess.expired
+              ? 'Admin session expired. Please authenticate again.'
+              : 'Admin session ended. Please sign in again.',
+          );
+        } else if (sess.expiresAt) {
+          setSessionExpiresAt(sess.expiresAt);
+        }
+      });
+    }, 60_000);
+    return () => {
+      window.removeEventListener('pointerdown', bumpActivity);
+      window.removeEventListener('keydown', bumpActivity);
+      window.clearInterval(interval);
+    };
+  }, [adminProofHash, sessionExpiresAt]);
 
   function buildLiveExportSiteData(extra?: {
     pendingItem?: GalleryItem;
@@ -687,8 +761,27 @@ export function AdminPanel({
     }
   }
 
+  function applyUnlockedAdminSession(proofHash: string, expiresAt?: number) {
+    const seeded = createSeededAdminSnapshot();
+    lastActivityRef.current = Date.now();
+    setSessionExpiresAt(expiresAt || Date.now() + 2 * 60 * 60 * 1000);
+    setLockedUntilMs(0);
+    setAdminProofHash(proofHash);
+    setAdminData(seeded);
+    setCoachingForm(seeded.coaching);
+    setFeaturesText((seeded.coaching.features || []).join('\n'));
+    setSocialForm(seeded.socialLinks);
+    setTeacherForm(seeded.teacher);
+    setSkillsText(seeded.teacher.skills.join('\n'));
+    setSubjectsText(seeded.teacher.subjectsTaught.join(', '));
+    setPasscode('');
+    setAuthError(null);
+    void fetchAdminData();
+  }
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
+    if (lockSecondsLeft > 0) return;
     setAuthError(null);
     const clean = passcode.trim();
     if (!clean) {
@@ -697,53 +790,40 @@ export function AdminPanel({
     }
     setLoggingIn(true);
     try {
-      const candidateHash = await computeAdminProofHash(clean);
-      const knownHash = getEffectiveAdminPassHash();
-
-      // INSTANT UNLOCK (<50ms): If entered passcode matches local hash or default hash,
-      // open the Admin Workspace immediately without waiting for slow Firestore network roundtrips!
-      if (candidateHash === knownHash || candidateHash === DEFAULT_ADMIN_PASS_HASH) {
-        const seeded = createSeededAdminSnapshot();
-        setAdminProofHash(candidateHash);
-        setAdminData(seeded);
-        setCoachingForm(seeded.coaching);
-        setFeaturesText((seeded.coaching.features || []).join('\n'));
-        setSocialForm(seeded.socialLinks);
-        setTeacherForm(seeded.teacher);
-        setSkillsText(seeded.teacher.skills.join('\n'));
-        setSubjectsText(seeded.teacher.subjectsTaught.join(', '));
-        setPasscode('');
-        setLoggingIn(false);
-
-        // Fetch cloud updates in the background (non-blocking)
-        void fetchAdminData();
-        void verifyAdminPasscodeInCloud(clean);
+      const res = await loginAdminWithPasscode(clean);
+      if (res.ok && res.proofHash) {
+        applyUnlockedAdminSession(res.proofHash, res.expiresAt);
         return;
       }
-
-      // If candidate does not match cached hash, try cloud verification in case it was changed elsewhere
-      const res = await verifyAdminPasscodeInCloud(clean);
-      if (res.ok && res.proofHash) {
-        setStoredAdminPassHash(res.proofHash);
-        const seeded = createSeededAdminSnapshot();
-        setAdminProofHash(res.proofHash);
-        setAdminData(seeded);
-        setCoachingForm(seeded.coaching);
-        setFeaturesText((seeded.coaching.features || []).join('\n'));
-        setSocialForm(seeded.socialLinks);
-        setTeacherForm(seeded.teacher);
-        setSkillsText(seeded.teacher.skills.join('\n'));
-        setSubjectsText(seeded.teacher.subjectsTaught.join(', '));
-        setPasscode('');
-        setLoggingIn(false);
-        void fetchAdminData();
-        return;
+      if (res.rateLimited && res.lockedUntil) {
+        setLockedUntilMs(res.lockedUntil);
       }
       setAuthError(res.error || 'Incorrect admin passcode.');
     } catch {
-      setAuthError('Incorrect admin passcode.');
+      setAuthError('Unable to verify admin passcode right now.');
     } finally {
       setLoggingIn(false);
+    }
+  }
+
+  async function handleGoogleAdminLogin() {
+    if (lockSecondsLeft > 0 || googleLoggingIn) return;
+    setAuthError(null);
+    setGoogleLoggingIn(true);
+    try {
+      const res = await loginAdminWithGoogle();
+      if (res.ok && res.proofHash) {
+        applyUnlockedAdminSession(res.proofHash, res.expiresAt);
+        return;
+      }
+      if (res.rateLimited && res.lockedUntil) {
+        setLockedUntilMs(res.lockedUntil);
+      }
+      setAuthError(res.error || 'Google Admin sign-in failed.');
+    } catch {
+      setAuthError('Google Admin sign-in unavailable right now.');
+    } finally {
+      setGoogleLoggingIn(false);
     }
   }
 
@@ -1862,7 +1942,7 @@ export function AdminPanel({
 
                 <button
                   type="button"
-                  onClick={handleLockAdmin}
+                  onClick={() => handleLockAdmin()}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 border border-sky-500/30 bg-[#0D2038] hover:bg-[#173453] rounded-lg cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
@@ -1884,7 +1964,7 @@ export function AdminPanel({
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           {!adminProofHash ? (
-            <div className="max-w-sm mx-auto py-10">
+            <div className="max-w-sm mx-auto py-10 space-y-4">
               <form onSubmit={handleLogin} autoComplete="off" className="space-y-5">
                 <div className="w-12 h-12 rounded-xl bg-sky-500/15 border border-sky-500/40 text-sky-400 flex items-center justify-center mx-auto">
                   <Lock className="w-6 h-6" aria-hidden="true" />
@@ -1892,7 +1972,7 @@ export function AdminPanel({
                 <div className="text-center space-y-1">
                   <h3 className="text-xl font-bold text-white">Administrator Access</h3>
                   <p className="text-xs sm:text-sm text-slate-400">
-                    Enter your admin passcode to manage website content live.
+                    Authenticate via server-verified passcode or authorized Google Admin account.
                   </p>
                 </div>
 
@@ -1909,10 +1989,11 @@ export function AdminPanel({
                       type={showPasscode ? 'text' : 'password'}
                       autoComplete="off"
                       autoFocus
+                      disabled={lockSecondsLeft > 0}
                       value={passcode}
                       onChange={(e) => setPasscode(e.target.value)}
                       placeholder="Enter admin passcode"
-                      className={`${INPUT_CLASS} pr-10 py-2.5`}
+                      className={`${INPUT_CLASS} pr-10 py-2.5 disabled:opacity-50`}
                     />
                     <button
                       type="button"
@@ -1925,7 +2006,13 @@ export function AdminPanel({
                   </div>
                 </div>
 
-                {authError && (
+                {lockSecondsLeft > 0 && (
+                  <p role="alert" className="text-xs font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+                    Too many failed login attempts. Try again in {formatLockoutCountdown(lockSecondsLeft)}.
+                  </p>
+                )}
+
+                {authError && lockSecondsLeft === 0 && (
                   <p role="alert" className="text-xs sm:text-sm text-rose-400 font-medium">
                     {authError}
                   </p>
@@ -1933,12 +2020,26 @@ export function AdminPanel({
 
                 <button
                   type="submit"
-                  disabled={loggingIn || !passcode.trim()}
+                  disabled={loggingIn || lockSecondsLeft > 0 || !passcode.trim()}
                   className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-50 rounded-lg cursor-pointer"
                 >
                   {loggingIn ? 'Verifying Passcode...' : 'Unlock Admin Panel'}
                 </button>
               </form>
+
+              <div className="pt-2 border-t border-zinc-800 space-y-2">
+                <button
+                  type="button"
+                  disabled={googleLoggingIn || lockSecondsLeft > 0}
+                  onClick={() => void handleGoogleAdminLogin()}
+                  className="w-full py-2.5 px-4 text-xs font-semibold text-slate-200 bg-[#0D2038] hover:bg-[#173453] border border-sky-500/30 disabled:opacity-50 rounded-lg cursor-pointer inline-flex items-center justify-center gap-2"
+                >
+                  <Shield className="w-4 h-4 text-sky-400" aria-hidden="true" />
+                  <span>
+                    {googleLoggingIn ? 'Connecting Google Account...' : 'Sign in with Authorized Google Admin'}
+                  </span>
+                </button>
+              </div>
             </div>
           ) : (() => {
             const currentSection = resolveMainSection(activeTab);
@@ -4307,7 +4408,7 @@ export function AdminPanel({
                     setStatusMessage(null);
                     setErrorMessage(msg);
                   }}
-                  onSignOut={handleLockAdmin}
+                  onSignOut={() => handleLockAdmin()}
                 />
               )}
                 </div>

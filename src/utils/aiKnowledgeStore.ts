@@ -36,9 +36,14 @@ export function normalizeForKnowledge(input: string): string {
     .replace(/\bsurinder\b|\bsurr?endr\b|\bsurr?endra\b|\bsurandra\b|\bsurr?endar\b|\bsurndra\b|\bsurendara\b/g, 'surendra')
     .replace(/सुरेन्द्र/g, 'सुरेंद्र')
     .replace(/\bhari\s+om\b/g, 'hariom')
-    .replace(/\bfee+s+\b|\bfess+\b|\bfis+\b|\bphiss?\b/g, 'fees')
-    .replace(/\btim+i?ng+s?\b|\btyming\b|\btimng\b/g, 'timing')
-    .replace(/\badm+is+i?o+n\b|\badmison\b|\badmishn\b/g, 'admission')
+    .replace(/\bfee+s+\b|\bfess+\b|\bfis+\b|\bphiss?\b|\bshulk\b|शुल्क|फीस/g, 'fees')
+    .replace(/\btim+i?ng+s?\b|\btyming\b|\btimng\b|\btime\s*table\b|समय|टाइमिंग/g, 'timing')
+    .replace(/\badm+is+i?o+n\b|\badmison\b|\badmishn\b|दाखिला|प्रवेश/g, 'admission')
+    .replace(/\bsyl+a+b+u+s+\b|\bsilebas\b|पाठ्यक्रम/g, 'syllabus')
+    .replace(/\bex+a+m+s?\b|\bpari+ksha\b|परीक्षा|एग्जाम/g, 'exam')
+    .replace(/\bteach+e+r+s?\b|\bsir\b|\bguru\b|शिक्षक|सर/g, 'teacher')
+    .replace(/\bcontac+t+\b|\bnum+b+e+r+\b|\bmobil+e+\b|संपर्क|नंबर/g, 'contact')
+    .replace(/\badd?res+s?\b|\blo+ca+ti+on\b|पता/g, 'address')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -133,6 +138,24 @@ export function deduplicateKnowledgeItems(
   return { unique, duplicates };
 }
 
+/**
+ * Return IDs of duplicate knowledge records (retaining the newest record per normalizedHash).
+ */
+export function findDuplicateKnowledgeIds(items: CloudAiKnowledgeItem[]): string[] {
+  const sorted = [...items].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  const seen = new Set<string>();
+  const duplicateIds: string[] = [];
+  for (const item of sorted) {
+    const hash = item.normalizedHash || computeKnowledgeHash(item.questionText, item.answerText);
+    if (seen.has(hash)) {
+      duplicateIds.push(item.id);
+    } else {
+      seen.add(hash);
+    }
+  }
+  return duplicateIds;
+}
+
 function editDistance(a: string, b: string): number {
   if (a === b) return 0;
   if (!a.length) return b.length;
@@ -178,8 +201,75 @@ export interface KnowledgeMatchResult {
   score: number;
 }
 
+interface IndexedKnowledgeDoc {
+  item: CloudAiKnowledgeItem;
+  iqNorm: string;
+  iaNorm: string;
+  combinedTokens: string[];
+  tokenSet: Set<string>;
+  qGrams: Set<string>;
+}
+
+interface KnowledgeSearchIndex {
+  docs: IndexedKnowledgeDoc[];
+  postings: Map<string, number[]>;
+}
+
+const knowledgeIndexCache = new WeakMap<CloudAiKnowledgeItem[], KnowledgeSearchIndex>();
+
+export function buildKnowledgeSearchIndex(items: CloudAiKnowledgeItem[]): KnowledgeSearchIndex {
+  const cached = knowledgeIndexCache.get(items);
+  if (cached) return cached;
+
+  const docs: IndexedKnowledgeDoc[] = [];
+  const postings = new Map<string, number[]>();
+
+  for (const item of items) {
+    if (!item.active) continue;
+    const iqNorm = normalizeForKnowledge(item.questionText);
+    const iaNorm = normalizeForKnowledge(item.answerText.slice(0, 600));
+    const ikNorm = normalizeForKnowledge(item.keywordsText);
+    const combinedTokens = Array.from(
+      new Set(`${iqNorm} ${ikNorm} ${iaNorm.slice(0, 260)}`.split(/\s+/).filter((w) => w.length >= 2)),
+    );
+    const idx = docs.length;
+    docs.push({
+      item,
+      iqNorm,
+      iaNorm,
+      combinedTokens,
+      tokenSet: new Set(combinedTokens),
+      qGrams: charTrigrams(iqNorm),
+    });
+
+    for (const tok of combinedTokens) {
+      let arr = postings.get(tok);
+      if (!arr) {
+        arr = [];
+        postings.set(tok, arr);
+      }
+      arr.push(idx);
+    }
+  }
+
+  const index = { docs, postings };
+  knowledgeIndexCache.set(items, index);
+  return index;
+}
+
+const KNOWLEDGE_STOPWORDS = new Set([
+  'kya', 'hai', 'hain', 'hota', 'hoti', 'hote', 'kaise', 'kab', 'kahan', 'kaun', 'kis', 'kisi',
+  'kitna', 'kitni', 'kitne', 'ka', 'ke', 'ki', 'ko', 'se', 'me', 'mein', 'par', 'pe', 'aur',
+  'ya', 'to', 'toh', 'bhi', 'ek', 'ye', 'yeh', 'wo', 'woh', 'is', 'are', 'am', 'was', 'were',
+  'what', 'when', 'where', 'who', 'which', 'how', 'why', 'the', 'for', 'of', 'in', 'on', 'to',
+  'do', 'does', 'did', 'can', 'will', 'please', 'batao', 'bataiye', 'bataye', 'ji', 'sir',
+  'क्या', 'है', 'हैं', 'होता', 'होती', 'होते', 'कैसे', 'कब', 'कहाँ', 'कौन', 'कितना', 'कितनी',
+  'का', 'के', 'की', 'को', 'से', 'में', 'पर', 'और', 'या', 'तो', 'भी', 'एक', 'यह', 'वह',
+]);
+
 /**
  * Multi-signal semantic + fuzzy + synonym + trigram search across thousands of trained records.
+ * Uses a WeakMap-cached inverted token index + IDF weighting to evaluate large datasets in milliseconds.
  */
 export function searchAiKnowledgeBase(
   rawQuery: string,
@@ -193,49 +283,99 @@ export function searchAiKnowledgeBase(
 
   const expandedTokens = extractMemoryKeywords(qNorm);
   const rawTokens = qNorm.split(/\s+/).filter((t) => t.length >= 2);
-  const qTokens = Array.from(new Set([...rawTokens, ...expandedTokens.slice(0, 18)]));
+  const contentTokens = rawTokens.filter((t) => !KNOWLEDGE_STOPWORDS.has(t));
+  const scoringTokens = contentTokens.length > 0 ? contentTokens : rawTokens;
+  const qTokens = Array.from(new Set([...scoringTokens, ...expandedTokens.slice(0, 18)]));
   const qGrams = charTrigrams(qNorm);
   const ctxNorm = contextHint ? normalizeForKnowledge(contextHint) : '';
 
+  const index = buildKnowledgeSearchIndex(items);
+  const { docs, postings } = index;
+  if (docs.length === 0) return null;
+
+  // Compute inverse document frequency for weighted matching
+  const tokenWeight = (tok: string): number => {
+    if (KNOWLEDGE_STOPWORDS.has(tok)) return 0.25;
+    const df = postings.get(tok)?.length || 0;
+    return Math.min(4.2, Math.max(1.0, Math.log(1 + docs.length / (1 + df))));
+  };
+
+  // Candidate pre-selection via inverted postings when knowledge base is large
+  const candidateCounts = new Map<number, number>();
+  for (const tok of qTokens) {
+    const exactList = postings.get(tok);
+    if (exactList) {
+      const w = tokenWeight(tok);
+      for (const docIdx of exactList) {
+        candidateCounts.set(docIdx, (candidateCounts.get(docIdx) || 0) + w);
+      }
+    }
+  }
+
+  let candidateIndices: number[];
+  if (docs.length <= 250) {
+    candidateIndices = docs.map((_, i) => i);
+  } else {
+    // Include fuzzy/prefix token postings if direct overlap is sparse
+    if (candidateCounts.size < 40) {
+      for (const tok of scoringTokens) {
+        if (tok.length < 4 || KNOWLEDGE_STOPWORDS.has(tok)) continue;
+        const prefix = tok.slice(0, 3);
+        for (const [vocabTok, docList] of postings.entries()) {
+          if (vocabTok.startsWith(prefix) || vocabTok.includes(tok)) {
+            for (const docIdx of docList) {
+              candidateCounts.set(docIdx, (candidateCounts.get(docIdx) || 0) + 0.6);
+            }
+          }
+        }
+      }
+    }
+    const ranked = Array.from(candidateCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 320)
+      .map(([docIdx]) => docIdx);
+    candidateIndices =
+      ranked.length >= 20
+        ? ranked
+        : Array.from(new Set([...ranked, ...docs.slice(0, 200).map((_, i) => i)]));
+  }
+
   let best: KnowledgeMatchResult | null = null;
 
-  for (const item of items) {
-    if (!item.active) continue;
-
-    const iqNorm = normalizeForKnowledge(item.questionText);
-    const iaNorm = normalizeForKnowledge(item.answerText.slice(0, 600));
-    const ikNorm = normalizeForKnowledge(item.keywordsText);
-    const combinedTokens = Array.from(
-      new Set(`${iqNorm} ${ikNorm} ${iaNorm.slice(0, 260)}`.split(/\s+/).filter((w) => w.length >= 2)),
-    );
-    const tokenSet = new Set(combinedTokens);
+  for (const docIdx of candidateIndices) {
+    const docEntry = docs[docIdx];
+    const { item, iqNorm, iaNorm, combinedTokens, tokenSet, qGrams: itemGrams } = docEntry;
 
     let score = 0;
 
-    // 1. Exact or strong substring match against the stored question
+    // 1. Exact or strong substring match against the stored question / answer
     if (iqNorm.length >= 4) {
-      if (qNorm === iqNorm) score += 60;
-      else if (qNorm.includes(iqNorm) || iqNorm.includes(qNorm)) score += 32;
+      if (qNorm === iqNorm) score += 62;
+      else if (qNorm.includes(iqNorm) || iqNorm.includes(qNorm)) score += 34;
+    } else if (iaNorm.length >= 6 && iaNorm.includes(qNorm)) {
+      score += 24;
     }
 
     // 2. Character trigram similarity (catches Devanagari matra typos & partial Hinglish)
     if (iqNorm.length >= 3) {
-      const tri = trigramSimilarity(qGrams, charTrigrams(iqNorm));
-      if (tri >= 0.45) score += tri * 26;
+      const tri = trigramSimilarity(qGrams, itemGrams);
+      if (tri >= 0.42) score += tri * 26;
     }
 
-    // 3. Token & typo-tolerant edit-distance overlap
-    let matchedRaw = 0;
+    // 3. IDF-weighted token & typo-tolerant edit-distance overlap
+    let matchedContent = 0;
     for (const tok of rawTokens) {
+      const isStop = KNOWLEDGE_STOPWORDS.has(tok);
+      const w = tokenWeight(tok);
       if (tokenSet.has(tok)) {
-        matchedRaw += 1;
-        score += iqNorm.includes(tok) ? 14 : 9;
+        if (!isStop) matchedContent += 1;
+        score += isStop ? 1.5 : (iqNorm.includes(tok) ? 8 : 6) * w;
         continue;
       }
-      if (tok.length >= 4) {
+      if (!isStop && tok.length >= 4) {
         let fuzzyFound = false;
         for (const cand of combinedTokens) {
-          if (cand.length < 4) continue;
+          if (cand.length < 4 || KNOWLEDGE_STOPWORDS.has(cand)) continue;
           if (cand.includes(tok) || tok.includes(cand)) {
             fuzzyFound = true;
             break;
@@ -247,7 +387,7 @@ export function searchAiKnowledgeBase(
           }
         }
         if (fuzzyFound) {
-          matchedRaw += 1;
+          matchedContent += 1;
           score += 7.5;
         }
       }
@@ -256,16 +396,16 @@ export function searchAiKnowledgeBase(
     // 4. Expanded synonym match bonus
     let synBonus = 0;
     for (const syn of qTokens) {
-      if (tokenSet.has(syn) && !rawTokens.includes(syn)) {
+      if (!KNOWLEDGE_STOPWORDS.has(syn) && tokenSet.has(syn) && !rawTokens.includes(syn)) {
         synBonus += 4;
       }
     }
     score += Math.min(synBonus, 16);
 
     // 5. Coverage ratio bonus & gentle context continuity
-    if (rawTokens.length > 0) {
-      const coverage = matchedRaw / rawTokens.length;
-      score += coverage * 16;
+    if (scoringTokens.length > 0) {
+      const coverage = matchedContent / scoringTokens.length;
+      score += coverage * 18;
     }
     if (ctxNorm && (item.category.toLowerCase().includes(ctxNorm) || iqNorm.includes(ctxNorm))) {
       score += 4;
@@ -527,6 +667,131 @@ export function chunkKnowledgeText(
 }
 
 /**
+ * Parse direct bulk text input supporting:
+ * 1) "Question = Answer", "Question => Answer", or "Question -> Answer" lines
+ * 2) "Q: ... \n A: ..." or "प्रश्न: ... \n उत्तर: ..." blocks
+ * 3) Long plain paragraphs auto-chunked safely into knowledge entries
+ */
+export function parseDirectBulkText(
+  rawText: string,
+  sourceName = 'Direct Bulk Text',
+  defaultCategory = 'Coaching',
+): CloudAiKnowledgeItem[] {
+  const normalized = (rawText || '').replace(/\r\n/g, '\n').trim();
+  if (normalized.length < 4) return [];
+
+  const out: CloudAiKnowledgeItem[] = [];
+  const plainLines: string[] = [];
+  const lines = normalized.split('\n');
+
+  let pendingQuestion: string | null = null;
+
+  const flushPlain = () => {
+    const joined = plainLines.join('\n').trim();
+    plainLines.length = 0;
+    if (joined.length >= 6) {
+      out.push(...chunkKnowledgeText(joined, sourceName, defaultCategory, 'knowledge', 1000));
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      if (pendingQuestion !== null) {
+        pendingQuestion = null;
+      }
+      if (plainLines.length > 0 && plainLines[plainLines.length - 1] !== '') {
+        plainLines.push('');
+      }
+      continue;
+    }
+
+    // Q: / Question: / प्रश्न:
+    const qMatch = line.match(/^(?:q|question|ques|प्रश्न)\s*[:.-]\s*(.+)$/i);
+    if (qMatch) {
+      flushPlain();
+      pendingQuestion = qMatch[1].trim();
+      continue;
+    }
+
+    // A: / Answer: / उत्तर:
+    const aMatch = line.match(/^(?:a|ans|answer|उत्तर|जवाब)\s*[:.-]\s*(.+)$/i);
+    if (aMatch && pendingQuestion) {
+      out.push(
+        buildKnowledgeItem({
+          questionText: pendingQuestion,
+          answerText: aMatch[1].trim(),
+          category: defaultCategory,
+          sourceName,
+          contentType: 'qa',
+        }),
+      );
+      pendingQuestion = null;
+      continue;
+    }
+
+    // Single-line Question = Answer / => / ->
+    const sepMatch = line.match(/^(.+?)\s*(?:=>|->|=)\s*(.+)$/);
+    if (sepMatch && sepMatch[1].trim().length >= 2 && sepMatch[2].trim().length >= 2) {
+      flushPlain();
+      pendingQuestion = null;
+      out.push(
+        buildKnowledgeItem({
+          questionText: sepMatch[1].trim(),
+          answerText: sepMatch[2].trim(),
+          category: defaultCategory,
+          sourceName,
+          contentType: 'qa',
+        }),
+      );
+      continue;
+    }
+
+    if (pendingQuestion) {
+      out.push(
+        buildKnowledgeItem({
+          questionText: pendingQuestion,
+          answerText: line,
+          category: defaultCategory,
+          sourceName,
+          contentType: 'qa',
+        }),
+      );
+      pendingQuestion = null;
+      continue;
+    }
+
+    plainLines.push(line);
+  }
+
+  flushPlain();
+  return out;
+}
+
+/**
+ * Parse a backup dataset (JSON or CSV) for non-destructive restoration.
+ */
+export function parseBackupRestoreDataset(
+  rawText: string,
+  fileName = 'backup.json',
+  defaultCategory = 'Custom',
+): CloudAiKnowledgeItem[] {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed) return [];
+  if (fileName.toLowerCase().endsWith('.csv') && !trimmed.startsWith('[') && !trimmed.startsWith('{')) {
+    return parseCsvDataset(trimmed, fileName, defaultCategory);
+  }
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    return parseJsonDataset(trimmed, fileName, defaultCategory);
+  }
+  if (trimmed.includes('\n')) {
+    const jsonl = parseJsonlDataset(trimmed, fileName, defaultCategory);
+    if (jsonl.length > 0) return jsonl;
+  }
+  return parseCsvDataset(trimmed, fileName, defaultCategory);
+}
+
+/**
  * Extract real readable text from an uploaded PDF file in the browser via pdfjs-dist.
  */
 export async function extractPdfTextFromFile(file: File): Promise<string> {
@@ -542,7 +807,7 @@ export async function extractPdfTextFromFile(file: File): Promise<string> {
 
   const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buf) });
   const pdf = await loadingTask.promise;
-  const maxPages = Math.min(pdf.numPages, 60);
+  const maxPages = Math.min(pdf.numPages, 250);
   const pageTexts: string[] = [];
 
   for (let p = 1; p <= maxPages; p += 1) {

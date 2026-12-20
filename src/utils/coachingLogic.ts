@@ -777,34 +777,6 @@ export async function computeAdminProofHash(passcode: string): Promise<string> {
   return sha256HexSync(payload);
 }
 
-export const DEFAULT_ADMIN_PASS_HASH =
-  '2f8f390e55a606cfac21a4b4ed46b6a7fb673bc46fde638e9488ce9627eca1d1';
-export const ADMIN_PASS_HASH_STORAGE_KEY = 'acc_admin_passcode_hash_v1';
-
-export function getEffectiveAdminPassHash(): string {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const stored = localStorage.getItem(ADMIN_PASS_HASH_STORAGE_KEY);
-      if (stored && /^[0-9a-f]{64}$/.test(stored)) {
-        return stored;
-      }
-    }
-  } catch {
-    // Ignore storage quota/security errors
-  }
-  return DEFAULT_ADMIN_PASS_HASH;
-}
-
-export function setStoredAdminPassHash(hash: string): void {
-  try {
-    if (typeof localStorage !== 'undefined' && /^[0-9a-f]{64}$/.test(hash)) {
-      localStorage.setItem(ADMIN_PASS_HASH_STORAGE_KEY, hash);
-    }
-  } catch {
-    // Ignore storage quota/security errors
-  }
-}
-
 export function applyRealtimeCloudUpdate(
   base: SiteData,
   cloud: Partial<SiteData>,

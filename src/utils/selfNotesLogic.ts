@@ -112,6 +112,7 @@ export interface SyncQueueEntry {
   operation: 'upsert' | 'delete';
   queuedAt: string;
   attempts: number;
+  nextRetryAt?: number;
   lastError?: string;
 }
 
@@ -517,6 +518,25 @@ export function stepRedo(state: NoteHistoryState): NoteHistoryState {
     past: [...state.past, state.present],
     present: next,
     future: state.future.slice(1),
+  };
+}
+
+export function computeSyncRetryDelayMs(attempts: number): number {
+  const safeAttempts = Math.max(0, Math.min(8, Math.floor(attempts)));
+  return Math.min(10 * 60 * 1000, 1500 * Math.pow(2, safeAttempts));
+}
+
+export function scheduleSyncRetryFailure(
+  entry: SyncQueueEntry,
+  errorMessage: string,
+  nowMs = Date.now(),
+): SyncQueueEntry {
+  const nextAttempts = (entry.attempts || 0) + 1;
+  return {
+    ...entry,
+    attempts: nextAttempts,
+    nextRetryAt: nowMs + computeSyncRetryDelayMs(nextAttempts),
+    lastError: errorMessage,
   };
 }
 

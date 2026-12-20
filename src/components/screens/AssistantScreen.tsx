@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowUp,
   BookOpen,
@@ -12,6 +13,7 @@ import {
   MicOff,
   MoreVertical,
   Phone,
+  RotateCcw,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -33,6 +35,7 @@ import {
   type SpeakErrorCode,
 } from '../../utils/assistantVoice';
 import {
+  abortSpeechInput,
   isSpeechInputSupported,
   startSpeechInput,
   stopSpeechInput,
@@ -50,7 +53,7 @@ import {
 import {
   loadAiKnowledgeBaseFromCloud,
   loadAssistantLearnedFactsFromCloud,
-  saveAssistantLearnedFactToCloud,
+  submitAiLearningCandidateToCloud,
 } from '../../utils/firebaseClient';
 import {
   loadCachedAiKnowledge,
@@ -58,6 +61,22 @@ import {
   saveCachedAiKnowledgeBulk,
   type CloudAiKnowledgeItem,
 } from '../../utils/aiKnowledgeStore';
+import {
+  buildSafeLearningCandidate,
+  loadAiLearningConsent,
+  saveAiLearningConsent,
+  upsertLocalLearningQueueItem,
+} from '../../utils/aiLearningQueue';
+import {
+  appendUniqueMessage,
+  createClientMessageId,
+  isLikelyNetworkError,
+  markUserMessageFailed,
+  normalizeSubmitText,
+  shouldBlockDuplicateSubmit,
+  upsertReplyForUserMessage,
+  type DuplicateSubmitGuardState,
+} from '../../utils/chatSendGuard';
 import {
   createEmptySession,
   deleteSessionFromList,
@@ -82,6 +101,8 @@ export interface AssistantMessage {
   lang: AssistantLang;
   createdAt: string;
   topicId?: string;
+  replyToId?: string;
+  status?: 'sent' | 'failed';
   suggestedActions?: ChatbotSuggestedAction[];
   followUp?: { question: string; topicId: string };
 }
@@ -91,6 +112,7 @@ interface AssistantScreenProps {
   onNavigate: (screen: AppScreen) => void;
   onBack: () => void;
   onOpenProfileModal?: () => void;
+  isAdminUnlocked?: boolean;
   adminProofHash?: string | null;
   onAdminSessionChange?: (unlocked: boolean, proofHash?: string | null) => void;
 }
@@ -196,6 +218,7 @@ export function AssistantScreen({
   onNavigate,
   onBack,
   onOpenProfileModal,
+  isAdminUnlocked = false,
   adminProofHash = null,
   onAdminSessionChange,
 }: AssistantScreenProps) {
@@ -220,13 +243,15 @@ export function AssistantScreen({
     () => initialRef.current!.activeSession.responseLang || loadSavedResponseLang(),
   );
   const [autoSpeak, setAutoSpeak] = useState<boolean>(() => loadSavedAutoSpeak());
+  const [learningConsent, setLearningConsent] = useState<boolean>(() => loadAiLearningConsent());
   const [inputQuery, setInputQuery] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [trainingModeOpen, setTrainingModeOpen] = useState(false);
-  const [localAdminProofHash, setLocalAdminProofHash] = useState<string | null>(adminProofHash);
+  // Always starts null when opening "AI Training & Settings" so fresh backend password check is enforced
+  const [trainingPanelProofHash, setTrainingPanelProofHash] = useState<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string>('');
@@ -239,6 +264,10 @@ export function AssistantScreen({
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const micBaseTextRef = useRef<string>('');
+  const isSendingRef = useRef<boolean>(false);
+  const lastSubmitGuardRef = useRef<DuplicateSubmitGuardState | null>(null);
+  const inFlightRetryIdsRef = useRef<Set<string>>(new Set());
+  const activeSessionIdRef = useRef<string>(initialRef.current!.activeSession.id);
   const contextRef = useRef<AssistantContext>({
     ...(initialRef.current!.activeSession.context || {}),
     responseLanguage: initialRef.current!.activeSession.responseLang || loadSavedResponseLang(),
@@ -247,16 +276,20 @@ export function AssistantScreen({
     initialRef.current!.activeSession.createdAt,
   );
 
-  // Sync admin proof hash from parent app when unlocked in Settings/AdminPanel
+  // Keep activeSessionIdRef synced to prevent race conditions during async replies
   useEffect(() => {
-    if (adminProofHash) {
-      setLocalAdminProofHash(adminProofHash);
-    } else {
-      setLocalAdminProofHash(null);
-    }
-  }, [adminProofHash]);
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
 
-  const effectiveAdminProofHash = localAdminProofHash || adminProofHash || null;
+  // Lock training panel immediately if parent admin session logs out
+  useEffect(() => {
+    if (!isAdminUnlocked && !adminProofHash) {
+      setTrainingPanelProofHash(null);
+      setTrainingModeOpen(false);
+    }
+  }, [adminProofHash, isAdminUnlocked]);
+
+  const effectiveAdminProofHash = trainingPanelProofHash;
 
   const showNotice = useCallback((text: string, durationMs = 4500) => {
     if (noticeTimerRef.current) {
@@ -280,7 +313,7 @@ export function AssistantScreen({
       if (active && cached.length > 0) {
         setKnowledgeBase(cached);
       }
-      const cloud = await loadAiKnowledgeBaseFromCloud(600);
+      const cloud = await loadAiKnowledgeBaseFromCloud(5000);
       if (!active || cloud.length === 0) return;
       const merged = mergeKnowledgeLists(cloud, cached);
       setKnowledgeBase(merged);
@@ -449,6 +482,14 @@ export function AssistantScreen({
     setIsListening(false);
   }, []);
 
+  const handleToggleLearningConsent = useCallback(() => {
+    setLearningConsent((prev) => {
+      const next = !prev;
+      saveAiLearningConsent(next);
+      return next;
+    });
+  }, []);
+
   const handleMicToggle = useCallback(() => {
     if (isListening) {
       handleStopMic();
@@ -587,36 +628,116 @@ export function AssistantScreen({
     [handleStopMic, onNavigate, onOpenProfileModal, siteData],
   );
 
+  const clearComposerImmediately = useCallback(() => {
+    setInputQuery('');
+    micBaseTextRef.current = '';
+    if (textareaRef.current) {
+      textareaRef.current.value = '';
+      textareaRef.current.style.height = 'auto';
+    }
+  }, []);
+
+  const queueLearningCandidateSafely = useCallback(
+    (
+      queryText: string,
+      result: Awaited<ReturnType<typeof processAssistantQuery>>,
+    ) => {
+      if (!learningConsent) return;
+      if (result.factToPersist) {
+        const sanitized = buildSafeLearningCandidate({
+          questionText: result.factToPersist.questionHint || queryText,
+          answerText: result.factToPersist.factText,
+          learningType: 'general_fact',
+          consentGranted: true,
+        });
+        if (sanitized.accepted) {
+          const { isNew, entry } = upsertLocalLearningQueueItem(sanitized.item);
+          if (isNew) {
+            void submitAiLearningCandidateToCloud(entry);
+          }
+        }
+        return;
+      }
+
+      if (result.kind === 'unknown') {
+        const sanitized = buildSafeLearningCandidate({
+          questionText: queryText,
+          answerText: '',
+          learningType: 'unanswered_question',
+          consentGranted: true,
+        });
+        if (sanitized.accepted) {
+          const { isNew, entry } = upsertLocalLearningQueueItem(sanitized.item);
+          if (isNew) {
+            void submitAiLearningCandidateToCloud(entry);
+          }
+        }
+        return;
+      }
+
+      if (result.kind !== 'save_confirmed' && queryText.length >= 10) {
+        const sanitized = buildSafeLearningCandidate({
+          questionText: queryText,
+          answerText: '',
+          learningType: 'language_pattern',
+          consentGranted: true,
+        });
+        if (sanitized.accepted) {
+          const { isNew, entry } = upsertLocalLearningQueueItem(sanitized.item);
+          if (isNew) {
+            void submitAiLearningCandidateToCloud(entry);
+          }
+        }
+      }
+    },
+    [learningConsent],
+  );
+
   const sendMessage = useCallback(
     async (rawText: string) => {
       const query = rawText.trim();
-      if (!query || isGenerating) return;
+      const nowMs = Date.now();
+      if (!query || isSendingRef.current || isGenerating) return;
+      if (shouldBlockDuplicateSubmit(lastSubmitGuardRef.current, query, nowMs)) {
+        clearComposerImmediately();
+        return;
+      }
+
+      // Synchronous lock BEFORE any React state updates or async calls
+      isSendingRef.current = true;
+      lastSubmitGuardRef.current = { textNorm: normalizeSubmitText(query), atMs: nowMs };
+
+      // Abort SpeechRecognition immediately so late onresult callbacks NEVER refill the input box
+      abortSpeechInput();
+      setIsListening(false);
 
       // Unlock speech engine right inside the user gesture (click / Enter)
       primeSpeechEngine();
       stopAssistantSpeech();
-      handleStopMic();
       setSpeakingId(null);
       showNotice('');
       setMenuOpen(false);
       setMoreMenuOpen(false);
-      setInputQuery('');
-      micBaseTextRef.current = '';
 
+      // Clear BOTH React state AND DOM textarea value synchronously
+      clearComposerImmediately();
+
+      const userMsgId = createClientMessageId('u');
       const userMessage: AssistantMessage = {
-        id: `u-${Date.now()}`,
+        id: userMsgId,
         role: 'user',
         text: query,
         lang: responseLang,
+        status: 'sent',
         createdAt: new Date().toISOString(),
       };
 
-      const targetSessionId = activeSessionId;
+      const targetSessionId = activeSessionIdRef.current;
       const isolatedRecentTurns = messages
         .slice(-6)
         .map((m) => ({ role: m.role, text: m.text }));
 
-      setMessages((prev) => [...prev, userMessage]);
+      setMessages((prev) => appendUniqueMessage(prev, userMessage));
       setIsGenerating(true);
 
       try {
@@ -633,7 +754,7 @@ export function AssistantScreen({
         });
 
         // Ignore response if user switched chats while generating
-        if (targetSessionId !== activeSessionId) {
+        if (targetSessionId !== activeSessionIdRef.current) {
           return;
         }
 
@@ -641,12 +762,12 @@ export function AssistantScreen({
           setResponseLang(result.responseLanguage);
         }
 
-        // Persist newly taught fact via `advice.ai.save` immediately locally & sync to Firestore for all users!
+        // Save taught fact locally for this user; queue anonymized copy for Admin review (never auto-publish globally!)
         if (result.factToPersist) {
           const updatedFacts = addLocalLearnedFact(result.factToPersist);
           setLearnedFacts(updatedFacts);
-          void saveAssistantLearnedFactToCloud(result.factToPersist);
         }
+        queueLearningCandidateSafely(query, result);
 
         contextRef.current = {
           responseLanguage: result.responseLanguage,
@@ -660,8 +781,9 @@ export function AssistantScreen({
         };
 
         const assistantMessage: AssistantMessage = {
-          id: `a-${Date.now()}`,
+          id: createClientMessageId('a'),
           role: 'assistant',
+          replyToId: userMsgId,
           text: result.text,
           lang: result.responseLanguage,
           createdAt: new Date().toISOString(),
@@ -670,31 +792,37 @@ export function AssistantScreen({
           followUp: result.followUp,
         };
 
-        // 1. Show text response first immediately
-        setMessages((prev) => [...prev, assistantMessage]);
+        // 1. Show text response first immediately (idempotent upsert tied to userMsgId)
+        setMessages((prev) => upsertReplyForUserMessage(prev, userMsgId, assistantMessage));
 
         // 2. Automatically speak the answer aloud right after text appears (user can stop anytime)
         if (autoSpeak && isSpeechSupported()) {
           startSpeakingMessage(assistantMessage);
         }
-      } catch {
-        if (targetSessionId !== activeSessionId) return;
+      } catch (err) {
+        if (targetSessionId !== activeSessionIdRef.current) return;
+        const networkErr = isLikelyNetworkError(err);
         const fallbackText =
           responseLang === 'en'
-            ? 'Sorry, I could not process that right now. Please try again.'
-            : 'माफ़ कीजिए, अभी उत्तर तैयार करने में समस्या आई। कृपया फिर से प्रयास करें।';
+            ? networkErr
+              ? 'Network issue while sending. Tap Retry on your message to try again.'
+              : 'Sorry, I could not process that right now. Tap Retry to try again.'
+            : networkErr
+              ? 'इंटरनेट की समस्या के कारण उत्तर नहीं आ सका। कृपया अपने संदेश के नीचे "फिर से प्रयास करें" दबाएँ।'
+              : 'माफ़ कीजिए, अभी उत्तर तैयार नहीं हो सका। कृपया "फिर से प्रयास करें" दबाएँ।';
         const errMsg: AssistantMessage = {
-          id: `a-err-${Date.now()}`,
+          id: createClientMessageId('a'),
           role: 'assistant',
+          replyToId: userMsgId,
           text: fallbackText,
           lang: responseLang,
           createdAt: new Date().toISOString(),
         };
-        setMessages((prev) => [...prev, errMsg]);
-        if (autoSpeak && isSpeechSupported()) {
-          startSpeakingMessage(errMsg);
-        }
+        setMessages((prev) =>
+          markUserMessageFailed(upsertReplyForUserMessage(prev, userMsgId, errMsg), userMsgId),
+        );
       } finally {
+        isSendingRef.current = false;
         setIsGenerating(false);
         window.setTimeout(() => {
           textareaRef.current?.focus();
@@ -702,13 +830,82 @@ export function AssistantScreen({
       }
     },
     [
-      activeSessionId,
       autoSpeak,
-      handleStopMic,
+      clearComposerImmediately,
       isGenerating,
       knowledgeBase,
       learnedFacts,
       messages,
+      queueLearningCandidateSafely,
+      responseLang,
+      showNotice,
+      siteData,
+      startSpeakingMessage,
+    ],
+  );
+
+  // Idempotent Retry handler: retries without duplicating the user bubble or refilling input box
+  const handleRetryMessage = useCallback(
+    async (userMsg: AssistantMessage) => {
+      if (isSendingRef.current || inFlightRetryIdsRef.current.has(userMsg.id)) return;
+      inFlightRetryIdsRef.current.add(userMsg.id);
+      isSendingRef.current = true;
+      setIsGenerating(true);
+      showNotice('');
+
+      const targetSessionId = activeSessionIdRef.current;
+      try {
+        const result = await processAssistantQuery(userMsg.text, {
+          siteData,
+          knowledgeBase,
+          context: {
+            ...contextRef.current,
+            responseLanguage: userMsg.lang || responseLang,
+            learnedFacts,
+          },
+          enableSemanticModel: true,
+        });
+        if (targetSessionId !== activeSessionIdRef.current) return;
+
+        if (result.factToPersist) {
+          setLearnedFacts(addLocalLearnedFact(result.factToPersist));
+        }
+        queueLearningCandidateSafely(userMsg.text, result);
+
+        const assistantMessage: AssistantMessage = {
+          id: createClientMessageId('a'),
+          role: 'assistant',
+          replyToId: userMsg.id,
+          text: result.text,
+          lang: result.responseLanguage,
+          createdAt: new Date().toISOString(),
+          topicId: result.topicId,
+          suggestedActions: result.suggestedActions,
+          followUp: result.followUp,
+        };
+        setMessages((prev) => upsertReplyForUserMessage(prev, userMsg.id, assistantMessage));
+        if (autoSpeak && isSpeechSupported()) {
+          startSpeakingMessage(assistantMessage);
+        }
+      } catch {
+        if (targetSessionId !== activeSessionIdRef.current) return;
+        setMessages((prev) => markUserMessageFailed(prev, userMsg.id));
+        showNotice(
+          responseLang === 'en'
+            ? 'Still unable to reach the assistant. Please check your connection and try again.'
+            : 'अभी भी जवाब नहीं मिल सका। कृपया इंटरनेट जाँचकर दोबारा प्रयास करें।',
+        );
+      } finally {
+        inFlightRetryIdsRef.current.delete(userMsg.id);
+        isSendingRef.current = false;
+        setIsGenerating(false);
+      }
+    },
+    [
+      autoSpeak,
+      knowledgeBase,
+      learnedFacts,
+      queueLearningCandidateSafely,
       responseLang,
       showNotice,
       siteData,
@@ -722,7 +919,7 @@ export function AssistantScreen({
       handleStopMic();
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void sendMessage(inputQuery);
     }
@@ -836,17 +1033,22 @@ export function AssistantScreen({
   }, []);
 
   const handleOpenTrainingMode = useCallback(() => {
+    if (!isAdminUnlocked) return;
     stopAssistantSpeech();
-    handleStopMic();
+    abortSpeechInput();
+    setIsListening(false);
     setSpeakingId(null);
+    setMenuOpen(false);
     setMoreMenuOpen(false);
     setSettingsModalOpen(false);
+    // Require fresh backend Admin Password verification every time the panel is opened
+    setTrainingPanelProofHash(null);
     setTrainingModeOpen(true);
-  }, [handleStopMic]);
+  }, [isAdminUnlocked]);
 
   const handleAdminAuthenticated = useCallback(
     (proofHash: string) => {
-      setLocalAdminProofHash(proofHash);
+      setTrainingPanelProofHash(proofHash);
       onAdminSessionChange?.(true, proofHash);
     },
     [onAdminSessionChange],
@@ -1092,28 +1294,56 @@ export function AssistantScreen({
                 </div>
               )}
 
-              {/* Protected AI Training Mode Entry */}
-              <div className="pt-2 border-t border-[var(--acc-border)]">
+              {/* Opt-in Automatic AI Learning Consent Toggle */}
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] px-3.5 py-3">
+                <div>
+                  <p className="text-xs font-medium text-[var(--acc-text)]">
+                    {isHindi ? 'AI सुधार में योगदान (वैकल्पिक)' : 'Help improve AI (Opt-in)'}
+                  </p>
+                  <p className="text-[11px] text-[var(--acc-muted)] leading-snug">
+                    {isHindi
+                      ? 'निजी जानकारी हटाकर केवल सामान्य सवाल एडमिन समीक्षा हेतु भेजे जाते हैं।'
+                      : 'Shares only anonymized general patterns for Admin review—never private info.'}
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={handleOpenTrainingMode}
-                  className="w-full rounded-xl border border-indigo-400/35 bg-indigo-500/12 hover:bg-indigo-500/20 px-3.5 py-3 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                  onClick={handleToggleLearningConsent}
+                  aria-pressed={learningConsent}
+                  className={`px-3 h-8 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 ${
+                    learningConsent
+                      ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                      : 'bg-[var(--acc-secondary)] text-[var(--acc-muted)] border border-[var(--acc-border)]'
+                  }`}
                 >
-                  <span className="w-9 h-9 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-sky-300 shrink-0">
-                    <ShieldCheck className="w-4 h-4" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-[var(--acc-text)]">
-                      {isHindi ? 'AI प्रशिक्षण मोड' : 'AI Training Mode'}
-                    </p>
-                    <p className="text-[11px] text-[var(--acc-muted)] truncate">
-                      {isHindi
-                        ? 'एडमिन कोड से सुरक्षित · PDF, JSON, CSV ज्ञान जोड़ें'
-                        : 'Admin protected · Manage permanent AI knowledge'}
-                    </p>
-                  </div>
+                  {learningConsent ? (isHindi ? 'चालू' : 'On') : isHindi ? 'बंद' : 'Off'}
                 </button>
               </div>
+
+              {/* Admin-Only AI Training Mode Entry */}
+              {isAdminUnlocked && (
+                <div className="pt-2 border-t border-[var(--acc-border)]">
+                  <button
+                    type="button"
+                    onClick={handleOpenTrainingMode}
+                    className="w-full rounded-xl border border-indigo-400/35 bg-indigo-500/12 hover:bg-indigo-500/20 px-3.5 py-3 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <span className="w-9 h-9 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-sky-300 shrink-0">
+                      <ShieldCheck className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-[var(--acc-text)]">
+                        {isHindi ? 'AI प्रशिक्षण एवं सेटिंग्स' : 'AI Training & Settings'}
+                      </p>
+                      <p className="text-[11px] text-[var(--acc-muted)] truncate">
+                        {isHindi
+                          ? 'एडमिन पासवर्ड सत्यापन आवश्यक'
+                          : 'Admin password required'}
+                      </p>
+                    </div>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1302,7 +1532,7 @@ export function AssistantScreen({
               </div>
             </div>
 
-            <div className="p-3 border-t border-[var(--acc-border)] shrink-0">
+            <div className="p-3 border-t border-[var(--acc-border)] shrink-0 space-y-2">
               <button
                 type="button"
                 onClick={handleNewChat}
@@ -1311,6 +1541,17 @@ export function AssistantScreen({
                 <SquarePen className="w-3.5 h-3.5" />
                 <span>{isHindi ? 'नई बातचीत' : 'New Chat'}</span>
               </button>
+
+              {isAdminUnlocked && (
+                <button
+                  type="button"
+                  onClick={handleOpenTrainingMode}
+                  className="w-full h-10 rounded-xl flex items-center justify-center gap-2 text-xs font-semibold text-sky-200 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/35 transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-sky-300" />
+                  <span>{isHindi ? 'AI Training & Settings' : 'AI Training & Settings'}</span>
+                </button>
+              )}
             </div>
           </aside>
         </div>
@@ -1360,10 +1601,22 @@ export function AssistantScreen({
               {messages.map((msg) => {
                 if (msg.role === 'user') {
                   return (
-                    <div key={msg.id} className="flex justify-end">
+                    <div key={msg.id} className="flex flex-col items-end gap-1">
                       <div className="max-w-[85%] sm:max-w-[75%] px-4 py-2.5 rounded-3xl rounded-br-lg bg-[var(--acc-secondary)] text-[var(--acc-text)] text-[15px] leading-relaxed whitespace-pre-wrap break-words border border-[var(--acc-border)]/70">
                         {msg.text}
                       </div>
+                      {msg.status === 'failed' && (
+                        <button
+                          type="button"
+                          disabled={isGenerating}
+                          onClick={() => void handleRetryMessage(msg)}
+                          className="inline-flex items-center gap-1.5 text-[11px] font-medium text-rose-300 hover:text-rose-200 px-2 py-0.5 rounded-full hover:bg-rose-500/10 cursor-pointer disabled:opacity-45"
+                        >
+                          <AlertCircle className="w-3 h-3" />
+                          <RotateCcw className="w-3 h-3" />
+                          <span>{isHindi ? 'फिर से प्रयास करें' : 'Retry'}</span>
+                        </button>
+                      )}
                     </div>
                   );
                 }
