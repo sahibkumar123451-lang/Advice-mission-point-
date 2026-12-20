@@ -719,8 +719,8 @@ export function AssistantScreen({
 
                 <p className="text-sm text-[var(--acc-muted)] leading-relaxed">
                   {responseLang === 'en'
-                    ? 'Ask anything warmly—coaching, study tips, general knowledge, or teach me with advice.ai.save.'
-                    : 'प्यार से कुछ भी पूछिए—कोचिंग, पढ़ाई, सामान्य ज्ञान या कोई भी बात। कुछ सिखाना हो तो advice.ai.save लिख दें।'}
+                    ? 'Ask anything—coaching, study topics, general knowledge, or teach me with advice.ai.save.'
+                    : 'कोचिंग, पढ़ाई, सामान्य ज्ञान या वेबसाइट की किसी भी सुविधा के बारे में बेझिझक पूछें। नई बात सिखाने के लिए advice.ai.save लिखें।'}
                 </p>
               </div>
 

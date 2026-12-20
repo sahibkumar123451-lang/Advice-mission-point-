@@ -239,8 +239,8 @@ export function matchGreetingOrConversation(
     )
   ) {
     return lang === 'en'
-      ? 'My day is going wonderfully, especially talking with you! How has your day been?'
-      : 'मेरा दिन तो बहुत अच्छा जा रहा है, और आपसे बात करके और भी अच्छा लग रहा है। आप बताइए, आपका आज का दिन कैसा रहा?';
+      ? 'My day is going well, thank you for asking! How has your day been?'
+      : 'मेरा दिन अच्छा जा रहा है, पूछने के लिए धन्यवाद। आप बताइए, आपका दिन कैसा रहा?';
   }
 
   // User replying their day went good / bad
@@ -274,8 +274,8 @@ export function matchGreetingOrConversation(
     )
   ) {
     return lang === 'en'
-      ? 'I am right here waiting to chat and help you learn. What is on your mind today?'
-      : 'मैं बस आपका इंतज़ार कर रहा था कि आपसे प्यार भरी बातें करूँ और आपकी मदद कर सकूँ। बताइए, आज क्या पूछना चाहते हैं?';
+      ? 'I am here and ready to help with your questions or studies. What would you like to know?'
+      : 'मैं यहीं आपके सवालों के जवाब देने के लिए तैयार हूँ। बताइए, आज क्या जानना या पूछना चाहते हैं?';
   }
 
   // Have you eaten? (friendly everyday chat)
@@ -284,8 +284,8 @@ export function matchGreetingOrConversation(
     /(khana khaya|khana khaye|kha liya|lunch|dinner|breakfast|खाना खाया|खाना खाए|खाना खा लिए)/.test(norm)
   ) {
     return lang === 'en'
-      ? 'That is so sweet of you to ask! I am a digital friend so I do not need food, but please make sure you eat well and stay healthy.'
-      : 'कितनी प्यारी बात पूछी आपने! मैं तो एक डिजिटल साथी हूँ इसलिए मुझे खाने की ज़रूरत नहीं होती, लेकिन आप समय पर खाना ज़रूर खाइए और अपना पूरा ध्यान रखिए।';
+      ? 'Thank you for asking! As a digital assistant I do not need food, but please make sure you eat on time and take care of yourself.'
+      : 'पूछने के लिए धन्यवाद! मैं एक डिजिटल सहायक हूँ, इसलिए मुझे खाने की आवश्यकता नहीं होती। आप अपना ध्यान रखिए और समय पर भोजन ज़रूर कीजिए।';
   }
 
   // Where do you live?
@@ -294,8 +294,8 @@ export function matchGreetingOrConversation(
     /(kaha rehte ho|kahan rahte ho|where do you live|कहाँ रहते हो|कहाँ रहते हैं)/.test(norm)
   ) {
     return lang === 'en'
-      ? 'I live right inside the Advice Coaching Classes app, serving students of Ramauli, Darbhanga, and everyone who visits.'
-      : 'जी, मैं यहीं आपके इस प्यारे से एडवाइस कोचिंग क्लासेस ऐप में रहता हूँ, ताकि जब भी आपको कोई बात पूछनी हो या प्यार से बात करनी हो, मैं तुरंत मिल सकूँ।';
+      ? 'I live right inside the Advice Coaching Classes app so you can reach me anytime.'
+      : 'जी, मैं इसी एडवाइस कोचिंग क्लासेस ऐप में रहता हूँ, ताकि जब भी आपको कोई जानकारी चाहिए हो, मैं तुरंत मदद कर सकूँ।';
   }
 
   // Compliments
@@ -306,8 +306,8 @@ export function matchGreetingOrConversation(
     )
   ) {
     return lang === 'en'
-      ? 'Thank you so much for your kind words! You are very kind too. Let me know anytime I can help.'
-      : 'अरे वाह, आपका बहुत-बहुत धन्यवाद! आप खुद भी बहुत प्यारे और अच्छे हैं। आपकी ऐसी मीठी बातें सुनकर दिल खुश हो जाता है।';
+      ? 'Thank you for the compliment! Glad I could be helpful. Let me know whenever you need anything else.'
+      : 'धन्यवाद! यह सुनकर अच्छा लगा कि मेरी मदद आपके काम आई। आगे भी कोई सवाल हो तो बेझिझक पूछिए।';
   }
 
   // How are you?
@@ -357,9 +357,9 @@ export function matchGreetingOrConversation(
           'Namaste! Glad you are here. Tell me, what can I help you with today?',
         ])
       : pickVariant(norm, [
-          'नमस्ते जी! आपसे मिलकर बहुत खुशी हुई। आप कैसे हैं? बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?',
-          'प्रणाम जी! आपका बहुत-बहुत स्वागत है। कहिए, आज किस बारे में बात करनी है?',
-          'नमस्ते जी! दिन कैसा चल रहा है आपका? कोई भी सवाल हो तो प्यार से पूछिए।',
+          'नमस्ते जी! आप कैसे हैं? बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?',
+          'प्रणाम जी! स्वागत है आपका। कहिए, आज किस विषय पर जानकारी चाहिए?',
+          'नमस्ते जी! आज क्या पूछना या समझना चाहते हैं? बेझिझक लिखिए।',
         ]);
   }
 
@@ -396,7 +396,7 @@ export function matchGreetingOrConversation(
   // Welcome
   if (/^(welcome|you are welcome|your welcome|swagat hai|स्वागत है)$/.test(norm)) {
     return lang === 'en'
-      ? 'Thank you warmly! I am always happy to help.'
+      ? 'Thank you! I am glad to help.'
       : 'आपका बहुत-बहुत धन्यवाद जी! मैं हमेशा आपकी मदद के लिए हाज़िर हूँ।';
   }
 
@@ -415,8 +415,8 @@ export function matchGreetingOrConversation(
     )
   ) {
     return lang === 'en'
-      ? 'I am Advice AI, the friendly assistant of Advice Coaching Classes. I love chatting kindly, answering general knowledge and study questions, and remembering new facts you teach me.'
-      : 'जी, मैं एडवाइस कोचिंग क्लासेस का प्यारा-सा सहायक हूँ। मैं आपसे प्यार से हिंदी में बातचीत कर सकता हूँ, कोचिंग और पढ़ाई के सवालों के जवाब दे सकता हूँ, सामान्य ज्ञान बता सकता हूँ और आप जो भी नई बात सिखाएँ, उसे याद भी रख सकता हूँ।';
+      ? 'I am Advice Assistant, the digital assistant for Advice Coaching Classes. I can help with coaching info, app features, studies, reasoning, general knowledge, and facts you teach me.'
+      : 'जी, मैं एडवाइस असिस्टेंट हूँ—एडवाइस कोचिंग क्लासेस का डिजिटल सहायक। मैं कोचिंग की जानकारी, पढ़ाई, सामान्य ज्ञान, वेबसाइट की सुविधाओं और आपके द्वारा सिखाई गई बातों के आधार पर आपकी मदद करता हूँ।';
   }
 
   // Who created you? (specifically the AI assistant -> Hariom Kumar!)
@@ -426,8 +426,8 @@ export function matchGreetingOrConversation(
     )
   ) {
     return lang === 'en'
-      ? 'I was lovingly built by Hariom Kumar, who is the first student of Surendra Sir, for Advice Coaching Classes.'
-      : 'जी, मुझे हरिओम कुमार ने बहुत मेहनत और प्यार से एडवाइस कोचिंग क्लासेस के लिए बनाया है। वे सुरेंद्र सर के सबसे पहले छात्र हैं।';
+      ? 'I was built by Hariom Kumar, the first student of Surendra Sir, for Advice Coaching Classes.'
+      : 'जी, मुझे हरिओम कुमार ने एडवाइस कोचिंग क्लासेस के लिए बनाया है। वे सुरेंद्र सर के सबसे पहले छात्र हैं।';
   }
 
   return matchRichConversation(norm, lang);
@@ -982,7 +982,7 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
 
       const extraHi = hours ? ` अभी यहाँ दर्ज समय: ${formatOfficeHoursHi(hours)}।` : '';
       return {
-        text: `जी, अभी ऐप के डेटा में सटीक फीस, बैच का समय या प्रवेश की तारीख दर्ज नहीं है।${extraHi} सही जानकारी के लिए कृपया सीधे सुरेंद्र सर से संपर्क कर लीजिए, वे आपको पूरी जानकारी प्यार से बता देंगे।`,
+        text: `जी, अभी ऐप के डेटा में सटीक फीस, बैच का समय या प्रवेश की तारीख दर्ज नहीं है।${extraHi} सटीक जानकारी के लिए कृपया सीधे सुरेंद्र सर से संपर्क करें।`,
         suggestedActions: actions,
       };
     },
@@ -1112,7 +1112,7 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
       }
 
       return {
-        text: 'जी, यह प्यारी वेबसाइट हरिओम कुमार ने बनाई है। वे सुरेंद्र सर के सबसे पहले छात्र हैं। अभी वे बिहार बोर्ड से कक्षा ग्यारहवीं में कॉमर्स पढ़ रहे हैं और उनके मैट्रिक में 387 अंक आए थे। वे 2027 में बारहवीं में जाएँगे और फरवरी 2028 में अपनी बोर्ड परीक्षा देंगे।',
+        text: 'जी, यह वेबसाइट हरिओम कुमार ने बनाई है। वे सुरेंद्र सर के सबसे पहले छात्र हैं। अभी वे बिहार बोर्ड से कक्षा ग्यारहवीं में कॉमर्स पढ़ रहे हैं और उनके मैट्रिक में 387 अंक आए थे। वे 2027 में बारहवीं में जाएँगे और फरवरी 2028 में अपनी बोर्ड परीक्षा देंगे।',
         suggestedActions: [{ label: 'हमारे बारे में देखें', action: 'nav_about' }],
       };
     },

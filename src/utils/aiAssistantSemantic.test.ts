@@ -11,6 +11,7 @@ import { formatOfficeHoursHi } from './chatbotExtras';
 import {
   buildLearnedFactRecord,
   buildQaLearnedFactRecord,
+  isTeachableFactStatement,
   matchLearnedFact,
   parseBulkTrainingLines,
   parseSaveCommand,
@@ -101,11 +102,11 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
 
     const dayRes = await processAssistantQuery('आज का दिन कैसा गया?');
     assert.equal(dayRes.kind, 'chitchat');
-    assert.ok(dayRes.text.includes('बहुत अच्छा जा रहा है'));
+    assert.ok(dayRes.text.includes('अच्छा जा रहा है'));
 
     const foodRes = await processAssistantQuery('खाना खाए?');
     assert.equal(foodRes.kind, 'chitchat');
-    assert.ok(foodRes.text.includes('डिजिटल साथी'));
+    assert.ok(foodRes.text.includes('डिजिटल सहायक'));
 
     const makerRes = await processAssistantQuery('तुम्हें किसने बनाया?');
     assert.equal(makerRes.kind, 'chitchat');
@@ -346,5 +347,63 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
 
     const motive = await processAssistantQuery('मोटिवेशन बताओ');
     assert.equal(motive.kind, 'chitchat');
+  });
+
+  it('uses respectful natural Hindi without cheesy love/sweetness phrasing', async () => {
+    const prompts = [
+      'Tumhara naam kya hai',
+      'Hello',
+      'तुम्हें किसने बनाया?',
+      'Reply in Hindi',
+      'Reply in French',
+      'fees kitni hai',
+      'रेटिंग कैसे दें?',
+      'चुटकुला सुनाओ',
+      'मोटिवेशन बताओ',
+      'सुरेंद्र सर के पापा का नाम श्री रामजी है',
+    ];
+    for (const q of prompts) {
+      const res = await processAssistantQuery(q, { siteData: DEFAULT_SITE_DATA });
+      assert.ok(
+        !/प्यार|प्यारा|प्यारी|प्यारे|मीठी|दिल खुश/.test(res.text),
+        `Found cheesy phrasing in reply for "${q}": ${res.text}`,
+      );
+    }
+
+    const saved = await processAssistantQuery('advice.ai.save', {
+      context: { responseLanguage: 'hi', pendingFactToSave: 'रविवार को टेस्ट सुबह 7 बजे है' },
+    });
+    assert.ok(!/प्यार|प्यारा|प्यारी|प्यारे|मीठी|दिल खुश/.test(saved.text));
+  });
+
+  it('solves offline reasoning, comparisons, averages, prime checks, grammar, and core school concepts', async () => {
+    const even = await processAssistantQuery('24 सम है या विषम');
+    assert.ok(even.text.includes('सम संख्या'));
+
+    const odd = await processAssistantQuery('17 सम है या विषम');
+    assert.ok(odd.text.includes('विषम संख्या'));
+
+    const cmp = await processAssistantQuery('25 और 40 में कौन बड़ा है');
+    assert.ok(cmp.text.includes('40') && cmp.text.includes('15'));
+
+    const avg = await processAssistantQuery('10, 20, 30 का औसत');
+    assert.ok(avg.text.includes('20'));
+
+    const prime = await processAssistantQuery('17 अभाज्य है या भाज्य');
+    assert.ok(prime.text.includes('अभाज्य संख्या'));
+
+    const noun = await processAssistantQuery('संज्ञा की परिभाषा बताओ');
+    assert.ok(noun.text.includes('संज्ञा') && noun.text.includes('पाँच भेद'));
+
+    const gravity = await processAssistantQuery('गुरुत्वाकर्षण क्या होता है');
+    assert.ok(gravity.text.includes('न्यूटन') && gravity.text.includes('आकर्षित'));
+
+    const gst = await processAssistantQuery('GST क्या है');
+    assert.ok(gst.text.includes('2017'));
+
+    // Study lookup phrases must NOT be falsely treated as taught facts
+    assert.equal(isTeachableFactStatement('न्यूटन के नियम समझाओ'), false);
+    assert.equal(isTeachableFactStatement('ओम का नियम क्या होता है'), false);
+    assert.equal(isTeachableFactStatement('सुरेंद्र सर के पापा का नाम श्री रामजी है'), true);
   });
 });

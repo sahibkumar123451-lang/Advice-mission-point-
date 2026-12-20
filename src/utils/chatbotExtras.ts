@@ -98,8 +98,8 @@ export function matchWebsiteFeature(
         lang === 'en'
           ? 'You can rate Advice Coaching Classes from 1 to 5 stars and share suggestions inside the Contact page. Just enter your name, pick your stars, write an optional message or email, and submit. Admin reviews and approves top ratings to display publicly.'
           : pickVariant(norm, [
-              'जी, आप संपर्क वाले पन्ने पर जाकर अपनी प्यारी रेटिंग और सुझाव आसानी से दे सकते हैं। वहाँ अपना नाम लिखिए, एक से पाँच सितारों में से अपनी पसंद चुनिए और चाहें तो अपना अनुभव या ईमेल भी लिखकर भेज दीजिए। बढ़िया रेटिंग को एडमिन सबके देखने के लिए प्रकाशित भी करते हैं।',
-              'जी बिल्कुल! वेबसाइट को रेटिंग देने या सुझाव भेजने के लिए नीचे से संपर्क भाग खोल लीजिए। वहाँ नाम और सितारे चुनना ज़रूरी है, और साथ में अपना संदेश लिखकर तुरंत भेजा जा सकता है। आपकी राय हमारे लिए बहुत कीमती है।',
+              'जी, आप संपर्क वाले पन्ने पर जाकर अपनी रेटिंग और सुझाव आसानी से दे सकते हैं। वहाँ अपना नाम लिखिए, एक से पाँच सितारों में से अपनी पसंद चुनिए और चाहें तो अपना अनुभव या ईमेल भी लिखकर भेज दीजिए। बढ़िया रेटिंग को एडमिन सबके देखने के लिए प्रकाशित भी करते हैं।',
+              'जी बिल्कुल! वेबसाइट को रेटिंग देने या सुझाव भेजने के लिए नीचे से संपर्क भाग खोल लीजिए। वहाँ नाम और सितारे चुनना ज़रूरी है, और साथ में अपना संदेश लिखकर तुरंत भेजा जा सकता है। आपकी राय हमारे लिए बहुत उपयोगी है।',
             ]),
       suggestedActions: [
         { label: lang === 'en' ? 'Open Contact & Rate' : 'संपर्क खोलकर रेटिंग दें', action: 'nav_contact' },
@@ -235,7 +235,7 @@ export function matchWebsiteFeature(
       text:
         lang === 'en'
           ? 'Coaching moments, classroom photos, and study videos can be viewed on the Home screen gallery and inside Photo Notes under the Notes section.'
-          : 'जी, कोचिंग और कक्षा की प्यारी तस्वीरें आपको मुख्य पन्ने पर और नोट्स के फोटो नोट्स भाग में दिख जाती हैं, जहाँ आप उन्हें बड़ा करके भी देख सकते हैं।',
+          : 'जी, कोचिंग और कक्षा की तस्वीरें आपको मुख्य पन्ने पर और नोट्स के फोटो नोट्स भाग में दिख जाती हैं, जहाँ आप उन्हें बड़ा करके भी देख सकते हैं।',
       suggestedActions: [{ label: lang === 'en' ? 'Open Notes' : 'नोट्स खोलें', action: 'nav_notes' }],
     };
   }
@@ -271,7 +271,7 @@ export function matchWebsiteFeature(
       text:
         lang === 'en'
           ? 'Add your name, class (6th to 12th), and avatar or photo in Student Profile to get a personal welcome on the Home screen. You can edit it anytime from Settings.'
-          : 'जी, अपनी छात्र प्रोफाइल में आप अपना नाम, कक्षा 6 से 12 तक में से अपनी कक्षा और अपनी पसंद का चित्र या फोटो जोड़ सकते हैं। इससे मुख्य पन्ने पर आपका प्यारा व्यक्तिगत स्वागत दिखता है और सेटिंग्स से इसे कभी भी बदला जा सकता है।',
+          : 'जी, अपनी छात्र प्रोफाइल में आप अपना नाम, कक्षा 6 से 12 तक में से अपनी कक्षा और अपनी पसंद का चित्र या फोटो जोड़ सकते हैं। इससे मुख्य पन्ने पर आपका व्यक्तिगत स्वागत दिखता है और सेटिंग्स से इसे कभी भी बदला जा सकता है।',
       suggestedActions: [{ label: lang === 'en' ? 'Open Profile' : 'प्रोफाइल खोलें', action: 'open_profile' }],
     };
   }
@@ -305,8 +305,8 @@ export function matchRichConversation(
       return 'Why did the math book look sad? Because it had too many problems! Keep smiling!';
     }
     return pickVariant(norm, [
-      'अच्छा जी, सुनिए एक प्यारा-सा चुटकुला! शिक्षक ने छात्र से पूछा—बताओ, सबसे पुरानी चीज़ क्या है? छात्र ने मुस्कुराकर कहा—जी, हमारी किताब, क्योंकि वह हर साल नई मिलती है पर ज्ञान सदियों पुराना होता है! मुस्कुराते रहिए।',
-      'लीजिए एक हल्का-फुल्का चुटकुला—पिताजी बोले, बेटा परीक्षा कैसी रही? बेटा बोला, बहुत आसान थी, इसलिए बाकी बच्चों का भला सोचकर मैंने कुछ सवाल उनके लिए छोड़ दिए! हा हा, थोड़ा हँसना भी ज़रूरी है।',
+      'सुनिए एक हल्का-फुल्का चुटकुला—शिक्षक ने छात्र से पूछा: बताओ, सबसे पुरानी चीज़ क्या है? छात्र ने जवाब दिया: जी, हमारी किताब, क्योंकि वह हर साल नई मिलती है पर ज्ञान सदियों पुराना होता है!',
+      'लीजिए एक मज़ेदार चुटकुला—पिताजी बोले, बेटा परीक्षा कैसी रही? बेटा बोला, बहुत आसान थी, इसलिए बाकी बच्चों का भला सोचकर मैंने कुछ सवाल उनके लिए छोड़ दिए!',
     ]);
   }
 
@@ -316,9 +316,9 @@ export function matchRichConversation(
       return 'Remember: small daily steps build great futures. Keep struggling with patience, and success will surely follow!';
     }
     return pickVariant(norm, [
-      'लीजिए आपके लिए एक प्यारा सुविचार—कोशिश करने वालों की कभी हार नहीं होती। आज की थोड़ी-सी मेहनत ही कल आपकी सबसे बड़ी कामयाबी बनेगी। खुद पर भरोसा रखिए!',
-      'जी, यह बात हमेशा याद रखिए—सफ़र कितना भी लंबा हो, शुरुआत हमेशा एक छोटे कदम से होती है। मन लगाकर आगे बढ़ते रहिए, मैं हमेशा आपके साथ हूँ।',
-      'संघर्ष करो, सफलता प्राप्त करो—क्योंकि चमकते वही हैं जो मेहनत की आग में तपककर निखरते हैं। आप सचमुच बहुत कुछ बड़ा कर सकते हैं!',
+      'कोशिश करने वालों की कभी हार नहीं होती। आज की नियमित मेहनत ही कल आपकी सबसे बड़ी कामयाबी बनेगी। खुद पर भरोसा रखिए!',
+      'सफ़र कितना भी लंबा हो, शुरुआत हमेशा एक छोटे कदम से होती है। निरंतर अभ्यास करते रहिए, परिणाम ज़रूर अच्छा मिलेगा।',
+      'संघर्ष करो, सफलता प्राप्त करो—चमकते वही हैं जो मेहनत से नहीं घबराते। आप अपनी तैयारी से बहुत आगे बढ़ सकते हैं!',
     ]);
   }
 
@@ -487,3 +487,199 @@ export function matchExpandedGkAndMath(
   }
   return null;
 }
+
+/**
+ * Offline reasoning, comparison, number properties, averages, grammar basics,
+ * and Class 6–12 core science/civics/commerce explanations in clear, respectful Hindi.
+ */
+export function matchReasoningAndConcepts(
+  rawQuery: string,
+  norm: string,
+  lang: AssistantLang,
+): string | null {
+  // 1. Even / Odd check (e.g., "17 सम है या विषम", "is 24 even or odd")
+  const evenOddMatch = rawQuery.match(
+    /(-?\d+)\s*(?:सम|विषम|even|odd)|(?:even\s+or\s+odd|odd\s+or\s+even)\s*(-?\d+)/i,
+  );
+  if (evenOddMatch && /(सम|विषम|even|odd)/i.test(rawQuery)) {
+    const n = Number(evenOddMatch[1] ?? evenOddMatch[2]);
+    if (Number.isFinite(n)) {
+      const isEven = n % 2 === 0;
+      if (lang === 'en') {
+        return `${n} is an ${isEven ? 'even' : 'odd'} number because when divided by 2, the remainder is ${Math.abs(n % 2)}.`;
+      }
+      return isEven
+        ? `जी, ${n} एक सम संख्या है, क्योंकि इसे 2 से भाग देने पर शेषफल 0 बचता है।`
+        : `जी, ${n} एक विषम संख्या है, क्योंकि इसे 2 से भाग देने पर शेषफल 1 बचता है।`;
+    }
+  }
+
+  // 2. Compare two numbers (e.g., "25 और 40 में कौन बड़ा है", "which is greater 18 or 12", "छोटा कौन")
+  if (
+    /(बड़ा|बड़ी|बडा|छोटा|छोटी|greater|bigger|larger|smaller|compare|तुलना|अंतर)/i.test(rawQuery) &&
+    !/(ग्रह|महासागर|देश|राज्य|नदी|पर्वत|इंसान|शरीर|planet|ocean|country|state|river|mountain)/i.test(rawQuery)
+  ) {
+    const nums = rawQuery.match(/-?\d+(?:\.\d+)?/g)?.map(Number).filter(Number.isFinite) || [];
+    if (nums.length >= 2) {
+      const a = nums[0];
+      const b = nums[1];
+      const diff = Math.abs(a - b);
+      const diffStr = Number.isInteger(diff) ? String(diff) : diff.toFixed(2);
+      if (a === b) {
+        return lang === 'en'
+          ? `Both numbers (${a} and ${b}) are equal.`
+          : `जी, दोनों संख्याएँ (${a} और ${b}) बिल्कुल बराबर हैं।`;
+      }
+      const larger = Math.max(a, b);
+      const smaller = Math.min(a, b);
+      if (/(छोटा|छोटी|smaller)/i.test(rawQuery) && !/(बड़ा|बड़ी|बडा|greater|bigger|larger)/i.test(rawQuery)) {
+        return lang === 'en'
+          ? `Between ${a} and ${b}, ${smaller} is smaller (by ${diffStr}).`
+          : `जी, ${a} और ${b} में ${smaller} छोटा है (दोनों में ${diffStr} का अंतर है)।`;
+      }
+      return lang === 'en'
+        ? `Between ${a} and ${b}, ${larger} is greater than ${smaller} by ${diffStr}.`
+        : `जी, ${a} और ${b} में ${larger} बड़ा है। यह ${smaller} से ${diffStr} अधिक है।`;
+    }
+  }
+
+  // 3. Average / औसत (e.g., "10, 20, 30 का औसत", "average of 4, 8, 12")
+  if (/(औसत|ausat|average|mean)/i.test(rawQuery)) {
+    const nums = rawQuery.match(/-?\d+(?:\.\d+)?/g)?.map(Number).filter(Number.isFinite) || [];
+    if (nums.length >= 2 && nums.length <= 20) {
+      const sum = nums.reduce((acc, v) => acc + v, 0);
+      const avg = sum / nums.length;
+      const avgStr = Number.isInteger(avg) ? String(avg) : avg.toFixed(2);
+      const sumStr = Number.isInteger(sum) ? String(sum) : sum.toFixed(2);
+      return lang === 'en'
+        ? `Average of ${nums.join(', ')} is ${avgStr} (Sum = ${sumStr}, Count = ${nums.length}).`
+        : `जी, ${nums.join(', ')} का औसत ${avgStr} होगा। (कुल योग ${sumStr} ÷ ${nums.length} संख्याएँ = ${avgStr})`;
+    }
+  }
+
+  // 4. Prime number check (e.g., "17 अभाज्य है या भाज्य", "is 29 prime")
+  if (/(अभाज्य|भाज्य|prime|composite)/i.test(rawQuery)) {
+    const nMatch = rawQuery.match(/(\d+)/);
+    if (nMatch) {
+      const n = Number(nMatch[1]);
+      if (Number.isInteger(n) && n >= 0 && n <= 100000) {
+        if (n < 2) {
+          return lang === 'en'
+            ? `${n} is neither prime nor composite.`
+            : `जी, ${n} न तो अभाज्य संख्या है और न ही भाज्य संख्या।`;
+        }
+        let factor = 0;
+        for (let i = 2; i * i <= n; i += 1) {
+          if (n % i === 0) {
+            factor = i;
+            break;
+          }
+        }
+        if (factor === 0) {
+          return lang === 'en'
+            ? `${n} is a prime number because it is divisible only by 1 and ${n}.`
+            : `जी, ${n} एक अभाज्य संख्या है, क्योंकि यह केवल 1 और स्वयं ${n} से ही पूरी तरह विभाजित होती है।`;
+        }
+        return lang === 'en'
+          ? `${n} is a composite number (divisible by ${factor}).`
+          : `जी, ${n} एक भाज्य संख्या है, क्योंकि यह ${factor} से भी विभाजित होती है (जैसे ${factor} × ${n / factor} = ${n})।`;
+      }
+    }
+  }
+
+  // 5. Simple Percentage Increase/Decrease or Time-Speed-Distance hint? No, keep rock-solid concepts below.
+  const concepts: Array<{ test: RegExp; hi: string; en: string }> = [
+    // Hindi Grammar
+    {
+      test: /(संज्ञा|sangya|\bnoun\b)/i,
+      hi: 'जी, किसी व्यक्ति, वस्तु, स्थान, प्राणी या भाव के नाम को संज्ञा कहते हैं। जैसे—राम, पटना, किताब, गाय, ईमानदारी। इसके मुख्य पाँच भेद हैं—व्यक्तिवाचक, जातिवाचक, भाववाचक, समूहवाचक और द्रव्यवाचक।',
+      en: 'A noun (संज्ञा) is the name of a person, place, thing, animal, or feeling—for example: Ram, Patna, book, honesty.',
+    },
+    {
+      test: /(सर्वनाम|sarvanam|\bpronoun\b)/i,
+      hi: 'जी, संज्ञा के स्थान पर जिन शब्दों का प्रयोग किया जाता है, उन्हें सर्वनाम कहते हैं। जैसे—मैं, तुम, वह, यह, आप, हम, कौन। इससे वाक्य में एक ही नाम बार-बार नहीं दोहराना पड़ता।',
+      en: 'A pronoun (सर्वनाम) is a word used in place of a noun to avoid repetition—for example: I, you, he, she, it, we, they.',
+    },
+    {
+      test: /(विशेषण|visheshan|\badjective\b)/i,
+      hi: 'जी, जो शब्द संज्ञा या सर्वनाम की विशेषता (गुण, दोष, संख्या या आकार) बताते हैं, उन्हें विशेषण कहते हैं। जैसे—अच्छा लड़का, लाल फूल, तीन किताबें।',
+      en: 'An adjective (विशेषण) describes a noun or pronoun—for example: good boy, red flower, three books.',
+    },
+    {
+      test: /(क्रिया|kriya|\bverb\b)/i,
+      hi: 'जी, जिन शब्दों से किसी काम के करने या होने का पता चलता है, उन्हें क्रिया कहते हैं। जैसे—पढ़ना, लिखना, जाना, खाना, सोना।',
+      en: 'A verb (क्रिया) shows an action or state of being—for example: read, write, go, eat, sleep.',
+    },
+    {
+      test: /(^|\s)(काल|tense)(\s|$)/i,
+      hi: 'जी, क्रिया के जिस रूप से काम के समय का बोध होता है, उसे काल कहते हैं। काल तीन प्रकार के होते हैं—वर्तमान काल (जो चल रहा है), भूतकाल (जो बीत गया) और भविष्यत् काल (जो आने वाला है)।',
+      en: 'Tense (काल) tells the time of an action. There are three main tenses: Present, Past, and Future.',
+    },
+    // Class 6–12 Science Core Concepts
+    {
+      test: /(गुरुत्वाकर्षण|gravity|gravitation|gurutvakarshan)/i,
+      hi: 'जी, ब्रह्मांड में हर दो वस्तुएँ एक-दूसरे को अपनी ओर आकर्षित करती हैं, इसी बल को गुरुत्वाकर्षण कहते हैं। इसी कारण पृथ्वी हर वस्तु को अपनी ओर खींचती है और ग्रह सूर्य के चारों ओर घूमते हैं। इसकी व्याख्या सर आइजैक न्यूटन ने की थी।',
+      en: 'Gravitation is the universal force of attraction between any two masses. Earth’s gravity pulls objects toward its center.',
+    },
+    {
+      test: /(ओम का नियम|ohm'?s?\s*law|om ka niyam)/i,
+      hi: 'जी, ओम के नियम के अनुसार नियत तापमान पर किसी चालक में प्रवाहित विद्युत धारा उसके सिरों के विभवांतर के समानुपाती होती है। इसका सूत्र है—विभवांतर = धारा × प्रतिरोध।',
+      en: 'Ohm’s Law states that at constant temperature, voltage across a conductor is directly proportional to current (V = I × R).',
+    },
+    {
+      test: /(कोशिका|koshika|\bcell\b)/i,
+      hi: 'जी, कोशिका सभी जीवधारियों की सबसे छोटी संरचनात्मक और क्रियात्मक इकाई है। इसकी खोज रॉबर्ट हुक ने वर्ष 1665 में की थी। सभी जीव या तो एककोशिकीय होते हैं या बहुकोशिकीय।',
+      en: 'The cell is the basic structural and functional unit of all living organisms, discovered by Robert Hooke in 1665.',
+    },
+    {
+      test: /(पाचन तंत्र|पाचन|digestion|digestive system|pachan)/i,
+      hi: 'जी, पाचन तंत्र वह प्रक्रिया है जिससे हमारा शरीर खाए हुए भोजन को छोटे और घुलनशील तत्वों में तोड़ता है ताकि ऊर्जा मिल सके। पाचन मुँह से शुरू होकर आमाशय और छोटी आंत में पूरा होता है।',
+      en: 'Digestion breaks down food into simpler nutrients so the body can absorb energy, starting in the mouth and completing mainly in the small intestine.',
+    },
+    {
+      test: /(न्यूटन.*नियम|newton.*law|गति के नियम)/i,
+      hi: 'जी, सर आइजैक न्यूटन ने गति के तीन नियम दिए: पहला (जड़त्व का नियम)—कोई वस्तु अपनी स्थिति तब तक नहीं बदलती जब तक बाहरी बल न लगे; दूसरा—बल, द्रव्यमान और त्वरण का गुणनफल होता है; तीसरा—हर क्रिया की बराबर और विपरीत प्रतिक्रिया होती है।',
+      en: 'Newton’s three laws of motion cover inertia (1st), force equals mass times acceleration (2nd), and equal-opposite action and reaction (3rd).',
+    },
+    {
+      test: /(जल चक्र|water cycle|jal chakra)/i,
+      hi: 'जी, जल चक्र वह प्राकृतिक प्रक्रिया है जिसमें सूरज की गर्मी से पानी वाष्प बनकर ऊपर उठता है, ठंडा होकर बादल बनता है और फिर बारिश के रूप में वापस धरती पर आता है।',
+      en: 'The water cycle is the continuous movement of water through evaporation, condensation, and precipitation.',
+    },
+    {
+      test: /(अम्ल|क्षार|acid|base|\bph\b)/i,
+      hi: 'जी, अम्ल स्वाद में खट्टे होते हैं और नीले लिटमस को लाल करते हैं (जैसे नींबू, सिरका)। क्षार स्वाद में कड़वे होते हैं और लाल लिटमस को नीला करते हैं (जैसे साबुन)।',
+      en: 'Acids taste sour and turn blue litmus red (pH < 7), while bases taste bitter, feel soapy, and turn red litmus blue (pH > 7).',
+    },
+    // Civics & Commerce
+    {
+      test: /(लोकतंत्र|प्रजातंत्र|democracy|loktantra)/i,
+      hi: 'जी, लोकतंत्र ऐसी शासन प्रणाली है जिसमें जनता अपने मतदान द्वारा अपने प्रतिनिधि चुनती है। इसे जनता का, जनता के लिए और जनता द्वारा शासन कहा जाता है। भारत दुनिया का सबसे बड़ा लोकतंत्र है।',
+      en: 'Democracy is a system of government where citizens elect their representatives by voting. India is the world’s largest democracy.',
+    },
+    {
+      test: /(जीएसटी|\bgst\b|वस्तु एवं सेवा कर)/i,
+      hi: 'जी, वस्तु एवं सेवा कर (जीएसटी) एक एकीकृत अप्रत्यक्ष कर है जिसे भारत में 1 जुलाई 2017 से लागू किया गया। इसने कई अलग-अलग पुराने करों को एक व्यवस्था में जोड़ दिया।',
+      en: 'GST (Goods and Services Tax) is a unified indirect tax implemented in India on 1 July 2017.',
+    },
+    {
+      test: /(मौलिक अधिकार|fundamental right)/i,
+      hi: 'जी, भारतीय संविधान में नागरिकों को 6 मौलिक अधिकार मिले हैं—समानता का अधिकार, स्वतंत्रता का अधिकार, शोषण के विरुद्ध अधिकार, धार्मिक स्वतंत्रता का अधिकार, संस्कृति एवं शिक्षा का अधिकार और संवैधानिक उपचारों का अधिकार।',
+      en: 'The Indian Constitution guarantees 6 Fundamental Rights: Equality, Freedom, Against Exploitation, Freedom of Religion, Cultural & Educational Rights, and Constitutional Remedies.',
+    },
+    {
+      test: /(बिहार बोर्ड|bseb|मैट्रिक परीक्षा|इंटर परीक्षा)/i,
+      hi: 'जी, बिहार विद्यालय परीक्षा समिति पटना में स्थित है और यही राज्य में कक्षा 10 (मैट्रिक) और कक्षा 12 (इंटर) की बोर्ड परीक्षाएँ आयोजित करती है।',
+      en: 'The Bihar School Examination Board (BSEB), headquartered in Patna, conducts Class 10 and Class 12 board exams in Bihar.',
+    },
+  ];
+
+  for (const c of concepts) {
+    if (c.test.test(rawQuery) || c.test.test(norm)) {
+      return lang === 'en' ? c.en : c.hi;
+    }
+  }
+
+  return null;
+}
+

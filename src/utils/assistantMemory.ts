@@ -179,7 +179,16 @@ export function isTeachableFactStatement(rawText: string): boolean {
 
   if (/[?？]/.test(text)) return false;
   if (
-    /(?:^|\s)(क्या|कौन|कब|कहाँ|कहा|कैसे|कितना|कितने|कितनी|क्यों|बताओ|बताइए|बताएं|batao|bataiye|what|who|where|when|how|why|kya|kaun|kon|kab|kaha|kahan|kaise|kitna|kitne|kyu|kyon)(?:\s|$)/i.test(
+    /(?:^|\s)(क्या|कौन|कब|कहाँ|कहा|कैसे|कितना|कितने|कितनी|क्यों|बताओ|बताइए|बताएं|बताएँ|समझाओ|समझाइए|लिखो|लिखिए|परिभाषा|उदाहरण|अर्थ|मतलब|तुलना|अंतर|हल|सॉल्व|batao|bataiye|samjhao|samjhaiye|explain|define|meaning|difference|compare|solve|calculate|what|who|where|when|how|why|kya|kaun|kon|kab|kaha|kahan|kaise|kitna|kitne|kyu|kyon|paribhasha|udaharana?|arth|matlab|antar)(?:\s|$)/i.test(
+      text,
+    )
+  ) {
+    return false;
+  }
+
+  // Do not treat common study/GK lookup phrases as taught facts
+  if (
+    /(के बारे में|का नियम|के नियम|की खोज|का सिद्धांत|का सूत्र|का पहाड़ा|का वर्ग|का वर्गमूल|का औसत|सम है या विषम|के प्रकार|की राजधानी|के जनक|about|formula|law of|theory of|capital of|average of|table of|square of|square root)/i.test(
       text,
     )
   ) {

@@ -205,10 +205,10 @@ export function prepareTextForSpeech(rawText: string, lang: AssistantLang): stri
     .replace(/^\s*[•*-]\s+/gm, '')
     .replace(/^\s*\d+\.\s+/gm, '')
     .replace(/\n{2,}/g, lang === 'hi' ? '। ' : '. ')
-    .replace(/\n/g, lang === 'hi' ? '। ' : '. ')
+    .replace(/\n/g, lang === 'hi' ? ', ' : ', ')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
     .replace(/[()[\]{}"'“”‘’]/g, ' ')
-    .replace(/\s*[—–|]+\s*/g, ', ');
+    .replace(/\s*[—–|]+\s*/g, lang === 'hi' ? ' ' : ', ');
 
   if (lang === 'hi') {
     const replacements: Array<[RegExp, string]> = [
@@ -533,8 +533,8 @@ function speakViaWebSpeechFallback(
     } else if (attempt.forceLang) {
       utterance.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
     }
-    utterance.rate = lang === 'hi' ? 0.92 : 0.96;
-    utterance.pitch = lang === 'hi' ? 1.03 : 1.0;
+    utterance.rate = lang === 'hi' ? 1.14 : 1.08;
+    utterance.pitch = 1.0;
     utterance.volume = 1.0;
 
     let handled = false;
@@ -678,11 +678,33 @@ async function fetchTtsArrayBuffer(
 }
 
 /**
+ * Enable browser pitch preservation so faster playback stays natural instead of high-pitched.
+ */
+function applyNaturalPlaybackRate(audio: HTMLAudioElement, lang: AssistantLang): void {
+  const rate = lang === 'hi' ? 1.18 : 1.12;
+  const el = audio as HTMLAudioElement & {
+    preservesPitch?: boolean;
+    mozPreservesPitch?: boolean;
+    webkitPreservesPitch?: boolean;
+  };
+  try {
+    el.preservesPitch = true;
+    el.mozPreservesPitch = true;
+    el.webkitPreservesPitch = true;
+  } catch {
+    // ignore
+  }
+  audio.defaultPlaybackRate = rate;
+  audio.playbackRate = rate;
+}
+
+/**
  * Play MP3 ArrayBuffer through the unlocked Web Audio API AudioContext.
  * Returns 'ok', 'error', or 'aborted'.
  */
 async function playViaAudioContext(
   ab: ArrayBuffer,
+  lang: AssistantLang,
   myToken: number,
   onStarted: () => void,
 ): Promise<'ok' | 'error' | 'aborted'> {
@@ -704,6 +726,8 @@ async function playViaAudioContext(
       }
       const source = ctx.createBufferSource();
       source.buffer = decoded;
+      // Keep AudioContext speed gentle so pitch remains natural (no chipmunk shift)
+      source.playbackRate.value = lang === 'hi' ? 1.09 : 1.06;
       source.connect(ctx.destination);
       activeBufferSource = source;
       source.onended = () => {
@@ -721,10 +745,11 @@ async function playViaAudioContext(
 }
 
 /**
- * Play MP3 via direct HTMLAudioElement (either /api/tts direct URL or Blob URL).
+ * Play MP3 via direct HTMLAudioElement (Blob URL or /api/tts URL) with natural pitch-preserved speed.
  */
 async function playViaHtmlAudioUrl(
   srcUrl: string,
+  lang: AssistantLang,
   myToken: number,
   onStarted: () => void,
 ): Promise<'ok' | 'blocked' | 'error' | 'aborted'> {
@@ -742,6 +767,7 @@ async function playViaHtmlAudioUrl(
       if (settled) return;
       settled = true;
       audio.onplay = null;
+      audio.onloadedmetadata = null;
       audio.onended = null;
       audio.onerror = null;
       resolve(status);
@@ -750,7 +776,12 @@ async function playViaHtmlAudioUrl(
     audio.muted = false;
     audio.volume = 1.0;
     audio.src = srcUrl;
+    applyNaturalPlaybackRate(audio, lang);
+    audio.onloadedmetadata = () => {
+      applyNaturalPlaybackRate(audio, lang);
+    };
     audio.onplay = () => {
+      applyNaturalPlaybackRate(audio, lang);
       if (myToken === activeSpeechToken) onStarted();
     };
     audio.onended = () => finish(myToken === activeSpeechToken ? 'ok' : 'aborted');
@@ -816,24 +847,24 @@ async function playChunksMultiEngine(
       nextBufferPromise =
         i + 1 < chunks.length ? fetchTtsArrayBuffer(lang, chunks[i + 1], controller.signal) : null;
 
-      // Engine 1: Web Audio API (most reliable across Android Chrome / WebViews / iOS!)
-      const ctxResult = await playViaAudioContext(ab, myToken, notifyStart);
-      if (ctxResult === 'aborted' || myToken !== activeSpeechToken) return;
-      if (ctxResult === 'ok') continue;
-
-      // Engine 2: HTMLAudioElement Blob fallback
+      // Engine 1: HTMLAudioElement Blob with preservesPitch=true (natural faster Hindi voice!)
       revokeActiveObjectUrl();
       const objUrl = URL.createObjectURL(new Blob([ab], { type: 'audio/mpeg' }));
       activeObjectUrl = objUrl;
-      const elResult = await playViaHtmlAudioUrl(objUrl, myToken, notifyStart);
+      const elResult = await playViaHtmlAudioUrl(objUrl, lang, myToken, notifyStart);
       revokeActiveObjectUrl();
       if (elResult === 'aborted' || myToken !== activeSpeechToken) return;
       if (elResult === 'ok') continue;
+
+      // Engine 2: Web Audio API fallback (strict Android WebViews / iOS autoplay fallback)
+      const ctxResult = await playViaAudioContext(ab, lang, myToken, notifyStart);
+      if (ctxResult === 'aborted' || myToken !== activeSpeechToken) return;
+      if (ctxResult === 'ok') continue;
     }
 
     // Engine 3: Direct streaming URL via HTMLAudioElement (zero blob / zero fetch CORS issues)
     const directUrl = `/api/tts?lang=${encodeURIComponent(lang)}&q=${encodeURIComponent(chunks[i])}`;
-    const directResult = await playViaHtmlAudioUrl(directUrl, myToken, notifyStart);
+    const directResult = await playViaHtmlAudioUrl(directUrl, lang, myToken, notifyStart);
     if (directResult === 'aborted' || myToken !== activeSpeechToken) return;
     if (directResult === 'ok') {
       nextBufferPromise =
@@ -859,11 +890,11 @@ async function playChunksMultiEngine(
 }
 
 /**
- * Multi-layer rock-solid Hindi & English TTS player:
- * 1. Unlocked Web Audio API (AudioContext) playing real MP3 bytes from /api/tts (works on all mobile browsers & WebViews!)
- * 2. HTMLAudioElement Blob playback fallback
+ * Multi-layer natural & fast Hindi/English TTS player:
+ * 1. HTMLAudioElement Blob playback with preservesPitch=true at 1.18x (hi) / 1.12x (en)
+ * 2. Unlocked Web Audio API (AudioContext) fallback at 1.09x / 1.06x
  * 3. Direct streaming /api/tts URL fallback
- * 4. Offline browser Web Speech API fallback with multi-voice retry + silent-hang watchdog
+ * 4. Offline browser Web Speech API fallback (1.14x / 1.08x, pitch 1.0)
  */
 export function speakAssistantText(
   rawText: string,

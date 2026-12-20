@@ -6,7 +6,7 @@ import {
   matchLearnedFact,
   parseSaveCommand,
 } from './assistantMemory';
-import { matchWebsiteFeature } from './chatbotExtras';
+import { matchReasoningAndConcepts, matchWebsiteFeature } from './chatbotExtras';
 import {
   CLARIFICATION_RESPONSE_EN,
   CLARIFICATION_RESPONSE_HI,
@@ -122,6 +122,41 @@ export interface ProcessQueryOptions {
   enableSemanticModel?: boolean;
 }
 
+async function fetchLiveKnowledge(
+  rawQuery: string,
+  lang: AssistantLang,
+): Promise<{ text: string; title: string } | null> {
+  // Skip live HTTP call during offline mode or Node unit tests without a browser origin
+  if (typeof window === 'undefined' || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    return null;
+  }
+  const cleaned = rawQuery.trim();
+  if (cleaned.length < 3 || cleaned.length > 160) return null;
+
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 4500);
+    const url = `/api/knowledge?lang=${encodeURIComponent(lang)}&q=${encodeURIComponent(cleaned)}`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    }).finally(() => window.clearTimeout(timer));
+
+    if (!res.ok) return null;
+    const ctype = (res.headers.get('content-type') || '').toLowerCase();
+    if (!ctype.includes('application/json')) return null;
+
+    const data = (await res.json()) as { summary?: string; title?: string };
+    const summary = typeof data?.summary === 'string' ? data.summary.trim() : '';
+    const title = typeof data?.title === 'string' ? data.title.trim() : '';
+    if (summary.length < 20) return null;
+
+    return { text: summary, title };
+  } catch {
+    return null;
+  }
+}
+
 export async function processAssistantQuery(
   rawQuery: string,
   options: ProcessQueryOptions = {},
@@ -167,8 +202,8 @@ export async function processAssistantQuery(
     return {
       text:
         baseLang === 'en'
-          ? `Got it! I have saved this warmly in my memory: "${record.factText}". Whenever anyone asks about it, I will share this answer.`
-          : `जी बिल्कुल! मैंने यह बात बड़े प्यार से याद कर ली है: "${record.factText}"। अब आगे से कोई भी यह पूछेगा तो मैं यही जानकारी बता दूँगा।`,
+          ? `Got it! I have saved this in my memory: "${record.factText}". Whenever anyone asks about it, I will share this answer.`
+          : `जी, मैंने यह जानकारी याद रख ली है: "${record.factText}"। अब आगे से जब भी कोई इस बारे में पूछेगा, मैं यही जवाब बता दूँगा।`,
       responseLanguage: baseLang,
       kind: 'save_confirmed',
       suggestedActions: [],
@@ -177,14 +212,14 @@ export async function processAssistantQuery(
     };
   }
 
-  // 2. Detect explicit response language switch request (default is ALWAYS warm pure Hindi!)
+  // 2. Detect explicit response language switch request (default is ALWAYS natural pure Hindi!)
   const langCmd = detectLanguageRequest(trimmed);
   if (langCmd.requested === 'other') {
     return {
       text:
         baseLang === 'en'
-          ? 'Right now I speak warmly in Hindi (default) and English. Please ask in Hindi or say "Reply in English".'
-          : 'जी, अभी मैं मीठी हिंदी (मुख्य भाषा) और अंग्रेज़ी में ही जवाब दे सकता हूँ। कृपया अपना सवाल हिंदी में पूछिए।',
+          ? 'Right now I respond in Hindi (default) and English. Please ask in Hindi or say "Reply in English".'
+          : 'जी, अभी मैं हिंदी (मुख्य भाषा) और अंग्रेज़ी में ही जवाब दे सकता हूँ। कृपया अपना सवाल हिंदी में पूछिए।',
       responseLanguage: baseLang,
       kind: 'language_switch',
       suggestedActions: [],
@@ -197,8 +232,8 @@ export async function processAssistantQuery(
     return {
       text:
         activeLang === 'en'
-          ? 'Sure! I will reply kindly in English from now on. How can I help you?'
-          : 'जी बिल्कुल! अब से मैं आपसे पूरी तरह प्यार भरी हिंदी में बात करूँगा। बताइए, क्या मदद करूँ?',
+          ? 'Sure! I will reply in English from now on. How can I help you?'
+          : 'जी बिल्कुल! अब से मैं आपसे सहज और साफ हिंदी में बात करूँगा। बताइए, क्या मदद करूँ?',
       responseLanguage: activeLang,
       kind: 'language_switch',
       suggestedActions: [],
@@ -264,6 +299,17 @@ export async function processAssistantQuery(
   if (gkReply) {
     return {
       text: gkReply,
+      responseLanguage: activeLang,
+      kind: 'general_knowledge',
+      suggestedActions: [],
+    };
+  }
+
+  // 7b. Offline reasoning, comparisons, averages, even/odd, prime check, grammar & Class 6–12 core concepts
+  const reasoningReply = matchReasoningAndConcepts(effectiveQuery, queryNorm, activeLang);
+  if (reasoningReply) {
+    return {
+      text: reasoningReply,
       responseLanguage: activeLang,
       kind: 'general_knowledge',
       suggestedActions: [],
@@ -349,7 +395,24 @@ export async function processAssistantQuery(
     };
   }
 
-  // 12. Honest, gentle, humble unknown reply — invite teaching via advice.ai.save
+  // 11b. Live zero-key Hindi/English general knowledge lookup (Wikipedia) before giving up
+  const isCoachingSpecificAsk =
+    /(फीस|शुल्क|हॉस्टल|बस|गाड़ी|वाहन|कैंटीन|यूनिफॉर्म|ड्रेस|बैच|एडमिशन|प्रवेश|नामांकन|सुरेंद्र सर|हरिओम|एडवाइस कोचिंग|fee|fees|hostel|bus|transport|canteen|uniform|batch|timing|admission|advice coaching|surendra sir|hariom)/i.test(
+      effectiveQuery,
+    );
+  if (!isCoachingSpecificAsk && queryNorm.length >= 4) {
+    const wikiHit = await fetchLiveKnowledge(effectiveQuery, activeLang);
+    if (wikiHit) {
+      return {
+        text: activeLang === 'en' ? wikiHit.text : `जी, ${wikiHit.text}`,
+        responseLanguage: activeLang,
+        kind: 'general_knowledge',
+        suggestedActions: [],
+      };
+    }
+  }
+
+  // 12. Honest, polite unknown reply — invite teaching via advice.ai.save
   return {
     text: activeLang === 'en' ? UNKNOWN_QUERY_RESPONSE_EN : UNKNOWN_QUERY_RESPONSE_HI,
     responseLanguage: activeLang,
