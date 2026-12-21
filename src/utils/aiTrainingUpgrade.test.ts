@@ -5,15 +5,18 @@ import { processAssistantQuery } from './aiAssistantSemantic';
 import {
   buildKnowledgeItem,
   deduplicateKnowledgeItems,
+  deduplicateKnowledgeItemsAsync,
   extractDocxTextFromBuffer,
   extractSearchTokensForCloud,
   getKnowledgeIndexStats,
   parseDirectBulkText,
+  parseDirectBulkTextAsync,
   parseSmartTextDataset,
   searchAiKnowledgeBase,
   searchAiKnowledgeBaseMulti,
   type CloudAiKnowledgeItem,
 } from './aiKnowledgeStore';
+import { buildSafeLearningCandidate } from './aiLearningQueue';
 import {
   createResumableImportCheckpoint,
   runResumableAiKnowledgeImport,
@@ -302,5 +305,45 @@ describe('Custom Chatbot AI Training & Pure-JS Search Production Upgrade', () =>
       deduplicateKnowledgeItems(resumed.updatedKnowledgeBase, resumed.updatedKnowledgeBase).unique.length,
       0,
     );
+  });
+
+  it('handles 25,000+ knowledge records asynchronously with lazy trigrams and validates short Q&A learning queue items', async () => {
+    const rawBulk = Array.from({ length: 25000 }, (_, idx) =>
+      `प्रश्न ${idx + 1} = उत्तर क्रमांक ${idx + 1}`,
+    ).join('\n');
+
+    const startedParse = Date.now();
+    const parsed = await parseDirectBulkTextAsync(rawBulk, 'scale_25k.txt', 'General Knowledge');
+    assert.equal(parsed.length, 25000);
+    assert.ok(Date.now() - startedParse < 12000);
+
+    const { unique } = await deduplicateKnowledgeItemsAsync(parsed, []);
+    assert.equal(unique.length, 25000);
+
+    unique.push(
+      buildKnowledgeItem({
+        id: 'fav_colour_test',
+        questionText: 'What is your favrate colour',
+        answerText: 'red',
+        category: 'Custom',
+      }),
+    );
+
+    const stats = getKnowledgeIndexStats(unique);
+    assert.equal(stats.docCount, 25001);
+
+    const startedSearch = Date.now();
+    const hit = searchAiKnowledgeBase('What is your favourite colour?', unique);
+    assert.ok(hit && hit.item.id === 'fav_colour_test');
+    assert.ok(Date.now() - startedSearch < 250);
+
+    // Learning Queue accepts short valid answers like "red" while blocking PII
+    const shortRes = buildSafeLearningCandidate({
+      questionText: 'What is your favrate colour',
+      answerText: 'red',
+      learningType: 'general_fact',
+      consentGranted: true,
+    });
+    assert.equal(shortRes.accepted, true);
   });
 });

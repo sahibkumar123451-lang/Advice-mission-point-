@@ -55,9 +55,9 @@ export function AdminAiTrainerCard({ isHindi, adminProofHash }: AdminAiTrainerCa
   const handleSaveSingle = async () => {
     const q = questionInput.trim();
     const a = answerInput.trim();
-    if (a.length < 4) {
+    if (a.length < 2) {
       flashFeedback(
-        isHindi ? 'कृपया सही जवाब कम से कम 4 अक्षरों का लिखें।' : 'Please enter an answer (at least 4 characters).',
+        isHindi ? 'कृपया सही जवाब कम से कम 2 अक्षरों का लिखें।' : 'Please enter an answer (at least 2 characters).',
       );
       return;
     }

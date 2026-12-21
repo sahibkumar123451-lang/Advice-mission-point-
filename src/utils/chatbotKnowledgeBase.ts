@@ -71,10 +71,10 @@ export const OUT_OF_DOMAIN_RESPONSE_EN =
   'I am sorry, I do not have confirmed information about that topic right now. If you would like to teach me, write the fact and follow it with advice.ai.save.';
 
 export const UNKNOWN_QUERY_RESPONSE_HI =
-  'अभी मेरे पास इसकी पक्की जानकारी नहीं है, और मैं गलत अंदाज़ा लगाना नहीं चाहता। कोचिंग से जुड़ी बात हो तो सुरेंद्र सर से पूछ लीजिए, या सही जानकारी लिखकर advice.ai.save भेज दीजिए ताकि मैं उसे याद रख सकूँ।';
+  '🙏 मैं मुख्य रूप से Advice Coaching Classes और सामान्य ज्ञान के लिए बना हूँ। अभी मेरे पास इसकी पक्की जानकारी नहीं है और मैं गलत अंदाज़ा नहीं लगाऊँगा—कोचिंग से जुड़ी बात हो तो सुरेंद्र सर से पूछ लीजिए, या सही जानकारी लिखकर advice.ai.save भेज दीजिए ताकि मैं सीख सकूँ।';
 
 export const UNKNOWN_QUERY_RESPONSE_EN =
-  'I do not have verified information on that right now, and I prefer not to guess. For coaching details, please check with Surendra Sir—or teach me by writing the fact followed by advice.ai.save.';
+  '🙏 I am mainly built for Advice Coaching Classes and verified general knowledge. I do not have confirmed details on this topic right now and prefer not to guess—for coaching help please check with Surendra Sir, or teach me by writing the fact followed by advice.ai.save.';
 
 export const CLARIFICATION_RESPONSE_HI =
   'आपका सवाल थोड़ा साफ़ नहीं हो पाया। थोड़ा और आसान या पूरा लिख दीजिए, मैं सही जवाब देने में मदद करूँगा।';
@@ -127,7 +127,13 @@ function editDistance(a: string, b: string): number {
 function isFuzzyTokenMatch(token: string, keyword: string): boolean {
   if (token === keyword) return true;
   if (token.length >= 4 && keyword.length >= 4) {
-    if (keyword.includes(token) || token.includes(keyword)) return true;
+    if (
+      Math.min(token.length, keyword.length) >= 5 &&
+      Math.abs(token.length - keyword.length) <= 3 &&
+      (keyword.includes(token) || token.includes(keyword))
+    ) {
+      return true;
+    }
     const maxDist = Math.max(token.length, keyword.length) >= 7 ? 2 : 1;
     if (Math.abs(token.length - keyword.length) <= maxDist && editDistance(token, keyword) <= maxDist) {
       return true;
@@ -1292,11 +1298,17 @@ export function searchKnowledgeBaseFast(
         score += 24;
       } else if (kwNorm.includes(' ') && norm.includes(kwNorm)) {
         score += 14;
-      } else if (!kwNorm.includes(' ') && norm.includes(kwNorm) && kwNorm.length >= 3) {
-        if (kwNorm === 'coaching' || kwNorm === 'classes' || kwNorm === 'advice') {
-          score += 2;
-        } else {
-          score += 7;
+      } else if (!kwNorm.includes(' ') && kwNorm.length >= 3) {
+        const isAsciiKw = /^[a-z0-9]+$/.test(kwNorm);
+        const matchedSingle = isAsciiKw
+          ? tokens.includes(kwNorm)
+          : kwNorm.length >= 4 && norm.includes(kwNorm);
+        if (matchedSingle) {
+          if (kwNorm === 'coaching' || kwNorm === 'classes' || kwNorm === 'advice') {
+            score += 2;
+          } else {
+            score += 7;
+          }
         }
       }
     }

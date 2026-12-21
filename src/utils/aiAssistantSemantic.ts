@@ -12,6 +12,7 @@ import {
   matchPracticalCalculators,
   matchWorldAndWebKnowledge,
 } from './worldAndWebKnowledge';
+import { matchEncyclopediaKnowledge } from './encyclopediaKnowledge';
 import {
   extractSearchTokensForCloud,
   searchAiKnowledgeBaseMulti,
@@ -146,6 +147,7 @@ export interface ProcessQueryOptions {
   enableSemanticModel?: boolean;
   knowledgeBase?: CloudAiKnowledgeItem[];
   cloudTokenSearchFn?: (tokens: string[]) => Promise<CloudAiKnowledgeItem[]>;
+  isAdmin?: boolean;
 }
 
 export interface UpgradedQueryResult extends ProcessedQueryResult {
@@ -210,33 +212,155 @@ function enrichQueryWithConversationContext(
   return `${query} ${extraTerms.slice(0, 5).join(' ')}`.trim();
 }
 
-function formatSingleKnowledgeReply(hit: KnowledgeMatchResult): string {
-  const ans = hit.item.answerText.trim();
-  const q = hit.item.questionText.trim();
+const SHORT_VALUE_TRANSLATIONS: Record<string, { hi: string; en: string; emoji?: string }> = {
+  red: { hi: 'लाल', en: 'red', emoji: '🎨' },
+  लाल: { hi: 'लाल', en: 'red', emoji: '🎨' },
+  blue: { hi: 'नीला', en: 'blue', emoji: '💙' },
+  नीला: { hi: 'नीला', en: 'blue', emoji: '💙' },
+  green: { hi: 'हरा', en: 'green', emoji: '💚' },
+  हरा: { hi: 'हरा', en: 'green', emoji: '💚' },
+  yellow: { hi: 'पीला', en: 'yellow', emoji: '💛' },
+  पीला: { hi: 'पीला', en: 'yellow', emoji: '💛' },
+  black: { hi: 'काला', en: 'black', emoji: '🖤' },
+  काला: { hi: 'काला', en: 'black', emoji: '🖤' },
+  white: { hi: 'सफेद', en: 'white', emoji: '🤍' },
+  सफेद: { hi: 'सफेद', en: 'white', emoji: '🤍' },
+  pink: { hi: 'गुलाबी', en: 'pink', emoji: '🌸' },
+  गुलाबी: { hi: 'गुलाबी', en: 'pink', emoji: '🌸' },
+  orange: { hi: 'नारंगी', en: 'orange', emoji: '🧡' },
+  purple: { hi: 'बैंगनी', en: 'purple', emoji: '💜' },
+  rose: { hi: 'गुलाब', en: 'rose', emoji: '🌹' },
+  गुलाब: { hi: 'गुलाब', en: 'rose', emoji: '🌹' },
+  lotus: { hi: 'कमल', en: 'lotus', emoji: '🪷' },
+  कमल: { hi: 'कमल', en: 'lotus', emoji: '🪷' },
+  sunflower: { hi: 'सूरजमुखी', en: 'sunflower', emoji: '🌻' },
+  jasmine: { hi: 'चमेली', en: 'jasmine', emoji: '🌼' },
+  mango: { hi: 'आम', en: 'mango', emoji: '🥭' },
+  आम: { hi: 'आम', en: 'mango', emoji: '🥭' },
+  apple: { hi: 'सेब', en: 'apple', emoji: '🍎' },
+  banana: { hi: 'केला', en: 'banana', emoji: '🍌' },
+  lion: { hi: 'शेर', en: 'lion', emoji: '🦁' },
+  tiger: { hi: 'बाघ', en: 'tiger', emoji: '🐯' },
+  peacock: { hi: 'मोर', en: 'peacock', emoji: '🦚' },
+  cricket: { hi: 'क्रिकेट', en: 'cricket', emoji: '🏏' },
+  football: { hi: 'फुटबॉल', en: 'football', emoji: '⚽' },
+  math: { hi: 'गणित', en: 'Mathematics', emoji: '📐' },
+  maths: { hi: 'गणित', en: 'Mathematics', emoji: '📐' },
+  science: { hi: 'विज्ञान', en: 'Science', emoji: '🔬' },
+  hindi: { hi: 'हिंदी', en: 'Hindi', emoji: '📖' },
+  english: { hi: 'अंग्रेज़ी', en: 'English', emoji: '📚' },
+};
+
+const FAVOURITE_SLOT_RULES: Array<[RegExp, string, string, boolean]> = [
+  [/\bcolou?rs?\b|रंग|कलर/i, 'रंग', 'colour', false],
+  [/\bflowers?\b|फूल|पुष्प/i, 'फूल', 'flower', false],
+  [/\bfruits?\b|फल/i, 'फल', 'fruit', false],
+  [/\banimals?\b|जानवर|पशु/i, 'जानवर', 'animal', false],
+  [/\bbirds?\b|पक्षी|चिड़िया/i, 'पक्षी', 'bird', false],
+  [/\b(?:sports?|games?)\b|खेल/i, 'खेल', 'sport', false],
+  [/\bsubjects?\b|विषय/i, 'विषय', 'subject', false],
+  [/\bhobb(?:y|ies)\b|शौक/i, 'शौक', 'hobby', false],
+  [/\bcit(?:y|ies)\b|शहर|नगर/i, 'शहर', 'city', false],
+  [/\b(?:food|dish)\b|खाना|भोजन/i, 'भोजन', 'food', false],
+  [/\bbooks?\b|किताब|पुस्तक/i, 'किताब', 'book', true],
+];
+
+/**
+ * Turns shorthand Q&A training entries (e.g., "What is your favrate colour =red")
+ * into complete, natural conversational answers instead of echoing raw question text or fragments.
+ */
+export function synthesizeTrainedQaReply(
+  questionText: string,
+  answerText: string,
+  lang: AssistantLang,
+  matchedBy?: KnowledgeMatchResult['matchedBy'],
+): string {
+  const ans = answerText.trim();
+  if (!ans) return '';
+  const cleanAns = ans.replace(/[।.?!\s]+$/, '').trim();
+  const q = (questionText || '').trim();
+  if (!cleanAns) return ans;
+
+  const hasSentenceVerb =
+    /(?:है|हैं|हूँ|था|थे|थी|होगा|होगी|होंगे|होता|होती|होते|करता|करती|करते|कहते|कहलाता|बनता|खुलती|खुलता|मिलता|मिलती|\bis\b|\bare\b|\bwas\b|\bwere\b|\bwill\b|\bcan\b|\bmeans\b|\bcalled\b|\blocated\b|\bbuilt\b|\bmade\b)/i.test(
+      ans,
+    );
+  const wordCount = cleanAns.split(/\s+/).filter(Boolean).length;
+
   if (
-    hit.matchedBy === 'reverse_entity' &&
-    q.length >= 6 &&
-    ans.length <= 80 &&
-    !ans.toLowerCase().includes(q.slice(0, 12).toLowerCase())
+    matchedBy !== 'reverse_entity' &&
+    (hasSentenceVerb || wordCount > 6 || cleanAns.length >= 50)
   ) {
-    const cleanQ = q.replace(/[?？]+$/, '').trim();
-    const cleanAns = ans.replace(/[।.]+$/, '').trim();
-    return `${cleanAns} (${cleanQ})।`;
+    return ans;
   }
+
+  const mappedVal = SHORT_VALUE_TRANSLATIONS[cleanAns.toLowerCase()];
+  const valHi = mappedVal ? mappedVal.hi : cleanAns;
+  const valEn = mappedVal ? mappedVal.en : cleanAns;
+  const emojiSuffix = mappedVal?.emoji ? ` ${mappedVal.emoji}` : '';
+
+  // 1. "What is your favrate <slot> = value" natural reply
+  if (/(?:fav(?:ou?rite|rate|rite|ret|orite)|पसंदीदा|प्रिय)/i.test(q)) {
+    for (const [slotRe, slotHi, slotEn, isFem] of FAVOURITE_SLOT_RULES) {
+      if (slotRe.test(q)) {
+        return lang === 'en'
+          ? `My favourite ${slotEn} is ${valEn}${emojiSuffix}.`
+          : `${isFem ? 'मेरी' : 'मेरा'} पसंदीदा ${slotHi} ${valHi} है${emojiSuffix}।`;
+      }
+    }
+  }
+
+  // 2. Concise entity or Q&A subject synthesis (never raw "(question)" echo!)
+  let subject = q
+    .replace(/[?？।.!]+$/g, '')
+    .replace(/^(?:tell\s+me\s+)?(?:what\s+(?:is|are)\s+(?:the\s+|an?\s+)?|who\s+(?:is|was)\s+(?:the\s+)?|where\s+is\s+(?:the\s+)?)/i, '')
+    .replace(/\s+(?:कौन\s+हैं|कौन\s+है|कौन\s+थे|क्या\s+हैं|क्या\s+है|कहाँ\s+है|कब\s+है|किसे\s+कहते\s+हैं|बताओ|बताइए|बताएँ)$/u, '')
+    .trim();
+
+  if (subject.length >= 3 && subject.length <= 90) {
+    const isYour = /^(?:your|tumhara|tumhari|aapka|aapki|तुम्हारा|तुम्हारी|आपका|आपकी)\b/i.test(subject);
+    if (isYour) {
+      subject =
+        lang === 'en'
+          ? subject.replace(/^(?:your|tumhara|tumhari|aapka|aapki|तुम्हारा|तुम्हारी|आपका|आपकी)\b/i, 'My')
+          : subject.replace(/^(?:your|tumhara|tumhari|aapka|aapki|तुम्हारा|तुम्हारी)\b/i, 'मेरा').replace(/^आपका/i, 'मेरा').replace(/^आपकी/i, 'मेरी');
+    }
+
+    if (lang === 'en') {
+      const capSub = subject.charAt(0).toUpperCase() + subject.slice(1);
+      return `${capSub} is ${valEn}${emojiSuffix}.`;
+    }
+
+    if (/[\u0900-\u097F]/.test(subject)) {
+      const isPluralOrHonorific = /(?:प्रधानमंत्री|राष्ट्रपति|मुख्यमंत्री|सर|जी|जनक|लेखक|हैं)/.test(q);
+      return `${subject} ${valHi} ${isPluralOrHonorific ? 'हैं' : 'है'}${emojiSuffix}।`;
+    }
+    return `${subject} — ${valHi}${emojiSuffix}।`;
+  }
+
   return ans;
+}
+
+function formatSingleKnowledgeReply(hit: KnowledgeMatchResult, lang: AssistantLang): string {
+  return synthesizeTrainedQaReply(
+    hit.item.questionText,
+    hit.item.answerText,
+    lang,
+    hit.matchedBy,
+  );
 }
 
 /**
  * Synthesize multiple closely related retrieved records cleanly without duplicating facts.
  */
-export function synthesizeKnowledgeHits(hits: KnowledgeMatchResult[]): string {
+export function synthesizeKnowledgeHits(hits: KnowledgeMatchResult[], lang: AssistantLang = 'hi'): string {
   if (hits.length === 0) return '';
   const top = hits[0];
-  if (hits.length === 1 || top.matchedBy === 'exact' && top.score >= 55) {
-    return formatSingleKnowledgeReply(top);
+  if (hits.length === 1 || (top.matchedBy === 'exact' && top.score >= 55)) {
+    return formatSingleKnowledgeReply(top, lang);
   }
 
-  const primaryText = formatSingleKnowledgeReply(top);
+  const primaryText = formatSingleKnowledgeReply(top, lang);
   const extras: string[] = [];
   const seenPrefixes = new Set<string>([primaryText.slice(0, 60).toLowerCase()]);
 
@@ -345,10 +469,13 @@ async function processAssistantQueryInternal(
       ? buildQaLearnedFactRecord(saveCmd.questionHint, candidateFact)
       : buildLearnedFactRecord(candidateFact);
     return {
-      text:
-        baseLang === 'en'
-          ? `Got it! I have understood and remembered this: "${record.factText}". Whenever anyone asks about it in any way, I will share this answer.`
-          : `मैंने यह बात अच्छी तरह समझकर याद रख ली है: "${record.factText}"। अब आगे से कोई भी इस बारे में किसी भी तरह पूछेगा, तो मैं समझकर सही जवाब दे दूँगा।`,
+      text: options.isAdmin
+        ? baseLang === 'en'
+          ? `Got it! I have saved this permanently for everyone: "${record.factText}". ✨`
+          : `मैंने यह बात अच्छी तरह समझकर स्थायी रूप से सेव कर ली है: "${record.factText}"। अब कोई भी इस बारे में पूछेगा, तो मैं समझकर सही जवाब दे दूँगा। ✨`
+        : baseLang === 'en'
+          ? `Saved on your phone right now: "${record.factText}". I have also sent an approval request to the Admin—once the Admin confirms it, everyone else will see it too. ✅`
+          : `मैंने यह बात अभी आपके फ़ोन में याद रख ली है: "${record.factText}"। साथ ही Admin को Approval Request भेज दी गई है—Admin के Confirm करते ही यह सभी छात्रों के फ़ोन में भी दिखने लगेगा। ✅`,
       responseLanguage: baseLang,
       kind: 'save_confirmed',
       suggestedActions: [],
@@ -453,7 +580,7 @@ async function processAssistantQueryInternal(
     if (hits.length > 0) {
       const top = hits[0];
       return {
-        text: synthesizeKnowledgeHits(hits),
+        text: synthesizeKnowledgeHits(hits, activeLang),
         responseLanguage: activeLang,
         kind: 'learned_memory',
         matchedSource: `Training DB (${top.item.category})`,
@@ -464,7 +591,7 @@ async function processAssistantQueryInternal(
     }
   }
 
-  // 5b. Recall user-taught learned facts (cross-user shared memory via advice.ai.save / याद रखो!)
+  // 5b. Recall user-taught learned facts (saved on own phone via advice.ai.save / याद रखो!)
   if (options.context?.learnedFacts && options.context.learnedFacts.length > 0 && !isTeachableFactStatement(effectiveQuery)) {
     const matchedFact =
       matchLearnedFact(effectiveQuery, options.context.learnedFacts) ||
@@ -472,11 +599,16 @@ async function processAssistantQueryInternal(
         ? matchLearnedFact(enrichedQuery, options.context.learnedFacts)
         : null);
     if (matchedFact) {
+      const naturalFactReply = synthesizeTrainedQaReply(
+        matchedFact.questionHint,
+        matchedFact.factText,
+        activeLang,
+      );
       return {
-        text: `${matchedFact.factText}`,
+        text: naturalFactReply,
         responseLanguage: activeLang,
         kind: 'learned_memory',
-        matchedSource: 'Shared Memory (advice.ai.save)',
+        matchedSource: 'Personal Memory (advice.ai.save)',
         suggestedActions: [],
       };
     }
@@ -581,7 +713,18 @@ async function processAssistantQueryInternal(
     };
   }
 
-  if (fastResult.item && fastResult.score >= 12) {
+  // 9c. Comprehensive Offline Encyclopedia (All Indian States/UTs Capitals, 40+ World Countries, Science Formulas, Polity, Tech & Days)
+  const encyclopediaHit = matchEncyclopediaKnowledge(effectiveQuery, queryNorm, activeLang);
+  if (encyclopediaHit) {
+    return {
+      text: encyclopediaHit,
+      responseLanguage: activeLang,
+      kind: 'general_knowledge',
+      suggestedActions: [],
+    };
+  }
+
+  if (fastResult.item && fastResult.score >= 22) {
     return buildResultFromItem(fastResult.item, activeLang, queryNorm, 'exact_kb', options.siteData);
   }
 
@@ -609,10 +752,6 @@ async function processAssistantQueryInternal(
     }
   } else if (options.enableSemanticModel && modelStatus === 'idle' && !fastResult.item) {
     void loadSemanticModel();
-  }
-
-  if (fastResult.item && fastResult.score >= 4) {
-    return buildResultFromItem(fastResult.item, activeLang, queryNorm, 'exact_kb', options.siteData);
   }
 
   // 11. Short ambiguous input -> warm polite clarification

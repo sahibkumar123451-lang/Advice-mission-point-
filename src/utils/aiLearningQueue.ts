@@ -101,7 +101,7 @@ export function containsPrivateOrSensitiveInfo(text: string): boolean {
   return false;
 }
 
-export function isUnsafeOrSpamText(text: string): boolean {
+export function isUnsafeOrSpamText(text: string, minLetters = 4): boolean {
   const cleaned = text.trim();
   if (!cleaned) return true;
   for (const pat of UNSAFE_OR_SPAM_PATTERNS) {
@@ -109,7 +109,7 @@ export function isUnsafeOrSpamText(text: string): boolean {
   }
   // Too few alphabetic/Devanagari characters (just symbols/numbers)
   const letterMatches = cleaned.match(/[a-zA-Z\u0900-\u097F]/g) || [];
-  if (letterMatches.length < 4) return true;
+  if (letterMatches.length < minLetters) return true;
   return false;
 }
 
@@ -162,13 +162,13 @@ export function buildSafeLearningCandidate(
   const a = (input.answerText || '').replace(/\s+/g, ' ').trim().slice(0, 2000);
   const combined = `${q} ${a}`.trim();
 
-  if (q.length < 6) {
+  if (q.length < 4 || (a.length < 2 && q.length < 6)) {
     return { accepted: false, reason: 'too_short' };
   }
   if (containsPrivateOrSensitiveInfo(combined)) {
     return { accepted: false, reason: 'pii_detected' };
   }
-  if (isUnsafeOrSpamText(q) || (a && isUnsafeOrSpamText(a))) {
+  if (isUnsafeOrSpamText(q, 3) || (a && isUnsafeOrSpamText(a, 2))) {
     return { accepted: false, reason: 'unsafe_or_spam' };
   }
 

@@ -33,7 +33,7 @@ import {
   buildKnowledgeItem,
   buildKnowledgeSearchIndex,
   computeLatestKnowledgeTimestamp,
-  deduplicateKnowledgeItems,
+  deduplicateKnowledgeItemsAsync,
   deleteCachedAiKnowledge,
   exportKnowledgeAsCsv,
   exportKnowledgeAsJson,
@@ -44,7 +44,7 @@ import {
   mergeKnowledgeLists,
   parseBackupRestoreDataset,
   parseCsvDataset,
-  parseDirectBulkText,
+  parseDirectBulkTextAsync,
   parseJsonDataset,
   parseJsonlDataset,
   parseSmartTextDataset,
@@ -119,6 +119,7 @@ interface AiTrainingModePanelProps {
   learnedFacts: LearnedFact[];
   onKnowledgeChange: (items: CloudAiKnowledgeItem[]) => void;
   onAdminAuthenticated: (proofHash: string) => void;
+  onLockTrainingMode?: () => void;
   onExit: () => void;
 }
 
@@ -155,6 +156,7 @@ export function AiTrainingModePanel({
   learnedFacts,
   onKnowledgeChange,
   onAdminAuthenticated,
+  onLockTrainingMode,
   onExit,
 }: AiTrainingModePanelProps) {
   // Auth / Passcode gate state
@@ -543,6 +545,7 @@ export function AiTrainingModePanel({
         siteData,
         knowledgeBase,
         cloudTokenSearchFn: queryAiKnowledgeCloudByTokens,
+        isAdmin: true,
         context: {
           responseLanguage: isHindi ? 'hi' : 'en',
           learnedFacts,
@@ -570,8 +573,8 @@ export function AiTrainingModePanel({
       return;
     }
 
-    // Parse direct paste as structured Q&As or chunked knowledge
-    const parsed = parseDirectBulkText(raw, 'Chat Training Paste', selectedCategory, 'qa');
+    // Parse direct paste as structured Q&As or chunked knowledge (non-blocking for lakhs-scale input)
+    const parsed = await parseDirectBulkTextAsync(raw, 'Chat Training Paste', selectedCategory, 'qa');
     if (parsed.length === 0) {
       setChatMessages((prev) => [
         ...prev,
@@ -589,7 +592,7 @@ export function AiTrainingModePanel({
       return;
     }
 
-    const { unique, duplicates } = deduplicateKnowledgeItems(parsed, knowledgeBase);
+    const { unique, duplicates } = await deduplicateKnowledgeItemsAsync(parsed, knowledgeBase);
     if (unique.length === 0) {
       setChatMessages((prev) => [
         ...prev,
@@ -738,7 +741,7 @@ export function AiTrainingModePanel({
         return;
       }
 
-      const { unique, duplicates } = deduplicateKnowledgeItems(parsed, knowledgeBase);
+      const { unique, duplicates } = await deduplicateKnowledgeItemsAsync(parsed, knowledgeBase);
       if (unique.length === 0) {
         setChatMessages((prev) =>
           prev.map((m) =>
@@ -982,7 +985,7 @@ export function AiTrainingModePanel({
         });
         return;
       }
-      const { unique, duplicates } = deduplicateKnowledgeItems(parsed, knowledgeBase);
+      const { unique, duplicates } = await deduplicateKnowledgeItemsAsync(parsed, knowledgeBase);
       if (unique.length === 0) {
         setDrawerNotice({
           type: 'ok',
@@ -1326,6 +1329,19 @@ export function AiTrainingModePanel({
             <Database className="w-4 h-4" />
             <span className="hidden sm:inline">{isHindi ? 'रिकॉर्ड्स / बैकअप' : 'Records'}</span>
           </button>
+
+          {onLockTrainingMode && (
+            <button
+              type="button"
+              onClick={onLockTrainingMode}
+              title={isHindi ? 'ट्रेनिंग मोड लॉक करें' : 'Lock Training Mode'}
+              aria-label={isHindi ? 'ट्रेनिंग मोड लॉक करें' : 'Lock Training Mode'}
+              className="min-h-[44px] px-2.5 sm:px-3 rounded-xl border border-amber-400/35 text-amber-200 hover:bg-amber-500/15 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+            >
+              <Lock className="w-4 h-4" />
+              <span className="hidden sm:inline">{isHindi ? 'लॉक' : 'Lock'}</span>
+            </button>
+          )}
 
           <button
             type="button"

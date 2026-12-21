@@ -95,6 +95,7 @@ import {
   type AssistantChatSession,
 } from '../../utils/assistantSessions';
 import { AiTrainingModePanel } from '../assistant/AiTrainingModePanel';
+import { logoutAdminBackendSession } from '../../utils/adminSessionClient';
 import type {
   AssistantContext,
   ChatbotActionType,
@@ -806,6 +807,7 @@ export function AssistantScreen({
           siteData,
           knowledgeBase,
           cloudTokenSearchFn: queryAiKnowledgeCloudByTokens,
+          isAdmin: Boolean(effectiveAdminProofHash),
           context: {
             ...contextRef.current,
             responseLanguage: responseLang,
@@ -890,6 +892,7 @@ export function AssistantScreen({
     [
       autoSpeak,
       clearComposerImmediately,
+      effectiveAdminProofHash,
       isGenerating,
       knowledgeBase,
       learnedFacts,
@@ -917,6 +920,7 @@ export function AssistantScreen({
           siteData,
           knowledgeBase,
           cloudTokenSearchFn: queryAiKnowledgeCloudByTokens,
+          isAdmin: Boolean(effectiveAdminProofHash),
           context: {
             ...contextRef.current,
             responseLanguage: userMsg.lang || responseLang,
@@ -959,6 +963,7 @@ export function AssistantScreen({
     },
     [
       autoSpeak,
+      effectiveAdminProofHash,
       knowledgeBase,
       learnedFacts,
       queueLearningCandidateSafely,
@@ -1122,6 +1127,12 @@ export function AssistantScreen({
         learnedFacts={learnedFacts}
         onKnowledgeChange={setKnowledgeBase}
         onAdminAuthenticated={handleAdminAuthenticated}
+        onLockTrainingMode={() => {
+          setTrainingPanelProofHash(null);
+          onAdminSessionChange?.(false, null);
+          void logoutAdminBackendSession();
+          setTrainingModeOpen(false);
+        }}
         onExit={() => setTrainingModeOpen(false)}
       />
     );

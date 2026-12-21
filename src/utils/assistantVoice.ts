@@ -213,7 +213,7 @@ export function prepareTextForSpeech(rawText: string, lang: AssistantLang): stri
     .replace(/^\s*\d+\.\s+/gm, '')
     .replace(/\n{2,}/g, lang === 'hi' ? '। ' : '. ')
     .replace(/\n/g, lang === 'hi' ? ', ' : ', ')
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F\u200D]/gu, '')
     .replace(/[()[\]{}"'“”‘’]/g, ' ')
     .replace(/\s*[—–|]+\s*/g, lang === 'hi' ? ', ' : ', ');
 
@@ -399,9 +399,20 @@ export function rankVoicesForLang(
       else if (vl.startsWith('hi')) score += 80;
       if (score === 0) return 0;
 
+      const isMaleHindi =
+        /(madhur|prabhat|hemant|ravi|ankit|amit|arjun|rohan|raj|vikram|male|boy|man|mard|purush)/i.test(
+          vn,
+        );
+      const isFemaleHindi =
+        /(swara|lekha|neerja|kalpana|heera|veena|priya|ananya|shruti|female|woman|girl)/i.test(
+          vn,
+        );
+
       if (vn.includes('google') && (vn.includes('hindi') || vn.includes('हिन्दी'))) score += 35;
       if (vn.includes('natural') || vn.includes('neural') || vn.includes('wavenet')) score += 34;
-      if (vn.includes('swara') || vn.includes('madhur') || vn.includes('lekha')) score += 30;
+      if (vn.includes('madhur') || vn.includes('prabhat') || vn.includes('hemant')) score += 32;
+      if (isMaleHindi) score += 48;
+      if (isFemaleHindi) score -= 18;
       if (vn.includes('hindi') || vn.includes('हिन्दी')) score += 25;
       if (vn.includes('microsoft') && vl.startsWith('hi')) score += 20;
       if (isRoboticVoice(vn)) score -= 60;
@@ -426,8 +437,17 @@ export function rankVoicesForLang(
     else if (vl.startsWith('en')) score += 60;
     if (score === 0) return 0;
 
+    const isMaleEng =
+      /(prabhat|ravi|hemant|mark|david|george|daniel|ryan|guy|arthur|oliver|male|boy|man)/i.test(
+        vn,
+      );
+    const isFemaleEng =
+      /(neerja|heera|zira|susan|hazel|aria|jenny|sonia|libby|female|woman|girl)/i.test(vn);
+
     if (vn.includes('google') && vl.startsWith('en')) score += 20;
-    if (vn.includes('natural') || vn.includes('neural') || vn.includes('neerja') || vn.includes('prabhat')) score += 28;
+    if (vn.includes('natural') || vn.includes('neural') || vn.includes('prabhat')) score += 28;
+    if (isMaleEng) score += 45;
+    if (isFemaleEng) score -= 18;
     if (isRoboticVoice(vn)) score -= 55;
     if (preferOffline && v.localService) score += 40;
     return Math.max(score, 1);
@@ -530,14 +550,14 @@ function getHumanProsody(
 
   if (lang === 'en') {
     return {
-      rate: isQuestion ? 1.03 : 1.05,
-      pitch: isQuestion ? 1.05 : isExclaim ? 1.04 : chunkIdx % 2 === 0 ? 1.0 : 0.98,
+      rate: isQuestion ? 1.04 : 1.06,
+      pitch: isQuestion ? 0.95 : isExclaim ? 0.94 : chunkIdx % 2 === 0 ? 0.92 : 0.91,
     };
   }
 
   return {
-    rate: isQuestion ? 1.04 : isExclaim ? 1.06 : 1.05,
-    pitch: isQuestion ? 1.05 : isExclaim ? 1.04 : chunkIdx % 2 === 0 ? 1.01 : 0.98,
+    rate: isQuestion ? 1.05 : isExclaim ? 1.08 : 1.07,
+    pitch: isQuestion ? 0.95 : isExclaim ? 0.94 : chunkIdx % 2 === 0 ? 0.92 : 0.91,
   };
 }
 
@@ -678,8 +698,8 @@ function speakViaWebSpeechFallback(
       if (
         !startedNotified &&
         allowServerFallback &&
-        (errCode === 'not-allowed' || errCode === 'silent-hang') &&
-        attemptIndex >= 1
+        (errCode === 'not-allowed' ||
+          (errCode === 'silent-hang' && (attemptIndex >= 1 || !attempt.voice)))
       ) {
         clearTimers();
         tryServerFallbackOrReport(errCode);
@@ -745,7 +765,7 @@ function speakViaWebSpeechFallback(
         if (!chunkStarted && !synth.speaking && myToken === activeSpeechToken && !handled) {
           advanceOrFail('silent-hang');
         }
-      }, 950);
+      }, 550);
     } catch {
       advanceOrFail('failed');
     }
@@ -777,7 +797,7 @@ async function fetchTtsArrayBuffer(
   signal.addEventListener('abort', onParentAbort, { once: true });
   const timeoutTimer =
     typeof window !== 'undefined'
-      ? window.setTimeout(() => localController.abort(), 2000)
+      ? window.setTimeout(() => localController.abort(), 1600)
       : null;
 
   try {
@@ -870,8 +890,8 @@ async function playViaAudioContext(
       }
       const source = ctx.createBufferSource();
       source.buffer = decoded;
-      // Keep AudioContext speed gentle so pitch remains warm and human
-      source.playbackRate.value = lang === 'hi' ? 1.05 : 1.04;
+      // Crisp natural playback speed
+      source.playbackRate.value = lang === 'hi' ? 1.07 : 1.05;
       source.connect(ctx.destination);
       activeBufferSource = source;
       source.onended = () => {
@@ -1043,7 +1063,7 @@ async function playChunksMultiEngine(
  * 1. Synchronous Web Speech API when device voices are available/pending (~50ms start inside tap gesture)
  *    with natural pitch contours, short breath chunks, and neural/Google/Microsoft voice ranking.
  * 2. Automatic handoff to unlocked AudioContext / HTMLAudioElement MP3 engine if Web Speech has
- *    no matching language voice or fails to start within 950ms.
+ *    no matching language voice or fails to start within 550ms.
  */
 export function speakAssistantText(
   rawText: string,

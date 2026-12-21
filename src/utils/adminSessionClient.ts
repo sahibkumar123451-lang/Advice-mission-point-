@@ -56,27 +56,22 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
     };
   }
 
-  // 1. Primary path: verify passcode directly against Cloud Firestore Security Rules (`adminConfig/security`)
-  const cloudRes = await verifyAdminPasscodeInCloud(clean);
-  if (cloudRes.ok && cloudRes.proofHash) {
-    clientFailedCount = 0;
-    clientLockedUntil = 0;
-    return {
-      ok: true,
-      proofHash: cloudRes.proofHash,
-      method: 'passcode',
-      expiresAt: Date.now() + DEFAULT_ADMIN_MAX_TTL_MS,
-      idleTimeoutMs: DEFAULT_ADMIN_IDLE_TIMEOUT_MS,
-    };
-  }
+  // 1. Primary fast path: verify passcode on trusted backend `/api/admin/login` (<20ms)
+  let shouldFallbackToCloud = false;
+  let backendErrorText = '';
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId =
+    controller && typeof window !== 'undefined'
+      ? window.setTimeout(() => controller.abort(), 2800)
+      : null;
 
-  // 2. Optional backend `/api/admin/login` check ONLY if server ADMIN_PASSCODE was explicitly set
   try {
     const res = await fetch('/api/admin/login', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode: clean }),
+      signal: controller?.signal,
     });
 
     const body = (await res.json().catch(() => ({}))) as {
@@ -113,11 +108,38 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
         error: body.error || 'Too many failed attempts. Please wait before trying again.',
       };
     }
+
+    if (res.status === 503 || res.status === 404 || res.status === 405 || body.code === 'PASSCODE_NOT_CONFIGURED') {
+      shouldFallbackToCloud = true;
+    } else {
+      backendErrorText = body.error || 'Incorrect admin passcode. Please try again.';
+    }
   } catch {
-    // Ignore optional backend reachability errors; rely cleanly on Cloud Firestore result
+    shouldFallbackToCloud = true;
+  } finally {
+    if (timeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(timeoutId);
+    }
   }
 
-  const errText = cloudRes.error || 'Incorrect admin passcode. Please try again.';
+  // 2. Fallback to Cloud Firestore check only when backend endpoint is unavailable/unconfigured
+  let cloudRes: { ok: boolean; proofHash?: string; error?: string } | null = null;
+  if (shouldFallbackToCloud) {
+    cloudRes = await verifyAdminPasscodeInCloud(clean);
+    if (cloudRes.ok && cloudRes.proofHash) {
+      clientFailedCount = 0;
+      clientLockedUntil = 0;
+      return {
+        ok: true,
+        proofHash: cloudRes.proofHash,
+        method: 'passcode',
+        expiresAt: Date.now() + DEFAULT_ADMIN_MAX_TTL_MS,
+        idleTimeoutMs: DEFAULT_ADMIN_IDLE_TIMEOUT_MS,
+      };
+    }
+  }
+
+  const errText = cloudRes?.error || backendErrorText || 'Incorrect admin passcode. Please try again.';
   const isNetworkErr = errText.toLowerCase().includes('internet') || errText.toLowerCase().includes('cloud firestore');
   if (!isNetworkErr) {
     clientFailedCount += 1;

@@ -61,6 +61,9 @@ export function normalizeForKnowledge(input: string): string {
     .replace(/\bcontac+t+\b|\bnum+b+e+r+\b|\bmobil+e+\b|संपर्क|नंबर/g, 'contact')
     .replace(/\badd?res+s?\b|\blo+ca+ti+on\b|पता/g, 'address')
     .replace(/\bcapital\b|\brajdhani\b|\brajdani\b|कैपिटल/g, 'राजधानी')
+    .replace(/\bfav(?:ou?rite|rate|rite|ret|orite)s?\b/g, 'favourite')
+    .replace(/\bcolou?rs?\b/g, 'color')
+    .replace(/\bflowers?\b/g, 'flower')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -94,10 +97,11 @@ export const KNOWLEDGE_STOPWORDS = new Set([
   'what', 'when', 'where', 'who', 'which', 'how', 'why', 'the', 'for', 'of', 'in', 'on', 'to',
   'do', 'does', 'did', 'can', 'will', 'please', 'batao', 'bataiye', 'bataye', 'ji', 'naam', 'name',
   'tell', 'give', 'about', 'hume', 'hamare', 'hamara', 'humare', 'abhi', 'current', 'present',
+  'your', 'yours', 'my', 'mine', 'tumhara', 'tumhari', 'aapka', 'aapki',
   'क्या', 'है', 'हैं', 'था', 'थे', 'थी', 'होता', 'होती', 'होते', 'कैसे', 'कब', 'कहाँ', 'कौन',
   'किस', 'किसे', 'किसको', 'कितना', 'कितनी', 'कितने', 'का', 'के', 'की', 'को', 'से', 'में', 'पर',
   'और', 'या', 'तो', 'भी', 'एक', 'यह', 'वह', 'इस', 'उस', 'बताओ', 'बताइए', 'बताएँ', 'नाम',
-  'जी', 'अभी', 'वर्तमान', 'हमारे', 'हमारा',
+  'जी', 'अभी', 'वर्तमान', 'हमारे', 'हमारा', 'तुम्हारा', 'तुम्हारी', 'तुम्हारे', 'आपका', 'आपकी', 'आपके',
 ]);
 
 /**
@@ -234,6 +238,38 @@ export function deduplicateKnowledgeItems(
   return { unique, duplicates };
 }
 
+export async function deduplicateKnowledgeItemsAsync(
+  incoming: CloudAiKnowledgeItem[],
+  existing: CloudAiKnowledgeItem[],
+  onProgress?: (processed: number, total: number) => void,
+): Promise<{ unique: CloudAiKnowledgeItem[]; duplicates: number }> {
+  const seen = new Set<string>(
+    existing.map((e) => e.normalizedHash || computeKnowledgeHash(e.questionText, e.answerText)),
+  );
+  const unique: CloudAiKnowledgeItem[] = [];
+  let duplicates = 0;
+
+  for (let i = 0; i < incoming.length; i += 1) {
+    const item = incoming[i];
+    const h = item.normalizedHash || computeKnowledgeHash(item.questionText, item.answerText);
+    if (!item.answerText.trim() || item.answerText.trim().length < 2) continue;
+    if (seen.has(h)) {
+      duplicates += 1;
+      continue;
+    }
+    seen.add(h);
+    unique.push({ ...item, normalizedHash: h });
+
+    if (i > 0 && i % 5000 === 0) {
+      onProgress?.(i, incoming.length);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  onProgress?.(incoming.length, incoming.length);
+  return { unique, duplicates };
+}
+
 /**
  * Return IDs of duplicate knowledge records (retaining the newest record per normalizedHash).
  */
@@ -309,8 +345,6 @@ interface IndexedKnowledgeDoc {
   tfAll: Map<string, number>;
   combinedTokens: string[];
   tokenSet: Set<string>;
-  qGrams: Set<string>;
-  aGrams: Set<string>;
 }
 
 interface KnowledgeSearchIndex {
@@ -383,8 +417,6 @@ export function buildKnowledgeSearchIndex(items: CloudAiKnowledgeItem[]): Knowle
       tfAll,
       combinedTokens,
       tokenSet: new Set(combinedTokens),
-      qGrams: charTrigrams(iqNorm),
-      aGrams: charTrigrams(iaNorm.slice(0, 220)),
     });
 
     for (const tok of combinedTokens) {
@@ -531,7 +563,7 @@ export function searchAiKnowledgeBaseMulti(
   if (docs.length <= 280) {
     candidateIndices = docs.map((_, i) => i);
   } else {
-    if (candidateCounts.size < 45) {
+    if (candidateCounts.size < 25 && postings.size <= 35000) {
       for (const tok of scoringTokens) {
         if (tok.length < 3 || KNOWLEDGE_STOPWORDS.has(tok)) continue;
         const prefix = tok.slice(0, 3);
@@ -540,8 +572,10 @@ export function searchAiKnowledgeBaseMulti(
             for (const docIdx of docList) {
               candidateCounts.set(docIdx, (candidateCounts.get(docIdx) || 0) + 0.65);
             }
+            if (candidateCounts.size >= 400) break;
           }
         }
+        if (candidateCounts.size >= 400) break;
       }
     }
     const ranked = Array.from(candidateCounts.entries())
@@ -560,8 +594,7 @@ export function searchAiKnowledgeBaseMulti(
 
   for (const docIdx of candidateIndices) {
     const docEntry = docs[docIdx];
-    const { item, iqNorm, iaNorm, dl, tfQ, tfA, tfAll, combinedTokens, tokenSet, qGrams: itemQGrams, aGrams: itemAGrams } =
-      docEntry;
+    const { item, iqNorm, iaNorm, dl, tfQ, tfA, tfAll, combinedTokens, tokenSet } = docEntry;
 
     let score = 0;
     let matchedBy: KnowledgeMatchResult['matchedBy'] = 'bm25_tfidf';
@@ -614,10 +647,13 @@ export function searchAiKnowledgeBaseMulti(
     const cosine = docNormSq > 0 ? dot / (queryVecNorm * Math.sqrt(docNormSq)) : 0;
     score += cosine * 24;
 
-    // 4. Character trigram similarity (catches Devanagari matra slips & partial Hinglish)
+    // 4. Character trigram similarity computed lazily for top candidate docs only (lakhs-scale memory safe)
     if (iqNorm.length >= 3) {
-      const triQ = trigramSimilarity(qGrams, itemQGrams);
-      const triA = contentPhrase.length >= 4 ? trigramSimilarity(charTrigrams(contentPhrase), itemAGrams) : 0;
+      const triQ = trigramSimilarity(qGrams, charTrigrams(iqNorm));
+      const triA =
+        contentPhrase.length >= 4
+          ? trigramSimilarity(charTrigrams(contentPhrase), charTrigrams(iaNorm.slice(0, 220)))
+          : 0;
       const tri = Math.max(triQ, triA * 0.85);
       if (tri >= 0.36) {
         score += tri * 24;
@@ -1115,6 +1151,120 @@ export function parseDirectBulkText(
 }
 
 /**
+ * Non-blocking chunked bulk text parser for lakhs-scale datasets (yields every 2,500 lines).
+ */
+export async function parseDirectBulkTextAsync(
+  rawText: string,
+  sourceName = 'Direct Bulk Text',
+  defaultCategory = 'Coaching',
+  contentType: AiKnowledgeContentType = 'qa',
+  onProgress?: (parsedLines: number, totalLines: number) => void,
+): Promise<CloudAiKnowledgeItem[]> {
+  const normalized = (rawText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
+  if (normalized.length < 4) return [];
+
+  const out: CloudAiKnowledgeItem[] = [];
+  const plainLines: string[] = [];
+  const lines = normalized.split('\n');
+
+  let currentQuestionLines: string[] | null = null;
+  let currentAnswerLines: string[] | null = null;
+
+  const flushQaPair = () => {
+    if (!currentQuestionLines) return;
+    const q = currentQuestionLines.join(' ').replace(/\s+/g, ' ').trim();
+    const a = currentAnswerLines ? currentAnswerLines.join('\n').trim() : '';
+    currentQuestionLines = null;
+    currentAnswerLines = null;
+
+    if (q.length >= 2 && a.length >= 2) {
+      out.push(
+        buildKnowledgeItem({
+          questionText: q,
+          answerText: a,
+          category: defaultCategory,
+          sourceName,
+          contentType,
+        }),
+      );
+    } else if (q.length >= 6) {
+      plainLines.push(q);
+    }
+  };
+
+  const flushPlain = () => {
+    const joined = plainLines.join('\n').trim();
+    plainLines.length = 0;
+    if (joined.length >= 6) {
+      out.push(...chunkKnowledgeText(joined, sourceName, defaultCategory, contentType === 'pdf' ? 'pdf' : 'knowledge', 1000));
+    }
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+
+    if (!line) {
+      if (currentAnswerLines && currentAnswerLines.length > 0) {
+        flushQaPair();
+      } else if (currentQuestionLines && !currentAnswerLines) {
+        // wait for answer line
+      } else if (plainLines.length > 0 && plainLines[plainLines.length - 1] !== '') {
+        plainLines.push('');
+      }
+    } else {
+      const qMatch = line.match(Q_PREFIX_RE);
+      if (qMatch) {
+        flushQaPair();
+        flushPlain();
+        const firstQPart = qMatch[1].trim();
+        currentQuestionLines = firstQPart ? [firstQPart] : [];
+        currentAnswerLines = null;
+      } else {
+        const aMatch = line.match(A_PREFIX_RE);
+        if (aMatch && currentQuestionLines !== null) {
+          const firstAPart = aMatch[1].trim();
+          currentAnswerLines = firstAPart ? [firstAPart] : [];
+        } else if (currentQuestionLines === null && currentAnswerLines === null) {
+          const sepMatch = line.match(/^(.+?)\s*(?:=>|->|\||=)\s*(.+)$/);
+          if (sepMatch && sepMatch[1].trim().length >= 2 && sepMatch[2].trim().length >= 2) {
+            flushPlain();
+            out.push(
+              buildKnowledgeItem({
+                questionText: sepMatch[1].trim(),
+                answerText: sepMatch[2].trim(),
+                category: defaultCategory,
+                sourceName,
+                contentType,
+              }),
+            );
+          } else {
+            plainLines.push(line);
+          }
+        } else if (currentAnswerLines !== null) {
+          currentAnswerLines.push(line);
+        } else if (currentQuestionLines !== null) {
+          if (currentQuestionLines.length === 0) {
+            currentQuestionLines.push(line);
+          } else {
+            currentAnswerLines = [line];
+          }
+        }
+      }
+    }
+
+    if (i > 0 && i % 2500 === 0) {
+      onProgress?.(i, lines.length);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  flushQaPair();
+  flushPlain();
+  onProgress?.(lines.length, lines.length);
+  return out;
+}
+
+/**
  * Automatically chooses structured Q&A parsing when text contains Q&A markers (`प्रश्न:` / `Q:` / `=>`)
  * or paragraph chunking for long articles/documents.
  */
@@ -1365,21 +1515,26 @@ export async function loadCachedAiKnowledge(): Promise<CloudAiKnowledgeItem[]> {
 }
 
 export async function saveCachedAiKnowledgeBulk(items: CloudAiKnowledgeItem[]): Promise<void> {
+  if (!items || items.length === 0) return;
   const db = await openKnowledgeDb();
   if (!db) return;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      const store = tx.objectStore(IDB_STORE);
-      for (const item of items) {
-        store.put(item);
+  const BATCH_SIZE = 1000;
+  for (let start = 0; start < items.length; start += BATCH_SIZE) {
+    const slice = items.slice(start, start + BATCH_SIZE);
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        const store = tx.objectStore(IDB_STORE);
+        for (const item of slice) {
+          store.put(item);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
       }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
-    }
-  });
+    });
+  }
 }
 
 export async function deleteCachedAiKnowledge(id: string): Promise<void> {

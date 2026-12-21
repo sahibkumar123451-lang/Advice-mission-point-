@@ -369,11 +369,16 @@ export async function verifyAdminPasscodeInCloud(
       proofHash,
       createdAt: serverTimestamp(),
     });
-    await retryWithExponentialBackoff(() => batch.commit(), {
-      maxRetries: 2,
-      baseDelayMs: 450,
-      maxDelayMs: 1800,
-    });
+    await Promise.race([
+      retryWithExponentialBackoff(() => batch.commit(), {
+        maxRetries: 0,
+        baseDelayMs: 300,
+        maxDelayMs: 800,
+      }),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('cloud-firestore-timeout')), 3500),
+      ),
+    ]);
     return { ok: true, proofHash };
   } catch (error) {
     const text = extractFirebaseErrorText(error).toLowerCase();

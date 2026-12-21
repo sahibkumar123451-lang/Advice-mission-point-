@@ -637,4 +637,92 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     const ranked = rankVoicesForLang(voicesWithRobotic, 'hi', false);
     assert.equal(ranked[0]?.name, 'Microsoft Swara Online (Natural)');
   });
+
+  it('prefers natural Indian boy voices over female/robotic voices for crisp speech', () => {
+    const hiVoices = [
+      { name: 'eSpeak Hindi', lang: 'hi-IN', localService: true },
+      { name: 'Microsoft Swara Online (Natural)', lang: 'hi-IN', localService: false },
+      { name: 'Microsoft Madhur Online (Natural)', lang: 'hi-IN', localService: false },
+    ] as unknown as SpeechSynthesisVoice[];
+    const rankedHi = rankVoicesForLang(hiVoices, 'hi', false);
+    assert.equal(rankedHi[0]?.name, 'Microsoft Madhur Online (Natural)');
+
+    const enVoices = [
+      { name: 'Microsoft Neerja Online (Natural)', lang: 'en-IN', localService: false },
+      { name: 'Microsoft Prabhat Online (Natural)', lang: 'en-IN', localService: false },
+    ] as unknown as SpeechSynthesisVoice[];
+    const rankedEn = rankVoicesForLang(enVoices, 'en', false);
+    assert.equal(rankedEn[0]?.name, 'Microsoft Prabhat Online (Natural)');
+  });
+
+  it('synthesizes shorthand trained Q=A pairs cleanly without echoing raw questions and handles broad GK & student isolation', async () => {
+    const kb = parseDirectBulkTextCompat();
+    const resColourHi = await processAssistantQuery('What is your favourite colour?', {
+      knowledgeBase: kb,
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.ok(resColourHi.text.includes('मेरा पसंदीदा रंग लाल है'), `Got: ${resColourHi.text}`);
+    assert.ok(!resColourHi.text.includes('What is your favrate'), `Echoed raw question: ${resColourHi.text}`);
+
+    const resFlowerHi = await processAssistantQuery('aapka favrate flower kya hai?', {
+      knowledgeBase: kb,
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.ok(resFlowerHi.text.includes('मेरा पसंदीदा फूल गुलाब है'), `Got: ${resFlowerHi.text}`);
+
+    const resColourEn = await processAssistantQuery('What is your favourite colour? Reply in English', {
+      knowledgeBase: kb,
+      siteData: DEFAULT_SITE_DATA,
+    });
+    assert.ok(resColourEn.text.includes('My favourite colour is red'), `Got: ${resColourEn.text}`);
+
+    // Broad offline encyclopedia coverage
+    const gujarat = await processAssistantQuery('गुजरात की राजधानी क्या है?');
+    assert.ok(gujarat.text.includes('गांधीनगर'));
+
+    const japan = await processAssistantQuery('जापान की राजधानी और मुद्रा क्या है?');
+    assert.ok(japan.text.includes('टोक्यो') && japan.text.includes('येन'));
+
+    const water = await processAssistantQuery('पानी का सूत्र क्या होता है?');
+    assert.ok(/एच टू ओ|H₂O|H2O/i.test(water.text), `Got: ${water.text}`);
+
+    const bakingSoda = await processAssistantQuery('बेकिंग सोडा का सूत्र क्या है?');
+    assert.ok(bakingSoda.text.includes('NaHCO₃'), `Got: ${bakingSoda.text}`);
+
+    // Random unrelated gibberish must NOT falsely trigger coaching answers
+    const randomUnrelated = await processAssistantQuery('क्वांटम थ्रस्टर हाइपरड्राइव कैलिब्रेशन कोड एक्सवाईजेड');
+    assert.equal(randomUnrelated.kind, 'unknown');
+    assert.ok(randomUnrelated.text.includes('Advice Coaching Classes'));
+
+    // Student advice.ai.save explicitly notes local phone save + Admin approval request
+    const studentSave = await processAssistantQuery(
+      'अगर कोई पूछे खेल दिवस कब है तो बताना 29 अगस्त',
+      { isAdmin: false },
+    );
+    assert.equal(studentSave.kind, 'save_confirmed');
+    assert.ok(studentSave.text.includes('आपके फ़ोन') && studentSave.text.includes('Approval Request'));
+
+    const adminSave = await processAssistantQuery(
+      'अगर कोई पूछे खेल दिवस कब है तो बताना 29 अगस्त',
+      { isAdmin: true },
+    );
+    assert.equal(adminSave.kind, 'save_confirmed');
+    assert.ok(adminSave.text.includes('स्थायी रूप से सेव'));
+  });
 });
+
+function parseDirectBulkTextCompat() {
+  return [
+    buildKnowledgeItem({
+      questionText: 'What is your favrate colour',
+      answerText: 'red',
+      category: 'Custom',
+    }),
+    buildKnowledgeItem({
+      questionText: 'What is your favrate flower',
+      answerText: 'rose',
+      category: 'Custom',
+    }),
+  ];
+}
+

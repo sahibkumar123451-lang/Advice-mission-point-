@@ -84,18 +84,69 @@ const SYNONYM_GROUPS: string[][] = [
   ['योजना', 'स्कीम', 'सुविधा', 'scheme', 'facility', 'plan', 'yojana', 'suvidha'],
   ['लाइब्रेरी', 'पुस्तकालय', 'library'],
   ['प्रयोगशाला', 'लैब', 'lab', 'laboratory'],
+  ['पसंदीदा', 'प्रिय', 'favourite', 'favorite', 'favrate', 'favrite', 'fav', 'best'],
+  ['रंग', 'कलर', 'color', 'colour'],
+  ['फूल', 'पुष्प', 'flower', 'phool'],
+  ['लाल', 'red', 'laal', 'lal'],
+  ['नीला', 'blue', 'neela', 'nila'],
+  ['हरा', 'green', 'hara'],
+  ['पीला', 'yellow', 'peela', 'pila'],
+  ['काला', 'black', 'kala', 'kaala'],
+  ['सफेद', 'white', 'safed'],
+  ['गुलाबी', 'pink', 'gulabi'],
+  ['गुलाब', 'rose', 'gulab'],
+  ['कमल', 'lotus', 'kamal'],
+  ['सूरजमुखी', 'sunflower'],
+  ['चमेली', 'jasmine', 'chameli'],
+  ['फल', 'fruit', 'phal'],
+  ['आम', 'mango', 'aam'],
+  ['सेब', 'apple', 'seb'],
+  ['केला', 'banana', 'kela'],
+  ['जानवर', 'पशु', 'animal', 'janwar'],
+  ['शेर', 'lion', 'sher'],
+  ['बाघ', 'tiger', 'bagh'],
+  ['पक्षी', 'चिड़िया', 'bird', 'pakshi'],
+  ['मोर', 'peacock', 'mor'],
+  ['खेल', 'sport', 'game', 'khel'],
+  ['क्रिकेट', 'cricket'],
+  ['फुटबॉल', 'football'],
+  ['शौक', 'आदत', 'hobby', 'shauk'],
+  ['शहर', 'नगर', 'city', 'shahar'],
 ];
+
+const SYNONYM_INDEX_MAP: Map<string, string[]> = (() => {
+  const map = new Map<string, Set<string>>();
+  for (const group of SYNONYM_GROUPS) {
+    for (const word of group) {
+      let bucket = map.get(word);
+      if (!bucket) {
+        bucket = new Set<string>([word]);
+        map.set(word, bucket);
+      }
+      for (const peer of group) {
+        bucket.add(peer);
+      }
+    }
+  }
+  const out = new Map<string, string[]>();
+  for (const [k, set] of map.entries()) {
+    out.set(k, Array.from(set));
+  }
+  return out;
+})();
 
 const STOP_WORDS = new Set([
   'है', 'हैं', 'था', 'थे', 'थी', 'हूँ', 'हो', 'का', 'की', 'के', 'को', 'से', 'में', 'पर', 'और', 'या', 'भी',
   'तो', 'ही', 'ने', 'कि', 'यह', 'वह', 'ये', 'वे', 'इस', 'उस', 'इन', 'उन', 'एक', 'जो', 'कर', 'किया', 'करते',
   'क्या', 'कौन', 'कब', 'कहाँ', 'कहा', 'कैसे', 'कितना', 'कितने', 'कितनी', 'क्यों', 'बताओ', 'बताइए', 'बताएं', 'बताएँ',
   'नाम', 'वाला', 'वाले', 'वाली', 'अपना', 'अपने', 'उसका', 'उनका', 'मेरा', 'मेरी', 'तुम', 'आप', 'हम', 'हमारे', 'श्री',
+  'तुम्हारा', 'तुम्हारी', 'तुम्हारे', 'आपका', 'आपकी', 'आपके',
   'होने', 'होगा', 'होगी', 'होंगे', 'रहा', 'रही', 'रहे', 'गया', 'गयी', 'गई', 'करना', 'चाहिए', 'लिए', 'बारे',
   'hai', 'hain', 'tha', 'the', 'thi', 'hun', 'ho', 'ka', 'ki', 'ke', 'ko', 'se', 'me', 'mein', 'main', 'par',
   'aur', 'ya', 'bhi', 'to', 'hi', 'ne', 'ye', 'wo', 'woh', 'is', 'us', 'ek', 'jo', 'kya', 'kaun', 'kon', 'kab',
   'kaha', 'kahan', 'kaise', 'kitna', 'kitne', 'kyu', 'kyon', 'batao', 'bataiye', 'naam', 'name', 'what', 'who',
   'where', 'when', 'how', 'why', 'tell', 'please', 'pls', 'ji', 'shri', 'mr', 'mrs', 'his', 'her', 'their', 'our',
+  'your', 'yours', 'my', 'mine', 'tumhara', 'tumhari', 'aapka', 'aapki',
   'are', 'was', 'were', 'the', 'for', 'and', 'with', 'about', 'from', 'that', 'this', 'dot', 'save', 'advice',
   'hota', 'hoti', 'hote', 'lagta', 'milega', 'milegi', 'hone', 'wala', 'wale', 'wali', 'hoga', 'hogi', 'honge',
   'raha', 'rahi', 'rahe', 'gaya', 'gayi', 'karna', 'karte', 'karti', 'karo', 'bare', 'baare', 'liye', 'chahiye',
@@ -107,6 +158,10 @@ function normalizeForMemory(input: string): string {
     .replace(/[?!.,।;:'"()[\]{}]/g, ' ')
     .replace(/\bprime\s*minister\b|\bपी\s*एम\b/g, 'pradhanmantri')
     .replace(/\bchief\s*minister\b|\bसी\s*एम\b/g, 'mukhyamantri')
+    .replace(/\bfav(?:ou?rite|rate|rite|ret|orite)s?\b/g, 'favourite')
+    .replace(/\bcolou?rs?\b/g, 'color')
+    .replace(/\bflowers?\b/g, 'flower')
+    .replace(/\bfriends?\b/g, 'friend')
     .replace(/\bramouli\b|\bramoli\b|\bramaulii\b/g, 'ramauli')
     .replace(/\bsurinder\b|\bsurendr\b|\bsurandra\b|\bsurendar\b|\bsurndra\b/g, 'surendra')
     .replace(/\bsurendra\b/g, 'सुरेंद्र')
@@ -135,15 +190,7 @@ function editDistance(a: string, b: string): number {
 }
 
 export function expandTokenSynonyms(token: string): string[] {
-  const results = new Set<string>([token]);
-  for (const group of SYNONYM_GROUPS) {
-    if (group.includes(token)) {
-      for (const word of group) {
-        results.add(word);
-      }
-    }
-  }
-  return Array.from(results);
+  return SYNONYM_INDEX_MAP.get(token) || [token];
 }
 
 export function extractMemoryKeywords(text: string): string[] {
@@ -204,7 +251,7 @@ export function parseSaveCommand(rawText: string): {
   if (conditionalQaMatch) {
     const qHint = conditionalQaMatch[1].replace(/^["'“‘]+|["'”’]+$/g, '').trim();
     const ans = conditionalQaMatch[2].replace(/^["'“‘]+|["'”’]+$/g, '').trim();
-    if (qHint.length >= 4 && ans.length >= 4) {
+    if (qHint.length >= 3 && ans.length >= 2) {
       return {
         isSaveCommand: true,
         inlineFact: ans,
@@ -219,7 +266,7 @@ export function parseSaveCommand(rawText: string): {
   );
   if (explicitPrefixMatch) {
     const body = explicitPrefixMatch[1].replace(/^[,.\-–—:|।]+|[,.\-–—:|।]+$/g, '').trim();
-    if (body.length >= 6) {
+    if (body.length >= 3) {
       return {
         isSaveCommand: true,
         inlineFact: body,
@@ -330,12 +377,12 @@ export function parseBulkTrainingLines(rawText: string): LearnedFact[] {
     .filter((line) => line.length >= 4);
 
   const records: LearnedFact[] = [];
-  for (const line of lines.slice(0, 40)) {
+  for (const line of lines.slice(0, 100)) {
     const sepMatch = line.match(/^(.+?)\s*(?:=>|->|=)\s*(.+)$/);
     if (sepMatch) {
       const q = sepMatch[1].trim();
       const a = sepMatch[2].trim();
-      if (a.length >= 4) {
+      if (q.length >= 2 && a.length >= 2) {
         records.push(buildQaLearnedFactRecord(q, a));
         continue;
       }
@@ -354,7 +401,7 @@ export function loadLocalLearnedFacts(): LearnedFact[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
       (x): x is LearnedFact =>
-        Boolean(x && typeof x.id === 'string' && typeof x.factText === 'string' && x.factText.trim().length >= 4),
+        Boolean(x && typeof x.id === 'string' && typeof x.factText === 'string' && x.factText.trim().length >= 2),
     );
   } catch {
     return [];
