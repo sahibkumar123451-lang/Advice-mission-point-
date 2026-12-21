@@ -315,6 +315,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!isOnline) {
+      return undefined;
+    }
+    void loadSiteData();
     const unsubscribe = subscribeToPublicSiteFromFirestore((cloudData) => {
       setSiteData((prev) => {
         const next = applyRealtimeCloudUpdate(prev, cloudData);
@@ -323,7 +327,7 @@ export default function App() {
       });
     });
     return () => unsubscribe();
-  }, []);
+  }, [isOnline, loadSiteData]);
 
   // Smart Loading: opening splash runs ONLY on cold start (full open/relaunch).
   // Minimizing, backgrounding, or switching via Recent Apps preserves chat and app state without replaying loading.

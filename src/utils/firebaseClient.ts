@@ -16,6 +16,8 @@ import {
   initializeFirestore,
   limit,
   onSnapshot,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   query,
   serverTimestamp,
   setDoc,
@@ -24,6 +26,7 @@ import {
   where,
   writeBatch,
   type DocumentData,
+  type FirestoreSettings,
   type Query,
   type QueryDocumentSnapshot,
   type QuerySnapshot,
@@ -84,9 +87,23 @@ function isQuotaOrOfflineError(error: unknown): boolean {
 }
 
 const app = initializeApp(firebaseConfig);
+const isBrowserRuntime = typeof window !== 'undefined';
+const firestoreSettings: FirestoreSettings = isBrowserRuntime
+  ? {
+      experimentalForceLongPolling: true,
+      ...(typeof indexedDB !== 'undefined'
+        ? {
+            localCache: persistentLocalCache({
+              tabManager: persistentMultipleTabManager(),
+            }),
+          }
+        : {}),
+    }
+  : {};
+
 export const db = initializeFirestore(
   app,
-  { experimentalAutoDetectLongPolling: true },
+  firestoreSettings,
   firebaseConfig.firestoreDatabaseId,
 );
 export const auth = getAuth(app);
@@ -144,20 +161,24 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  if (
+    typeof window === 'undefined' ||
+    (typeof navigator !== 'undefined' && navigator.onLine === false)
+  ) {
     return;
   }
   try {
-    await retryWithExponentialBackoff(
-      () => getDocFromServer(doc(db, 'test', 'connection')),
-      { maxRetries: 1, baseDelayMs: 400 },
-    );
-  } catch {
-    // Gracefully ignore offline or uninitialized connection test documents
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      // Gracefully operate with cached/offline snapshot data until reconnected
+    }
   }
 }
 
-void testConnection();
+if (typeof window !== 'undefined') {
+  void testConnection();
+}
 
 function createAdminAuthNonceId(): string {
   const rand =
@@ -444,6 +465,9 @@ export async function changeAdminPasscodeInCloud(
 
 export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> {
   const result: Partial<SiteData> = {};
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return result;
+  }
 
   try {
     const [coachingSnap, socialSnap, teacherSnap, appConfigSnap] = await retryWithExponentialBackoff(
@@ -454,7 +478,7 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
           getDoc(doc(db, 'teacherConfig', 'main')),
           getDoc(doc(db, 'appConfig', 'main')),
         ]),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
+      { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 },
     );
 
     if (coachingSnap.exists()) {
@@ -489,10 +513,11 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
     const galQuery = query(
       collection(db, 'galleryItems'),
       where('published', '==', true),
+      limit(150),
     );
     const galSnap = await retryWithExponentialBackoff(
       () => getDocs(galQuery),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
+      { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 },
     );
     if (!galSnap.empty) {
       result.gallery = galSnap.docs
@@ -510,10 +535,11 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
     const hubQuery = query(
       collection(db, 'learningHubItems'),
       where('published', '==', true),
+      limit(150),
     );
     const hubSnap = await retryWithExponentialBackoff(
       () => getDocs(hubQuery),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
+      { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 },
     );
     if (!hubSnap.empty) {
       result.learningHub = hubSnap.docs
@@ -531,10 +557,11 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
     const updQuery = query(
       collection(db, 'dailyUpdates'),
       where('published', '==', true),
+      limit(100),
     );
     const updSnap = await retryWithExponentialBackoff(
       () => getDocs(updQuery),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
+      { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 },
     );
     if (!updSnap.empty) {
       result.dailyUpdates = sortDailyUpdatesByDate(
@@ -554,10 +581,11 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
       where('schemaVersion', '==', 2),
       where('rating', '>=', 1),
       where('approvedForPublic', '==', true),
+      limit(80),
     );
     const pubFbSnap = await retryWithExponentialBackoff(
       () => getDocs(pubFbQuery),
-      { maxRetries: 2, baseDelayMs: 400, maxDelayMs: 1800 },
+      { maxRetries: 1, baseDelayMs: 400, maxDelayMs: 1400 },
     );
     if (!pubFbSnap.empty) {
       result.publicFeedbacks = pubFbSnap.docs
@@ -587,6 +615,9 @@ export function subscribeToPublicSiteFromFirestore(
   onCloudChange: (partial: Partial<SiteData>) => void,
   onError?: (err: Error) => void,
 ): () => void {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return () => {};
+  }
   const currentCloud: Partial<SiteData> = {};
   let hasSeenCloudGallery = false;
   let hasSeenCloudHub = false;
@@ -661,7 +692,7 @@ export function subscribeToPublicSiteFromFirestore(
   );
 
   const unsubGallery = onSnapshot(
-    query(collection(db, 'galleryItems'), where('published', '==', true)),
+    query(collection(db, 'galleryItems'), where('published', '==', true), limit(150)),
     (snap) => {
       if (!snap.empty || hasSeenCloudGallery) {
         hasSeenCloudGallery = true;
@@ -675,7 +706,7 @@ export function subscribeToPublicSiteFromFirestore(
   );
 
   const unsubHub = onSnapshot(
-    query(collection(db, 'learningHubItems'), where('published', '==', true)),
+    query(collection(db, 'learningHubItems'), where('published', '==', true), limit(150)),
     (snap) => {
       if (!snap.empty || hasSeenCloudHub) {
         hasSeenCloudHub = true;
@@ -689,7 +720,7 @@ export function subscribeToPublicSiteFromFirestore(
   );
 
   const unsubUpdates = onSnapshot(
-    query(collection(db, 'dailyUpdates'), where('published', '==', true)),
+    query(collection(db, 'dailyUpdates'), where('published', '==', true), limit(100)),
     (snap) => {
       if (!snap.empty || hasSeenCloudUpdates) {
         hasSeenCloudUpdates = true;
@@ -708,6 +739,7 @@ export function subscribeToPublicSiteFromFirestore(
       where('schemaVersion', '==', 2),
       where('rating', '>=', 1),
       where('approvedForPublic', '==', true),
+      limit(80),
     ),
     (snap) => {
       if (!snap.empty || hasSeenCloudPublicFeedbacks) {
