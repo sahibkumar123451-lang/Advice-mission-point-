@@ -1,5 +1,6 @@
 import type { AssistantLang } from './assistantVoice';
 import type { ChatbotSuggestedAction } from './chatbotKnowledgeBase';
+import { CURRENT_APP_UPDATE } from './seedData';
 
 /**
  * Deterministic yet lively reply selector so repeated chats feel natural
@@ -86,11 +87,12 @@ export function matchWebsiteFeature(
   norm: string,
   lang: AssistantLang,
 ): FeatureMatchResult | null {
-  // 1. Rating, Reviews & Feedback
+  // 1. Rating, Reviews & Feedback (avoid colliding with heart rate / interest rate / GDP rate)
   if (
-    /(rating|rate|star|stars|review|reviews|feedback|suggestion|suggestions|shkayat|shikayat|ray|raay|रेटिंग|रैटिंग|स्टार|रिव्यू|फीडबैक|सुझाव|राय|शिकायत|फीडबेक|रेट कैसे)/.test(
+    /(rating|rate\s+(?:this|the|coaching|app|website|us)|star|stars|review|reviews|feedback|suggestion|suggestions|shkayat|shikayat|ray|raay|रेटिंग|रैटिंग|स्टार|रिव्यू|फीडबैक|सुझाव|राय|शिकायत|फीडबेक|रेट कैसे)/.test(
       norm,
-    )
+    ) &&
+    !/(heart\s*rate|interest\s*rate|birth\s*rate|literacy\s*rate)/.test(norm)
   ) {
     return {
       topicId: 'feature_rating_feedback',
@@ -104,6 +106,22 @@ export function matchWebsiteFeature(
       suggestedActions: [
         { label: lang === 'en' ? 'Open Contact & Rate' : 'संपर्क खोलकर रेटिंग दें', action: 'nav_contact' },
       ],
+    };
+  }
+
+  // 1b. App Version, Update Number & What Was Updated (must run before generic Daily Updates)
+  if (
+    /(?:version|app\s*version|update\s*number|update\s*no|kaun\s*sa\s*update|konsa\s*update|kya\s*kya\s*update|kya\s*update\s*hua|changelog|संस्करण|वर्ज़न|वर्जन|अपडेट\s*नंबर|कौन\s*सा\s*अपडेट|क्या\s*अपडेट\s*हुआ|क्या\s*क्या\s*अपडेट)/.test(
+      norm,
+    )
+  ) {
+    return {
+      topicId: 'feature_app_version',
+      text:
+        lang === 'en'
+          ? `Currently this app is on Update #${CURRENT_APP_UPDATE.updateNumber} (v${CURRENT_APP_UPDATE.version}). Key updates: ${CURRENT_APP_UPDATE.changesEn.slice(0, 3).join(' ')} You can view the full update history inside Settings.`
+          : `अभी यह ऐप अपडेट #${CURRENT_APP_UPDATE.updateNumber} (संस्करण ${CURRENT_APP_UPDATE.version}) पर चल रहा है। मुख्य बदलाव: ${CURRENT_APP_UPDATE.changesHi.slice(0, 3).join(' ')} पूरा अपडेट इतिहास सेटिंग्स के अंदर देखा जा सकता है।`,
+      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
     };
   }
 
@@ -194,16 +212,6 @@ export function matchWebsiteFeature(
     };
   }
 
-  if (/(version|app version|संस्करण|वर्ज़न|वर्जन)/.test(norm)) {
-    return {
-      topicId: 'feature_app_version',
-      text:
-        lang === 'en'
-          ? 'You can check the current app version and latest release notes inside Settings under App Version & Notices.'
-          : 'जी, ऐप का वर्तमान संस्करण और ताज़ा बदलावों की जानकारी आपको सेटिंग्स के अंदर ऐप संस्करण और सूचनाएँ भाग में मिल जाएगी।',
-      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
-    };
-  }
 
   if (/(sound toggle|sound off|sound on|sound setting|mute app|आवाज़ बंद|आवाज बंद|साउंड)/.test(norm)) {
     return {

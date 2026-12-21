@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 dotenv.config({ override: true });
+import fs from 'node:fs';
 import path from 'path';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
@@ -10,11 +11,15 @@ import {
   authenticateAdminLogin,
   buildAdminSessionCookieHeader,
   buildClearAdminSessionCookieHeader,
+  createAdminSessionToken,
   getClientIpIdentifier,
+  hashAdminPasscodeScrypt,
   isRequestHttps,
   parseCookieHeader,
   refreshAdminSessionToken,
   verifyAdminSessionToken,
+  verifyClaimedAdminPasscodeLogin,
+  type ClaimedPasscodeRecord,
 } from './src/server/adminAuth.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -39,17 +44,107 @@ async function startServer() {
     res.type('application/xml').send(DEFAULT_APP_SEO_CONFIG.sitemapXml);
   });
 
+  const CLAIMED_PASSCODE_DIR = path.resolve(process.cwd(), '.acc-data');
+  const CLAIMED_PASSCODE_FILE = path.join(CLAIMED_PASSCODE_DIR, 'admin-passcode.json');
+
+  const loadClaimedPasscodeRecord = (): ClaimedPasscodeRecord | null => {
+    try {
+      if (!fs.existsSync(CLAIMED_PASSCODE_FILE)) return null;
+      const raw = fs.readFileSync(CLAIMED_PASSCODE_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<ClaimedPasscodeRecord>;
+      if (typeof parsed.salt === 'string' && typeof parsed.hash === 'string' && parsed.hash.length === 64) {
+        return {
+          salt: parsed.salt,
+          hash: parsed.hash,
+          createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString(),
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const saveClaimedPasscodeRecord = (record: ClaimedPasscodeRecord): void => {
+    fs.mkdirSync(CLAIMED_PASSCODE_DIR, { recursive: true });
+    fs.writeFileSync(CLAIMED_PASSCODE_FILE, JSON.stringify(record, null, 2), { mode: 0o600 });
+  };
+
+  const hasEnvPasscode = (): boolean => Boolean(process.env.ADMIN_PASSCODE?.normalize('NFC').trim());
+
+  app.get('/api/admin/status', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const configured = hasEnvPasscode() || Boolean(loadClaimedPasscodeRecord());
+    res.json({
+      ok: true,
+      passcodeConfigured: configured,
+      canClaimBootstrap: !configured,
+    });
+  });
+
+  // First-run bootstrap claim (strictly disabled if ADMIN_PASSCODE env var or claimed record already exists)
+  app.post('/api/admin/claim', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    if (hasEnvPasscode() || loadClaimedPasscodeRecord()) {
+      res.status(409).json({
+        ok: false,
+        code: 'ALREADY_CONFIGURED',
+        error: 'Admin passcode is already configured. Please enter your existing Admin Password.',
+      });
+      return;
+    }
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const rawPass = typeof body.passcode === 'string' ? body.passcode.normalize('NFC').trim() : '';
+    if (rawPass.length < 6 || rawPass.length > 128) {
+      res.status(400).json({
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'Admin password must be between 6 and 128 characters.',
+      });
+      return;
+    }
+    const record = hashAdminPasscodeScrypt(rawPass);
+    saveClaimedPasscodeRecord(record);
+    const isHttps = isRequestHttps(req);
+    const { token, payload } = createAdminSessionToken('passcode-admin', 'passcode');
+    res.setHeader('Set-Cookie', buildAdminSessionCookieHeader(token, isHttps));
+    res.status(201).json({
+      ok: true,
+      code: 'OK',
+      method: 'passcode',
+      expiresAt: payload.exp,
+      idleTimeoutMs: ADMIN_SESSION_IDLE_TIMEOUT_MS,
+    });
+  });
+
   // Trusted Backend Admin Authentication with rate-limiting, lockout, and signed HttpOnly sessions
   app.post('/api/admin/login', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const isHttps = isRequestHttps(req);
-    const result = await authenticateAdminLogin({
-      clientKey: getClientIpIdentifier(req),
+    const passcodeArg = typeof body.passcode === 'string' ? body.passcode : undefined;
+    const idTokenArg = typeof body.idToken === 'string' ? body.idToken : undefined;
+    const clientKey = getClientIpIdentifier(req);
+
+    let result = await authenticateAdminLogin({
+      clientKey,
       isHttps,
-      passcode: typeof body.passcode === 'string' ? body.passcode : undefined,
-      idToken: typeof body.idToken === 'string' ? body.idToken : undefined,
+      passcode: passcodeArg,
+      idToken: idTokenArg,
     });
+
+    if (result.code === 'PASSCODE_NOT_CONFIGURED') {
+      const claimed = loadClaimedPasscodeRecord();
+      if (claimed) {
+        result = verifyClaimedAdminPasscodeLogin({
+          clientKey,
+          isHttps,
+          passcode: passcodeArg,
+          record: claimed,
+        });
+      }
+    }
+
     if (result.retryAfterSeconds) {
       res.setHeader('Retry-After', String(result.retryAfterSeconds));
     }
@@ -170,14 +265,14 @@ async function startServer() {
     raw
       .replace(/[?!।,;:()"'“”‘’]+/g, ' ')
       .replace(
-        /(के बारे में बताओ|के बारे में बताइए|के बारे में|क्या होता है|क्या होती है|क्या होते हैं|क्या है|किसे कहते हैं|कौन थे|कौन थी|कौन हैं|कौन है|कहाँ है|कहाँ स्थित है|कब हुआ था|कब हुई थी|कैसे होता है|का मतलब|का अर्थ|की परिभाषा|समझाओ|समझाइए|बताओ|बताइए|tell me about|what is the|what is a|what is an|what is|who was the|who was|who is the|who is|where is|define|explain|meaning of|\b(?:kya|kaun|kon|kab|kaha|kahan|kaise|kisne|kisko|ke|ki|ka|ko|se|me|mein|hai|hain|tha|the|thi|hota|hoti|batao|bataiye|samjhao|matlab|arth|baare|bare)\b)/gi,
+        /(के बारे में बताओ|के बारे में बताइए|के बारे में|क्या होता है|क्या होती है|क्या होते हैं|क्या है|किसे कहते हैं|कौन थे|कौन थी|कौन हैं|कौन है|कहाँ है|कहाँ स्थित है|कब हुआ था|कब हुई थी|कैसे होता है|का मतलब|का अर्थ|की परिभाषा|समझाओ|समझाइए|बताओ|बताइए|tell me about|what is the|what is a|what is an|what is|who was the|who was|who is the|who is|where is|define|explain|meaning of|\b(?:kya|kaun|kon|kab|kaha|kahan|kaise|kisne|kisko|kitna|kitni|kitne|kyu|kyon|ke|ki|ka|ko|se|me|mein|hai|hain|tha|the|thi|hota|hoti|hote|batao|bataiye|bataye|bata|samjhao|samjho|matlab|arth|baare|bare)\b)/gi,
         ' ',
       )
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 120);
 
-  const trimSummary = (raw: string, maxLen = 420): string => {
+  const trimSummary = (raw: string, maxLen = 460): string => {
     const collapsed = raw.replace(/\s+/g, ' ').trim();
     if (!collapsed) return '';
     const parts = collapsed.match(/[^।.?!]+[।.?!]*/g) || [collapsed];
@@ -193,6 +288,41 @@ async function startServer() {
       if (out && !/[।.?!]$/.test(out)) out += '।';
     }
     return out;
+  };
+
+  const queryWikipediaHost = async (
+    host: string,
+    query: string,
+    signal: AbortSignal,
+  ): Promise<{ title: string; summary: string } | null> => {
+    const headers = {
+      'User-Agent': 'AdviceCoachingClassesAssistant/1.0 (https://advice-mission-point.vercel.app)',
+      Accept: 'application/json',
+    };
+    const searchUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=1`;
+    const searchRes = await fetch(searchUrl, { headers, signal });
+    if (!searchRes.ok) return null;
+    const searchJson = (await searchRes.json()) as {
+      query?: { search?: Array<{ title?: string }> };
+    };
+    const title = searchJson?.query?.search?.[0]?.title?.trim();
+    if (!title) return null;
+
+    const extractUrl = `https://${host}/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&titles=${encodeURIComponent(title)}&format=json&utf8=1`;
+    const extractRes = await fetch(extractUrl, { headers, signal });
+    if (!extractRes.ok) return null;
+    const extractJson = (await extractRes.json()) as {
+      query?: { pages?: Record<string, { title?: string; extract?: string }> };
+    };
+    const pages = extractJson?.query?.pages || {};
+    const firstPage = Object.values(pages)[0];
+    const summary = trimSummary(firstPage?.extract || '', 460);
+    if (summary.length < 20) return null;
+
+    return {
+      title: (firstPage?.title || title).trim(),
+      summary,
+    };
   };
 
   app.get('/api/knowledge', async (req: Request, res: Response) => {
@@ -214,56 +344,29 @@ async function startServer() {
         return;
       }
 
-      const host = lang === 'en' ? 'en.wikipedia.org' : 'hi.wikipedia.org';
-      const headers = {
-        'User-Agent': 'AdviceCoachingClassesAssistant/1.0 (https://advice-mission-point.vercel.app)',
-        Accept: 'application/json',
-      };
+      const primaryHost = lang === 'en' ? 'en.wikipedia.org' : 'hi.wikipedia.org';
+      const fallbackHost = lang === 'en' ? 'hi.wikipedia.org' : 'en.wikipedia.org';
 
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 2200);
+      const timeout = setTimeout(() => controller.abort(), 4800);
       try {
-        const searchUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleaned)}&format=json&utf8=1&srlimit=1`;
-        const searchRes = await fetch(searchUrl, { headers, signal: controller.signal });
-        if (!searchRes.ok) {
-          res.status(404).json({ error: 'No result' });
-          return;
+        let hit = await queryWikipediaHost(primaryHost, cleaned, controller.signal);
+        if (!hit) {
+          hit = await queryWikipediaHost(fallbackHost, cleaned, controller.signal);
         }
-        const searchJson = (await searchRes.json()) as {
-          query?: { search?: Array<{ title?: string }> };
-        };
-        const title = searchJson?.query?.search?.[0]?.title?.trim();
-        if (!title) {
+        if (!hit) {
           res.status(404).json({ error: 'No match' });
           return;
         }
 
-        const extractUrl = `https://${host}/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&titles=${encodeURIComponent(title)}&format=json&utf8=1`;
-        const extractRes = await fetch(extractUrl, { headers, signal: controller.signal });
-        if (!extractRes.ok) {
-          res.status(404).json({ error: 'No extract' });
-          return;
-        }
-        const extractJson = (await extractRes.json()) as {
-          query?: { pages?: Record<string, { title?: string; extract?: string }> };
-        };
-        const pages = extractJson?.query?.pages || {};
-        const firstPage = Object.values(pages)[0];
-        const summary = trimSummary(firstPage?.extract || '', 420);
-        if (summary.length < 20) {
-          res.status(404).json({ error: 'Summary too short' });
-          return;
-        }
-
-        const finalTitle = (firstPage?.title || title).trim();
         if (knowledgeCache.size >= KNOWLEDGE_CACHE_MAX) {
           const oldestKey = knowledgeCache.keys().next().value;
           if (oldestKey) knowledgeCache.delete(oldestKey);
         }
-        knowledgeCache.set(cacheKey, { title: finalTitle, summary, ts: Date.now() });
+        knowledgeCache.set(cacheKey, { title: hit.title, summary: hit.summary, ts: Date.now() });
 
         res.setHeader('Cache-Control', 'public, max-age=3600');
-        res.json({ title: finalTitle, summary });
+        res.json({ title: hit.title, summary: hit.summary });
       } finally {
         clearTimeout(timeout);
       }

@@ -37,8 +37,148 @@ export function formatLockoutCountdown(seconds: number): string {
   return `${mins}m ${String(secs).padStart(2, '0')}s`;
 }
 
+export interface AdminBackendStatus {
+  passcodeConfigured: boolean;
+  canClaimBootstrap: boolean;
+  reachable: boolean;
+}
+
+export async function checkAdminBackendStatus(): Promise<AdminBackendStatus> {
+  try {
+    const res = await fetch('/api/admin/status', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const ctype = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok || !ctype.includes('application/json')) {
+      return { passcodeConfigured: true, canClaimBootstrap: false, reachable: false };
+    }
+    const body = (await res.json().catch(() => ({}))) as {
+      passcodeConfigured?: boolean;
+      canClaimBootstrap?: boolean;
+    };
+    return {
+      passcodeConfigured: Boolean(body.passcodeConfigured),
+      canClaimBootstrap: Boolean(body.canClaimBootstrap),
+      reachable: true,
+    };
+  } catch {
+    return { passcodeConfigured: true, canClaimBootstrap: false, reachable: false };
+  }
+}
+
+export async function claimAdminPasscodeOnServer(passcode: string): Promise<AdminAuthResponse> {
+  const clean = (passcode || '').normalize('NFC').trim();
+  if (clean.length < 6) {
+    return { ok: false, error: 'Admin password must be at least 6 characters.' };
+  }
+  try {
+    const res = await fetch('/api/admin/claim', {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode: clean }),
+    });
+    const ctype = (res.headers.get('content-type') || '').toLowerCase();
+    if (!ctype.includes('application/json')) {
+      return { ok: false, error: 'Server endpoint unavailable for bootstrap setup.' };
+    }
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      expiresAt?: number;
+      idleTimeoutMs?: number;
+    };
+    if (res.ok && body.ok) {
+      clientFailedCount = 0;
+      clientLockedUntil = 0;
+      const proofHash = await computeAdminProofHash(clean);
+      return {
+        ok: true,
+        proofHash,
+        method: 'passcode',
+        expiresAt: body.expiresAt || Date.now() + DEFAULT_ADMIN_MAX_TTL_MS,
+        idleTimeoutMs: body.idleTimeoutMs || DEFAULT_ADMIN_IDLE_TIMEOUT_MS,
+      };
+    }
+    return {
+      ok: false,
+      error: body.error || 'Could not configure admin password.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Unable to reach server. Please check your internet connection.',
+    };
+  }
+}
+
+async function postBackendPasscodeLogin(
+  cleanPasscode: string,
+  timeoutMs: number,
+): Promise<{
+  kind: 'json' | 'unavailable';
+  status?: number;
+  body?: {
+    ok?: boolean;
+    code?: string;
+    error?: string;
+    expiresAt?: number;
+    idleTimeoutMs?: number;
+    attemptsRemaining?: number;
+    retryAfterSeconds?: number;
+    lockedUntil?: number;
+  };
+}> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId =
+    controller && typeof window !== 'undefined'
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+  try {
+    const res = await fetch('/api/admin/login', {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode: cleanPasscode }),
+      signal: controller?.signal,
+    });
+
+    const ctype = (res.headers.get('content-type') || '').toLowerCase();
+    if (!ctype.includes('application/json')) {
+      return { kind: 'unavailable', status: res.status };
+    }
+
+    const body = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      code?: string;
+      error?: string;
+      expiresAt?: number;
+      idleTimeoutMs?: number;
+      attemptsRemaining?: number;
+      retryAfterSeconds?: number;
+      lockedUntil?: number;
+    } | null;
+
+    if (!body) {
+      return { kind: 'unavailable', status: res.status };
+    }
+    return { kind: 'json', status: res.status, body };
+  } catch {
+    return { kind: 'unavailable' };
+  } finally {
+    if (timeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(timeoutId);
+    }
+  }
+}
+
 export async function loginAdminWithPasscode(passcode: string): Promise<AdminAuthResponse> {
-  const clean = (passcode || '').trim();
+  const clean = (passcode || '').normalize('NFC').trim();
   if (!clean) {
     return { ok: false, error: 'Please enter the admin passcode.' };
   }
@@ -56,36 +196,22 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
     };
   }
 
-  // 1. Primary fast path: verify passcode on trusted backend `/api/admin/login` (<20ms)
+  // 1. Primary path: verify passcode on trusted backend `/api/admin/login` (with generous mobile timeout + 1 retry)
   let shouldFallbackToCloud = false;
+  let backendNotConfigured = false;
+  let backendNetworkTimedOut = false;
   let backendErrorText = '';
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timeoutId =
-    controller && typeof window !== 'undefined'
-      ? window.setTimeout(() => controller.abort(), 2800)
-      : null;
 
-  try {
-    const res = await fetch('/api/admin/login', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passcode: clean }),
-      signal: controller?.signal,
-    });
+  let attempt = await postBackendPasscodeLogin(clean, 9500);
+  if (attempt.kind === 'unavailable' || attempt.status === 502 || attempt.status === 504) {
+    attempt = await postBackendPasscodeLogin(clean, 9500);
+  }
 
-    const body = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      code?: string;
-      error?: string;
-      expiresAt?: number;
-      idleTimeoutMs?: number;
-      attemptsRemaining?: number;
-      retryAfterSeconds?: number;
-      lockedUntil?: number;
-    };
+  if (attempt.kind === 'json' && attempt.body) {
+    const status = attempt.status || 500;
+    const body = attempt.body;
 
-    if (res.ok && body.ok) {
+    if (status >= 200 && status < 300 && body.ok) {
       clientFailedCount = 0;
       clientLockedUntil = 0;
       const proofHash = await computeAdminProofHash(clean);
@@ -98,7 +224,7 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
       };
     }
 
-    if (res.status === 429 || body.code === 'RATE_LIMITED') {
+    if (status === 429 || body.code === 'RATE_LIMITED') {
       return {
         ok: false,
         rateLimited: true,
@@ -109,17 +235,20 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
       };
     }
 
-    if (res.status === 503 || res.status === 404 || res.status === 405 || body.code === 'PASSCODE_NOT_CONFIGURED') {
+    if (status === 503 || body.code === 'PASSCODE_NOT_CONFIGURED') {
+      backendNotConfigured = true;
       shouldFallbackToCloud = true;
-    } else {
+    } else if (status === 404 || status === 405 || status === 502 || status === 504) {
+      backendNetworkTimedOut = true;
+      shouldFallbackToCloud = true;
+    } else if (status === 401 || body.code === 'INVALID_PASSCODE') {
       backendErrorText = body.error || 'Incorrect admin passcode. Please try again.';
+    } else {
+      backendErrorText = body.error || 'Unable to verify admin passcode right now.';
     }
-  } catch {
+  } else {
+    backendNetworkTimedOut = true;
     shouldFallbackToCloud = true;
-  } finally {
-    if (timeoutId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(timeoutId);
-    }
   }
 
   // 2. Fallback to Cloud Firestore check only when backend endpoint is unavailable/unconfigured
@@ -139,8 +268,26 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
     }
   }
 
-  const errText = cloudRes?.error || backendErrorText || 'Incorrect admin passcode. Please try again.';
-  const isNetworkErr = errText.toLowerCase().includes('internet') || errText.toLowerCase().includes('cloud firestore');
+  if (backendNotConfigured) {
+    return {
+      ok: false,
+      notConfigured: true,
+      error:
+        'Server ADMIN_PASSCODE is not configured on this host yet, and cloud passcode did not match.',
+    };
+  }
+
+  const cloudErr = cloudRes?.error || '';
+  const isNetworkErr =
+    (backendNetworkTimedOut && !cloudErr) ||
+    cloudErr.toLowerCase().includes('internet') ||
+    cloudErr.toLowerCase().includes('cloud firestore') ||
+    cloudErr.toLowerCase().includes('unable to verify passcode right now');
+
+  const errText = isNetworkErr
+    ? 'Network is slow or server could not be reached. Please check your internet connection and try again.'
+    : cloudErr || backendErrorText || 'Incorrect admin passcode. Please try again.';
+
   if (!isNetworkErr) {
     clientFailedCount += 1;
     if (clientFailedCount >= MAX_CLIENT_FAILURES) {

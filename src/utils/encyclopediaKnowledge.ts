@@ -200,6 +200,93 @@ const ENCYCLOPEDIA_FACTS: EncyclopediaFact[] = [
     hi: '🏆 खेल व सम्मान: क्रिकेट, हॉकी और फुटबॉल में प्रति टीम 11 खिलाड़ी होते हैं। शतरंज (Chess) की बिसात में 64 खाने होते हैं। मेजर ध्यानचंद को "हॉकी का जादूगर" कहा जाता है (29 अगस्त राष्ट्रीय खेल दिवस)। भारत का सर्वोच्च नागरिक सम्मान "भारत रत्न" है।',
     en: '🏆 Sports & Awards: Cricket, Hockey & Football each have 11 players per team. A chessboard has 64 squares. Major Dhyan Chand is known as the Wizard of Hockey (Aug 29: National Sports Day). Bharat Ratna is India’s highest civilian award.',
   },
+  // ==================== EXPANDED HISTORY (इतिहास) ====================
+  {
+    pattern: /(?:सिंधु\s*घाटी|हड़प्पा|मोहनजोदड़ो|indus\s*valley|harappa|mohenjo)/i,
+    hi: '🏺 सिंधु घाटी सभ्यता (हड़प्पा सभ्यता, लगभग 2500–1750 ई.पू.) भारत की सबसे प्राचीन शहरी सभ्यता थी। हड़प्पा की खोज 1921 में दयाराम साहनी और मोहनजोदड़ो की खोज 1922 में राखालदास बनर्जी ने की। लोथल प्रमुख बंदरगाह था और कालीबंगा से जूते हुए खेत के प्रमाण मिले।',
+    en: '🏺 The Indus Valley (Harappan) Civilization (~2500–1750 BCE) was South Asia’s earliest urban civilization—Harappa was excavated by Daya Ram Sahni (1921) and Mohenjo-daro by R. D. Banerji (1922), famous for planned drainage and the Great Bath.',
+  },
+  {
+    pattern: /(?:बौद्ध\s*धर्म|गौतम\s*बुद्ध|buddhism|gautam\s*buddha|महावीर|जैन\s*धर्म|jainism)/i,
+    hi: '☸️ बौद्ध धर्म के संस्थापक गौतम बुद्ध (जन्म: लुम्बिनी 563 ई.पू., ज्ञान प्राप्ति: बोधगया, प्रथम उपदेश: सारनाथ, महापरिनिर्वाण: कुशीनगर) थे। जैन धर्म के 24वें एवं अंतिम तीर्थंकर भगवान महावीर (जन्म: कुंडग्राम, वैशाली, बिहार) थे।',
+    en: '☸️ Buddhism was founded by Gautama Buddha (born Lumbini, attained enlightenment at Bodh Gaya, first sermon at Sarnath). Lord Mahavira (born near Vaishali, Bihar) was the 24th Tirthankara of Jainism.',
+  },
+  {
+    pattern: /(?:मौर्य\s*वंश|चंद्रगुप्त\s*मौर्य|चाणक्य|कौटिल्य|अर्थशास्त्र|सम्राट\s*अशोक|maurya|ashoka|chanakya|गुप्त\s*वंश|स्वर्ण\s*युग)/i,
+    hi: '🏛️ मौर्य साम्राज्य की स्थापना चंद्रगुप्त मौर्य ने चाणक्य (कौटिल्य) की सहायता से की, जिनकी प्रसिद्ध पुस्तक "अर्थशास्त्र" है। सम्राट अशोक ने 261 ई.पू. में कलिंग युद्ध के बाद अहिंसा व धम्म अपनाया (सत्यार्थ प्रतीक अशोक स्तंभ सारनाथ से लिया गया)। वहीं गुप्त काल को भारतीय इतिहास का "स्वर्ण युग" कहा जाता है।',
+    en: '🏛️ Chandragupta Maurya founded the Mauryan Empire with Chanakya (author of Arthashastra). Emperor Ashoka embraced peace after the Kalinga War (261 BCE); India’s National Emblem comes from his Sarnath Lion Capital. The Gupta era is called India’s Golden Age.',
+  },
+  {
+    pattern: /(?:पानीपत|panipat|मुगल|बाबर|अकबर|बक्सर\s*का\s*युद्ध|प्लासी\s*का\s*युद्ध|battle\s*of\s*plassey|battle\s*of\s*buxar)/i,
+    hi: '⚔️ प्रमुख ऐतिहासिक युद्ध: पानीपत का प्रथम युद्ध (1526, बाबर ने इब्राहिम लोदी को हराकर मुगल वंश की नींव रखी), द्वितीय युद्ध (1556, अकबर), तृतीय युद्ध (1761)। भारत में अंग्रेजी सत्ता की शुरुआत प्लासी के युद्ध (1757) और बक्सर के युद्ध (1764) से हुई।',
+    en: '⚔️ Landmark Indian battles: First Battle of Panipat (1526, Babur founded the Mughal Empire), Second (1556, Akbar), Third (1761). British dominance began after the Battle of Plassey (1757) and Battle of Buxar (1764).',
+  },
+  {
+    pattern: /(?:चंपारण\s*सत्याग्रह|champaran|जलियांवाला\s*बाग|jallianwala|भगत\s*सिंह|सुभाष\s*चंद्र\s*बोस|जय\s*हिंद|करो\s*या\s*मरो|लौह\s*पुरुष|सरदार\s*पटेल)/i,
+    hi: '🇮🇳 स्वतंत्रता आंदोलन के अमर नायक व घटनाएँ: 1917 का चंपारण सत्याग्रह (बिहार में गांधीजी का पहला सत्याग्रह), 13 अप्रैल 1919 को जलियांवाला बाग हत्याकांड, भगत सिंह का नारा "इंकलाब जिंदाबाद", सुभाष चंद्र बोस के नारे "जय हिंद" व "दिल्ली चलो", गांधीजी का "करो या मरो" (1942), और भारत के लौह पुरुष सरदार वल्लभभाई पटेल।',
+    en: '🇮🇳 Freedom movement highlights: 1917 Champaran Satyagraha (Gandhiji’s first satyagraha, in Bihar), Jallianwala Bagh (13 Apr 1919), Bhagat Singh (“Inquilab Zindabad”), Subhas Chandra Bose (“Jai Hind”), Quit India (“Do or Die”, 1942), and Sardar Patel (Iron Man of India).',
+  },
+  // ==================== EXPANDED BIHAR & INDIA GK ====================
+  {
+    pattern: /(?:बिहार\s*के\s*प्रथम|बिहार\s*का\s*राजकीय|बिहार\s*की\s*सीमा|वीर\s*कुंवर\s*सिंह|जयप्रकाश\s*नारायण|कर्पूरी\s*ठाकुर|विद्यापति|मखाना|लिट्टी\s*चोखा|छठ)/i,
+    hi: '🏞️ बिहार विशेष GK: बिहार की स्थापना 22 मार्च 1912 को हुई। राजकीय भाषा हिंदी (दूसरी उर्दू), राजकीय पशु बैल, पक्षी गौरैया, वृक्ष पीपल और पुष्प गेंदा है। बिहार के प्रथम मुख्यमंत्री श्रीकृष्ण सिंह थे। 1857 के महानायक बाबू वीर कुंवर सिंह, लोकनायक जयप्रकाश नारायण, जननायक कर्पूरी ठाकुर और महाकवि विद्यापति बिहार व मिथिला के गौरव हैं। प्रमुख पर्व छठ महापर्व है।',
+    en: '🏞️ Bihar GK: Formed on 22 March 1912; State tree: Peepal, bird: House Sparrow, flower: Marigold, animal: Ox. First CM was Dr. Sri Krishna Sinha. Icons include Veer Kunwar Singh (1857), Jayaprakash Narayan, Karpoori Thakur, and Mithila poet Vidyapati.',
+  },
+  {
+    pattern: /(?:सौर\s*मंडल|सौरमंडल|solar\s*system|सबसे\s*छोटा\s*ग्रह|सबसे\s*चमकीला\s*ग्रह|भोर\s*का\s*तारा|पृथ्वी\s*की\s*बहन|शनि\s*ग्रह|सूर्य\s*से\s*दूरी|8\s*ग्रह)/i,
+    hi: '🪐 सौरमंडल (8 ग्रह सूर्य से दूरी के क्रम में): बुध, शुक्र, पृथ्वी, मंगल, बृहस्पति, शनि, अरुण, वरुण। बुध सबसे छोटा व सूर्य के सबसे निकट ग्रह है; शुक्र सबसे गर्म व चमकीला ग्रह है ("भोर/साँझ का तारा" व "पृथ्वी की बहन"); पृथ्वी नीला ग्रह है; मंगल लाल ग्रह है; बृहस्पति सबसे बड़ा ग्रह है और शनि के चारों ओर सुंदर वलय (Rings) हैं।',
+    en: '🪐 Solar System (8 planets from the Sun): Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, Neptune. Mercury is smallest/closest; Venus is hottest/brightest (“Morning Star”); Earth is the Blue Planet; Mars is the Red Planet; Jupiter is largest; Saturn has prominent rings.',
+  },
+  {
+    pattern: /(?:पृथ्वी\s*की\s*परतें|वायुमंडल\s*की\s*परतें|atmosphere\s*layers|क्षोभमंडल|समतापमंडल|ओजोन\s*परत|ग्रीनहाउस|भूकंप|रिक्टर\s*स्केल)/i,
+    hi: '🌍 पृथ्वी और वायुमंडल: पृथ्वी की तीन परतें हैं—भूपर्पटी (Crust), मेंटल (Mantle) और क्रोड (Core)। वायुमंडल में 78% नाइट्रोजन, 21% ऑक्सीजन और 0.03% CO₂ है। क्षोभमंडल में मौसम व वर्षा होती है, समतापमंडल में ओजोन परत (O₃) पराबैंगनी किरणों से बचाती है। भूकंप की तीव्रता रिक्टर स्केल (सिस्मोग्राफ) से नापी जाती है।',
+    en: '🌍 Earth & Atmosphere: Earth has three layers (Crust, Mantle, Core). Air is ~78% Nitrogen, 21% Oxygen, 0.03% CO₂. Weather occurs in the Troposphere, while the Stratosphere holds the protective Ozone layer. Earthquakes are measured on a Seismograph / Richter scale.',
+  },
+  {
+    pattern: /(?:कर्क\s*रेखा|tropic\s*of\s*cancer|भारत\s*की\s*सबसे\s*लंबी|भारत\s*की\s*सबसे\s*बड़ी\s*झील|चिल्का|वूलर|हीराकुंड|भाखड़ा\s*नांगल|सुंदरबन|काजीरंगा)/i,
+    hi: '🗺️ भारत का भूगोल: कर्क रेखा भारत के 8 राज्यों (गुजरात, राजस्थान, म.प्र., छत्तीसगढ़, झारखंड, प. बंगाल, त्रिपुरा, मिजोरम) से गुजरती है। सबसे ऊँची चोटी कंचनजंगा, सबसे बड़ा डेल्टा सुंदरबन, सबसे बड़ी खारे पानी की झील चिल्का (ओडिशा), मीठे पानी की झील वूलर (जम्मू-कश्मीर), एक सींग वाला गैंडा काजीरंगा (असम) और वाल्मीकि टाइगर रिजर्व बिहार (पश्चिम चंपारण) में है।',
+    en: '🗺️ Indian Geography: The Tropic of Cancer passes through 8 Indian states. Highlights: Sundarbans (largest delta), Chilika (largest brackish lagoon), Wular (largest freshwater lake), Kaziranga (one-horned rhino), and Valmiki Tiger Reserve in Bihar.',
+  },
+  // ==================== EXPANDED POLITY & CONSTITUTION ====================
+  {
+    pattern: /(?:मौलिक\s*कर्तव्य|fundamental\s*duties|अनुच्छेद\s*370|अनुच्छेद\s*21|शिक्षा\s*का\s*अधिकार|पंचायती\s*राज|panchayati\s*raj|मतदान\s*की\s*आयु|voting\s*age|राष्ट्रपति.*आयु|प्रधानमंत्री.*आयु)/i,
+    hi: '⚖️ भारतीय राजव्यवस्था: मूल संविधान में 395 अनुच्छेद व 8 अनुसूचियाँ थीं (अब 12 अनुसूचियाँ हैं)। भारत में 11 मौलिक कर्तव्य (भाग 4क, अनुच्छेद 51क) हैं। मतदान की न्यूनतम आयु 18 वर्ष, लोकसभा/विधानसभा सदस्य के लिए 25 वर्ष, राज्यसभा के लिए 30 वर्ष और राष्ट्रपति/राज्यपाल के लिए 35 वर्ष है। त्रिस्तरीय पंचायती राज (73वाँ संशोधन) की शुरुआत राजस्थान (नागौर, 1959) से हुई।',
+    en: '⚖️ Indian Polity: Voting age is 18; minimum age is 25 for Lok Sabha/MLA, 30 for Rajya Sabha, and 35 for President/Governor. There are 11 Fundamental Duties (Art 51A) and 12 Schedules. Panchayati Raj was institutionalized via the 73rd Amendment.',
+  },
+  // ==================== EXPANDED PHYSICS, CHEMISTRY & BIOLOGY ====================
+  {
+    pattern: /(?:प्रकाश\s*का\s*वेग|speed\s*of\s*light|ध्वनि\s*की\s*चाल|speed\s*of\s*sound|अवतल\s*दर्पण|उत्तल\s*दर्पण|concave|convex|लेंस\s*की\s*क्षमता|डायोप्टर|diopter|आर्किमिडीज|विद्युत\s*बल्ब|फ्यूज)/i,
+    hi: '🔦 भौतिक विज्ञान तथ्य: निर्वात में प्रकाश की चाल 3 × 10⁸ मीटर/सेकंड होती है। वायु में ध्वनि की चाल ~332 मीटर/सेकंड है (ध्वनि निर्वात में नहीं चल सकती)। अवतल दर्पण गाड़ियों की हेडलाइट/दांतों के डॉक्टर उपयोग करते हैं, जबकि उत्तल दर्पण वाहनों के साइड मिरर में प्रयोग होता है। लेंस की क्षमता का मात्रक डायोप्टर (D) है, और बल्ब का फिलामेंट टंगस्टन का बना होता है।',
+    en: '🔦 Physics Essentials: Speed of light in vacuum is 3×10⁸ m/s; sound in air is ~332 m/s (cannot travel in vacuum). Concave mirrors serve headlights/dentists; convex mirrors serve vehicle rear-view mirrors. Lens power unit is Dioptre (D), and bulb filaments use Tungsten.',
+  },
+  {
+    pattern: /(?:प्रोटॉन|न्यूट्रॉन|इलेक्ट्रॉन|proton|neutron|electron|परमाणु\s*संख्या|पारा|mercury|सोडियम|ब्रोमीन|हीरा|ग्रेफाइट|प्लास्टर\s*ऑफ\s*पेरिस|विरंजक\s*चूर्ण|bleaching\s*powder|अमलगम|पीतल|कांसा)/i,
+    hi: '⚛️ रसायन विज्ञान विशेष: इलेक्ट्रॉन की खोज जे.जे. थॉमसन, प्रोटॉन की रदरफोर्ड/गोल्डस्टीन और न्यूट्रॉन की चैडविक ने की। पारा (Hg) एकमात्र द्रव धातु है और ब्रोमीन (Br) द्रव अधातु है। हीरा व ग्रेफाइट कार्बन के अपरूप हैं (हीरा सबसे कठोर प्राकृतिक पदार्थ है)। पीतल = तांबा + जस्ता; कांसा = तांबा + टिन। प्लास्टर ऑफ पेरिस का सूत्र CaSO₄·½H₂O और विरंजक चूर्ण का CaOCl₂ है।',
+    en: '⚛️ Chemistry Essentials: Electron (J.J. Thomson), Proton (Goldstein/Rutherford), Neutron (Chadwick). Mercury is the only liquid metal; Bromine is a liquid non-metal. Diamond & Graphite are Carbon allotropes. Brass = Cu+Zn, Bronze = Cu+Sn, Plaster of Paris = CaSO₄·½H₂O.',
+  },
+  {
+    pattern: /(?:रक्तचाप|ब्लड\s*प्रेशर|blood\s*pressure|इंसुलिन|insulin|मधुमेह|diabetes|मलेरिया|malaria|डेंगू|dengue|हीमोग्लोबिन|hemoglobin|राइबोसोम|लाइसोसोम|dna|rna)/i,
+    hi: '🩺 जीव विज्ञान व स्वास्थ्य: सामान्य रक्तचाप (BP) 120/80 mmHg होता है। रक्त का लाल रंग हीमोग्लोबिन (लोहा) के कारण होता है। इंसुलिन की कमी से मधुमेह (Diabetes) होता है। मादा एनोफिलीज मच्छर से मलेरिया और एडीज मच्छर से डेंगू फैलता है। राइबोसोम को "प्रोटीन की फैक्ट्री", लाइसोसोम को "आत्महत्या की थैली" और DNA की खोज वाटसन व क्रिक के मॉडल से प्रसिद्ध हुई।',
+    en: '🩺 Biology & Health: Normal human BP is 120/80 mmHg. Hemoglobin (iron) gives blood its red color. Insulin deficiency causes diabetes. Female Anopheles spreads malaria; Aedes spreads dengue. Ribosomes synthesize proteins; Mitochondria generate ATP energy.',
+  },
+  // ==================== MATHS FORMULAS & GEOMETRY ====================
+  {
+    pattern: /(?:आयत\s*का\s*क्षेत्रफल|वर्ग\s*का\s*क्षेत्रफल|वृत्त\s*का\s*क्षेत्रफल|वृत्त\s*की\s*परिधि|त्रिभुज\s*का\s*क्षेत्रफल|बेलन\s*का\s*आयतन|शंकु\s*का\s*आयतन|गोले\s*का\s*आयतन|पाइथागोरस|pythagoras|त्रिकोणमिति|trigonometry|बीजगणित|algebraic\s*formula|\(a\s*\+\s*b\))/i,
+    hi: '📐 प्रमुख गणितीय सूत्र:\n• आयत: क्षेत्रफल = ल. × चौ., परिमाप = 2(ल. + चौ.)\n• वर्ग: क्षेत्रफल = भुजा², परिमाप = 4 × भुजा\n• वृत्त: क्षेत्रफल = πr², परिधि = 2πr\n• त्रिभुज: क्षेत्रफल = ½ × आधार × ऊँचाई; पाइथागोरस: कर्ण² = लंब² + आधार²\n• बेलन का आयतन = πr²h, शंकु = ⅓πr²h, गोला = ⁴⁄₃πr³\n• (a+b)² = a² + 2ab + b², a² − b² = (a+b)(a−b)',
+    en: '📐 Essential Maths Formulas:\n• Rectangle: Area = l×w, Perimeter = 2(l+w)\n• Square: Area = s², Perimeter = 4s\n• Circle: Area = πr², Circumference = 2πr\n• Triangle: Area = ½×b×h; Pythagoras: h² = p² + b²\n• Volume: Cylinder = πr²h, Cone = ⅓πr²h, Sphere = ⁴⁄₃πr³\n• (a+b)² = a² + 2ab + b², a² − b² = (a+b)(a−b)',
+  },
+  // ==================== HINDI & ENGLISH GRAMMAR BASICS ====================
+  {
+    pattern: /(?:समास|samas|संधि|sandhi|अलंकार|alankar|कारक|karak|पर्यायवाची|विलोम\s*शब्द|मुहावरे|parts\s*of\s*speech|active\s*voice|passive\s*voice)/i,
+    hi: '📚 हिंदी व अंग्रेज़ी व्याकरण:\n• संधि के 3 भेद: स्वर, व्यंजन और विसर्ग संधि।\n• समास के 6 भेद: अव्ययीभाव, तत्पुरुष, कर्मधारय, द्विगु, द्वंद्व और बहुव्रीहि।\n• कारक के 8 भेद (कर्ता ने, कर्म को, करण से...)।\n• English Grammar के 8 Parts of Speech: Noun, Pronoun, Verb, Adjective, Adverb, Preposition, Conjunction, Interjection.',
+    en: '📚 Grammar Essentials:\n• 8 English Parts of Speech: Noun, Pronoun, Verb, Adjective, Adverb, Preposition, Conjunction, Interjection.\n• 3 Tenses (Present, Past, Future × 4 = 12 forms).\n• Hindi Samas (6 types) & Sandhi (Swar, Vyanjan, Visarga).',
+  },
+  // ==================== COMPUTER SHORTCUTS & BASICS ====================
+  {
+    pattern: /(?:शॉर्टकट\s*की|shortcut\s*key|ctrl\+c|ctrl\+v|ctrl\+z|ctrl\+s|इंटरनेट\s*का\s*जनक|www\s*की\s*खोज|tim\s*berners|ऑपरेटिंग\s*सिस्टम|operating\s*system)/i,
+    hi: '⌨️ कंप्यूटर व शॉर्टकट की:\n• Ctrl+C = Copy, Ctrl+X = Cut, Ctrl+V = Paste, Ctrl+Z = Undo, Ctrl+S = Save, Ctrl+A = Select All, Ctrl+P = Print\n• WWW (World Wide Web) के आविष्कारक टिम बर्नर्स-ली हैं।\n• ऑपरेटिंग सिस्टम (जैसे Windows, Android, Linux) हार्डवेयर और यूज़र के बीच सेतु का काम करता है।',
+    en: '⌨️ Computer Basics & Shortcuts:\n• Ctrl+C (Copy), Ctrl+X (Cut), Ctrl+V (Paste), Ctrl+Z (Undo), Ctrl+S (Save), Ctrl+A (Select All), Ctrl+P (Print).\n• Tim Berners-Lee invented the World Wide Web (WWW). Operating Systems (Android, Windows, Linux) manage hardware and apps.',
+  },
 ];
 
 /**

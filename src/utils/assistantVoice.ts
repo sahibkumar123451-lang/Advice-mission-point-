@@ -400,19 +400,21 @@ export function rankVoicesForLang(
       if (score === 0) return 0;
 
       const isMaleHindi =
-        /(madhur|prabhat|hemant|ravi|ankit|amit|arjun|rohan|raj|vikram|male|boy|man|mard|purush)/i.test(
+        /(hi-in-x-hi[de]|madhur|prabhat|hemant|ravi|ankit|amit|arjun|rohan|raj|vikram|sagar|aditya|aarav|kabir|kunal|dev|neil|male|boy|man|mard|purush)/i.test(
           vn,
         );
       const isFemaleHindi =
-        /(swara|lekha|neerja|kalpana|heera|veena|priya|ananya|shruti|female|woman|girl)/i.test(
+        /(hi-in-x-hia|hi-in-x-hif|hi-in-x-cfn|swara|lekha|kiyara|neerja|kalpana|heera|veena|priya|ananya|shruti|female|woman|girl)/i.test(
           vn,
         );
 
       if (vn.includes('google') && (vn.includes('hindi') || vn.includes('हिन्दी'))) score += 35;
       if (vn.includes('natural') || vn.includes('neural') || vn.includes('wavenet')) score += 34;
-      if (vn.includes('madhur') || vn.includes('prabhat') || vn.includes('hemant')) score += 32;
-      if (isMaleHindi) score += 48;
-      if (isFemaleHindi) score -= 18;
+      if (vn.includes('madhur') || vn.includes('prabhat') || vn.includes('hemant') || /hi-in-x-hi[de]/.test(vn)) {
+        score += 40;
+      }
+      if (isMaleHindi) score += 85;
+      if (isFemaleHindi) score -= 45;
       if (vn.includes('hindi') || vn.includes('हिन्दी')) score += 25;
       if (vn.includes('microsoft') && vl.startsWith('hi')) score += 20;
       if (isRoboticVoice(vn)) score -= 60;
@@ -438,16 +440,20 @@ export function rankVoicesForLang(
     if (score === 0) return 0;
 
     const isMaleEng =
-      /(prabhat|ravi|hemant|mark|david|george|daniel|ryan|guy|arthur|oliver|male|boy|man)/i.test(
+      /(en-in-x-en[de]|en-gb-x-gbd|en-gb-x-rjs|en-us-x-iom|en-us-x-tpd|prabhat|ravi|hemant|rishi|neil|mark|david|george|daniel|ryan|guy|arthur|oliver|male|boy|man)/i.test(
         vn,
       );
     const isFemaleEng =
-      /(neerja|heera|zira|susan|hazel|aria|jenny|sonia|libby|female|woman|girl)/i.test(vn);
+      /(en-in-x-ena|en-in-x-enc|en-in-x-ahp|neerja|heera|zira|susan|hazel|aria|jenny|sonia|libby|samantha|victoria|female|woman|girl)/i.test(
+        vn,
+      );
 
     if (vn.includes('google') && vl.startsWith('en')) score += 20;
-    if (vn.includes('natural') || vn.includes('neural') || vn.includes('prabhat')) score += 28;
-    if (isMaleEng) score += 45;
-    if (isFemaleEng) score -= 18;
+    if (vn.includes('natural') || vn.includes('neural') || vn.includes('prabhat') || /en-in-x-en[de]/.test(vn)) {
+      score += 32;
+    }
+    if (isMaleEng) score += 80;
+    if (isFemaleEng) score -= 40;
     if (isRoboticVoice(vn)) score -= 55;
     if (preferOffline && v.localService) score += 40;
     return Math.max(score, 1);
@@ -537,11 +543,11 @@ export function isSpeechSupported(): boolean {
 }
 
 const KNOWN_MALE_VOICE_RE =
-  /(madhur|prabhat|hemant|ravi|ankit|amit|arjun|rohan|raj|vikram|mark|david|george|daniel|ryan|guy|arthur|oliver|male|boy|man|mard|purush)/i;
+  /(hi-in-x-hi[de]|en-in-x-en[de]|en-gb-x-gbd|en-gb-x-rjs|en-us-x-iom|en-us-x-tpd|madhur|prabhat|hemant|ravi|rishi|neil|ankit|amit|arjun|rohan|raj|vikram|sagar|aditya|aarav|kabir|kunal|dev|mark|david|george|daniel|ryan|guy|arthur|oliver|male|boy|man|mard|purush)/i;
 
 /**
  * Shape subtle human pitch & conversational cadence per clause so replies sound like a calm,
- * mature adult man ("mard jaisa") — warm, clear, and naturally authoritative.
+ * natural adult man — clean, warm, and free from artificial pitch-warping artifacts.
  */
 export function getHumanProsody(
   chunkText: string,
@@ -554,20 +560,20 @@ export function getHumanProsody(
   const isExclaim = /[!！]$/.test(t);
   const isKnownMale = voice ? KNOWN_MALE_VOICE_RE.test(voice.name || '') : false;
 
-  // Native male voices (e.g., Madhur/Prabhat/Hemant) need only subtle deepening;
-  // default/female OS voices (e.g., Google हिन्दी) drop further into a natural man's baritone.
-  const basePitch = isKnownMale ? 0.84 : 0.72;
-  const pitchOffset = isQuestion ? 0.025 : isExclaim ? 0.015 : chunkIdx % 2 === 0 ? 0.0 : -0.01;
+  // Native adult male voices sound best near 0.94 (natural register without muddiness).
+  // Unlabeled/female fallback voices stay at a clean mild 0.87 (never 0.72, which warps formants).
+  const basePitch = isKnownMale ? 0.94 : 0.87;
+  const pitchOffset = isQuestion ? 0.02 : isExclaim ? 0.01 : chunkIdx % 2 === 0 ? 0.0 : -0.01;
 
   if (lang === 'en') {
     return {
-      rate: isQuestion ? 0.99 : 1.01,
+      rate: isQuestion ? 0.98 : 1.0,
       pitch: Number((basePitch + pitchOffset).toFixed(3)),
     };
   }
 
   return {
-    rate: isQuestion ? 1.0 : isExclaim ? 1.02 : 1.01,
+    rate: isQuestion ? 0.99 : isExclaim ? 1.01 : 1.0,
     pitch: Number((basePitch + pitchOffset).toFixed(3)),
   };
 }
@@ -853,20 +859,19 @@ async function fetchTtsArrayBuffer(
 }
 
 /**
- * Shift server TTS fallback slightly deeper (disabling pitch preservation) so it sounds like
- * an adult man's voice rather than a bright female voice.
+ * Keep server TTS playback crisp and natural without distorted extreme down-pitching.
  */
 function applyNaturalPlaybackRate(audio: HTMLAudioElement, lang: AssistantLang): void {
-  const rate = lang === 'hi' ? 0.87 : 0.88;
+  const rate = lang === 'hi' ? 0.97 : 0.98;
   const el = audio as HTMLAudioElement & {
     preservesPitch?: boolean;
     mozPreservesPitch?: boolean;
     webkitPreservesPitch?: boolean;
   };
   try {
-    el.preservesPitch = false;
-    el.mozPreservesPitch = false;
-    el.webkitPreservesPitch = false;
+    el.preservesPitch = true;
+    el.mozPreservesPitch = true;
+    el.webkitPreservesPitch = true;
   } catch {
     // ignore
   }
@@ -876,7 +881,7 @@ function applyNaturalPlaybackRate(audio: HTMLAudioElement, lang: AssistantLang):
 
 /**
  * Play MP3 ArrayBuffer through the unlocked Web Audio API AudioContext.
- * Applies a calm adult-male playback rate and warm chest resonance filter.
+ * Uses natural crisp pacing + gentle warm chest EQ without distorted formant clash.
  * Returns 'ok', 'error', or 'aborted'.
  */
 async function playViaAudioContext(
@@ -903,16 +908,24 @@ async function playViaAudioContext(
       }
       const source = ctx.createBufferSource();
       source.buffer = decoded;
-      // Slightly deeper playback rate shifts female server TTS naturally into an adult male baritone
-      source.playbackRate.value = lang === 'hi' ? 0.87 : 0.88;
+      // Gentle -1 semitone warmth keeps speech crisp and natural without slurring or distortion
+      source.playbackRate.value = lang === 'hi' ? 0.95 : 0.96;
       try {
         if (typeof ctx.createBiquadFilter === 'function') {
           const warmth = ctx.createBiquadFilter();
           warmth.type = 'lowshelf';
-          warmth.frequency.value = 210;
-          warmth.gain.value = 3.2;
+          warmth.frequency.value = 220;
+          warmth.gain.value = 2.6;
+
+          const smoothHighs = ctx.createBiquadFilter();
+          smoothHighs.type = 'peaking';
+          smoothHighs.frequency.value = 4200;
+          smoothHighs.Q.value = 1.0;
+          smoothHighs.gain.value = -2.2;
+
           source.connect(warmth);
-          warmth.connect(ctx.destination);
+          warmth.connect(smoothHighs);
+          smoothHighs.connect(ctx.destination);
         } else {
           source.connect(ctx.destination);
         }

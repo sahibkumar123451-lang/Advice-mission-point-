@@ -405,7 +405,8 @@ export async function authenticateAdminLogin(params: {
   }
 
   // Option B: Environment-configured ADMIN_PASSCODE (never hardcoded)
-  const cleanPasscode = typeof params.passcode === 'string' ? params.passcode.trim() : '';
+  const cleanPasscode =
+    typeof params.passcode === 'string' ? params.passcode.normalize('NFC').trim() : '';
   if (!cleanPasscode) {
     return {
       status: 400,
@@ -415,7 +416,7 @@ export async function authenticateAdminLogin(params: {
     };
   }
 
-  const configuredPasscode = process.env.ADMIN_PASSCODE?.trim();
+  const configuredPasscode = process.env.ADMIN_PASSCODE?.normalize('NFC').trim();
   if (!configuredPasscode) {
     return {
       status: 503,
@@ -462,3 +463,91 @@ export async function authenticateAdminLogin(params: {
     cookieHeader: buildAdminSessionCookieHeader(token, params.isHttps),
   };
 }
+
+export interface ClaimedPasscodeRecord {
+  salt: string;
+  hash: string;
+  createdAt: string;
+}
+
+export function hashAdminPasscodeScrypt(passcode: string): ClaimedPasscodeRecord {
+  const clean = passcode.normalize('NFC').trim();
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(`acc-claimed-v1:${clean}`, salt, 32).toString('hex');
+  return {
+    salt,
+    hash,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export function verifyClaimedAdminPasscodeLogin(params: {
+  clientKey: string;
+  isHttps: boolean;
+  passcode?: string;
+  record: ClaimedPasscodeRecord;
+  now?: number;
+}): AdminLoginResult {
+  const now = params.now ?? Date.now();
+  const rate = checkRateLimit(params.clientKey, now);
+  if (!rate.allowed) {
+    return {
+      status: 429,
+      ok: false,
+      code: 'RATE_LIMITED',
+      error: `Too many failed admin login attempts. Locked for ${Math.ceil(rate.retryAfterSeconds / 60)} min.`,
+      attemptsRemaining: 0,
+      retryAfterSeconds: rate.retryAfterSeconds,
+      lockedUntil: rate.lockedUntil,
+    };
+  }
+
+  const cleanPasscode =
+    typeof params.passcode === 'string' ? params.passcode.normalize('NFC').trim() : '';
+  if (!cleanPasscode) {
+    return {
+      status: 400,
+      ok: false,
+      code: 'BAD_REQUEST',
+      error: 'Admin passcode is required.',
+    };
+  }
+
+  const derived = crypto
+    .scryptSync(`acc-claimed-v1:${cleanPasscode}`, params.record.salt, 32)
+    .toString('hex');
+  if (!timingSafeEqualStr(derived, params.record.hash)) {
+    const failState = recordFailedAttempt(params.clientKey, now);
+    if (failState.lockedUntil > now) {
+      return {
+        status: 429,
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: `Too many failed admin login attempts. Locked for ${Math.ceil(failState.retryAfterSeconds / 60)} min.`,
+        attemptsRemaining: 0,
+        retryAfterSeconds: failState.retryAfterSeconds,
+        lockedUntil: failState.lockedUntil,
+      };
+    }
+    return {
+      status: 401,
+      ok: false,
+      code: 'INVALID_PASSCODE',
+      error: `Incorrect admin passcode. ${failState.attemptsRemaining} attempt(s) remaining.`,
+      attemptsRemaining: failState.attemptsRemaining,
+    };
+  }
+
+  clearFailedAttempts(params.clientKey);
+  const { token, payload } = createAdminSessionToken('passcode-admin', 'passcode', now);
+  return {
+    status: 200,
+    ok: true,
+    code: 'OK',
+    method: 'passcode',
+    expiresAt: payload.exp,
+    idleTimeoutMs: ADMIN_SESSION_IDLE_TIMEOUT_MS,
+    cookieHeader: buildAdminSessionCookieHeader(token, params.isHttps),
+  };
+}
+

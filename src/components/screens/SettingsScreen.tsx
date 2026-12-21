@@ -5,13 +5,16 @@ import {
   Building2,
   Camera,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Copy,
   Download,
   Edit3,
   ExternalLink,
   Globe,
   HardDrive,
+  History,
   Info,
   MapPin,
   Moon,
@@ -38,6 +41,7 @@ import {
 import type { SiteData, StudentProfile } from '../../types/coaching';
 import type { AppSettings, AppTheme } from '../../utils/appSettings';
 import { formatDisplayDate } from '../../utils/coachingLogic';
+import { APP_UPDATE_HISTORY, CURRENT_APP_UPDATE } from '../../utils/seedData';
 import { getAvatarPreset } from '../../utils/studentProfile';
 import type { AdminTab } from '../AdminPanel';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
@@ -101,6 +105,7 @@ export function SettingsScreen({
   const [permFeedback, setPermFeedback] = useState<string | null>(null);
   const [requestingPerm, setRequestingPerm] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [showPreviousUpdates, setShowPreviousUpdates] = useState(false);
 
   const checkPermissionsStatus = useCallback(async () => {
     if (typeof window === 'undefined') return;
@@ -793,29 +798,102 @@ export function SettingsScreen({
             </div>
           </div>
 
-          {/* App Version & Recent Notices */}
-          <div className="p-4 sm:p-5 space-y-3">
+          {/* App Update Number, Changelog & Recent Notices */}
+          <div className="p-4 sm:p-5 space-y-3.5">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3">
                 <Info className="w-4 h-4 text-[var(--acc-accent)] mt-0.5 shrink-0" aria-hidden="true" />
                 <div className="space-y-0.5">
                   <p className="text-sm font-semibold text-[var(--acc-text)]">
-                    {isHindi ? 'ऐप संस्करण और सूचनाएँ' : 'App Version & Notices'}
+                    {isHindi ? 'ऐप अपडेट और बदलाव (Update History)' : 'App Update & Changelog'}
                   </p>
-                  {appConfig?.appReleaseNotes ? (
-                    <p className="text-xs text-[var(--acc-muted)] leading-relaxed">
-                      {appConfig.appReleaseNotes}
-                    </p>
-                  ) : null}
+                  <p className="text-xs text-[var(--acc-muted)]">
+                    {isHindi ? CURRENT_APP_UPDATE.titleHi : CURRENT_APP_UPDATE.titleEn}
+                    {' · '}
+                    <span className="tabular-nums">{formatDisplayDate(CURRENT_APP_UPDATE.date)}</span>
+                  </p>
                 </div>
               </div>
-              <span className="text-xs font-mono font-semibold text-[var(--acc-accent)] shrink-0">
-                {appConfig?.appVersion || 'v2.5.0'}
+              <span className="text-xs font-mono font-semibold text-[var(--acc-accent)] bg-[var(--acc-secondary)] border border-[var(--acc-border)] px-2.5 py-1 rounded-lg shrink-0">
+                Update #{CURRENT_APP_UPDATE.updateNumber} · v{CURRENT_APP_UPDATE.version}
               </span>
             </div>
 
+            {/* Current Update Changes */}
+            <div className="pl-7 space-y-2">
+              <ul className="space-y-1 text-xs text-[var(--acc-muted)] leading-relaxed list-disc pl-4">
+                {(isHindi ? CURRENT_APP_UPDATE.changesHi : CURRENT_APP_UPDATE.changesEn).map(
+                  (line, idx) => (
+                    <li key={idx}>{line}</li>
+                  ),
+                )}
+              </ul>
+
+              {appConfig?.appVersion &&
+              appConfig.appVersion !== CURRENT_APP_UPDATE.version &&
+              appConfig.appReleaseNotes ? (
+                <div className="rounded-lg border border-[var(--acc-border)] bg-[var(--acc-secondary)]/50 px-3 py-2 text-xs text-[var(--acc-muted)]">
+                  <span className="font-semibold text-[var(--acc-text)]">
+                    {isHindi ? 'एडमिन नोट (' : 'Admin Note ('}
+                    {appConfig.appVersion}
+                    {'): '}
+                  </span>
+                  {appConfig.appReleaseNotes}
+                </div>
+              ) : null}
+
+              {/* Expandable Previous Updates History */}
+              {APP_UPDATE_HISTORY.length > 1 ? (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowPreviousUpdates((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--acc-accent)] hover:underline cursor-pointer"
+                  >
+                    <History className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {showPreviousUpdates
+                        ? isHindi
+                          ? 'पिछले अपडेट छिपाएँ'
+                          : 'Hide Previous Updates'
+                        : isHindi
+                          ? `पिछले अपडेट देखें (${APP_UPDATE_HISTORY.length - 1})`
+                          : `View Previous Updates (${APP_UPDATE_HISTORY.length - 1})`}
+                    </span>
+                    {showPreviousUpdates ? (
+                      <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+
+                  {showPreviousUpdates ? (
+                    <div className="mt-2.5 space-y-2.5 border-l-2 border-[var(--acc-border)] pl-3">
+                      {APP_UPDATE_HISTORY.slice(1).map((entry) => (
+                        <div key={entry.updateNumber} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-[var(--acc-text)]">
+                              Update #{entry.updateNumber} · v{entry.version}
+                            </span>
+                            <span className="text-[11px] text-[var(--acc-muted)] tabular-nums">
+                              {formatDisplayDate(entry.date)}
+                            </span>
+                          </div>
+                          <ul className="space-y-0.5 text-xs text-[var(--acc-muted)] list-disc pl-4">
+                            {(isHindi ? entry.changesHi : entry.changesEn).map((ch, i) => (
+                              <li key={i}>{ch}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
             {recentAnnouncements.length > 0 ? (
-              <div className="pl-7 space-y-2 border-l-2 border-[var(--acc-border)] ml-2">
+              <div className="pl-7 space-y-2 border-l-2 border-[var(--acc-border)] ml-2 pt-1">
                 {recentAnnouncements.map((item) => (
                   <div key={item.id} className="space-y-0.5">
                     <div className="flex items-center justify-between gap-2 text-xs">

@@ -71,6 +71,8 @@ import {
 } from '../utils/coachingLogic';
 import {
   DEFAULT_ADMIN_IDLE_TIMEOUT_MS,
+  checkAdminBackendStatus,
+  claimAdminPasscodeOnServer,
   formatLockoutCountdown,
   loginAdminWithPasscode,
   logoutAdminBackendSession,
@@ -169,6 +171,7 @@ export function AdminPanel({
   const [adminProofHash, setAdminProofHash] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
+  const [canClaimServerBootstrap, setCanClaimServerBootstrap] = useState(false);
   const [lockedUntilMs, setLockedUntilMs] = useState<number>(0);
   const [lockSecondsLeft, setLockSecondsLeft] = useState<number>(0);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<number>(0);
@@ -301,7 +304,12 @@ export function AdminPanel({
     }
     setStatusMessage(null);
     clearErrorBanner();
-  }, [isOpen, initialTab]);
+    if (!adminProofHash) {
+      void checkAdminBackendStatus().then((st) => {
+        setCanClaimServerBootstrap(st.canClaimBootstrap);
+      });
+    }
+  }, [isOpen, initialTab, adminProofHash]);
 
   useEffect(() => {
     if (!isOpen || !adminProofHash || activeTab !== 'feedback') return;
@@ -769,17 +777,39 @@ export function AdminPanel({
     e.preventDefault();
     if (lockSecondsLeft > 0) return;
     setAuthError(null);
-    const clean = passcode.trim();
+    const clean = passcode.normalize('NFC').trim();
     if (!clean) {
       setAuthError('Please enter the admin passcode.');
       return;
     }
     setLoggingIn(true);
     try {
+      if (canClaimServerBootstrap) {
+        const claimed = await claimAdminPasscodeOnServer(clean);
+        if (claimed.ok && claimed.proofHash) {
+          setCanClaimServerBootstrap(false);
+          applyUnlockedAdminSession(claimed.proofHash, claimed.expiresAt);
+          return;
+        }
+        setAuthError(claimed.error || 'Could not configure admin password.');
+        return;
+      }
+
       const res = await loginAdminWithPasscode(clean);
       if (res.ok && res.proofHash) {
         applyUnlockedAdminSession(res.proofHash, res.expiresAt);
         return;
+      }
+      if (res.notConfigured) {
+        const st = await checkAdminBackendStatus();
+        if (st.canClaimBootstrap) {
+          const claimed = await claimAdminPasscodeOnServer(clean);
+          if (claimed.ok && claimed.proofHash) {
+            setCanClaimServerBootstrap(false);
+            applyUnlockedAdminSession(claimed.proofHash, claimed.expiresAt);
+            return;
+          }
+        }
       }
       if (res.rateLimited && res.lockedUntil) {
         setLockedUntilMs(res.lockedUntil);
@@ -1935,9 +1965,13 @@ export function AdminPanel({
                   <Lock className="w-6 h-6" aria-hidden="true" />
                 </div>
                 <div className="text-center space-y-1">
-                  <h3 className="text-xl font-bold text-white">Admin Panel Unlock</h3>
+                  <h3 className="text-xl font-bold text-white">
+                    {canClaimServerBootstrap ? 'Activate Admin Password' : 'Admin Panel Unlock'}
+                  </h3>
                   <p className="text-xs sm:text-sm text-slate-400">
-                    Enter your Admin Password to open the Admin Workspace.
+                    {canClaimServerBootstrap
+                      ? 'First-time setup on this server: enter your Admin Password (min 6 characters) to activate & unlock Admin Workspace.'
+                      : 'Enter your Admin Password to open the Admin Workspace.'}
                   </p>
                 </div>
 
@@ -1953,6 +1987,9 @@ export function AdminPanel({
                       id="admin-passcode-input"
                       type={showPasscode ? 'text' : 'password'}
                       autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       autoFocus
                       disabled={lockSecondsLeft > 0}
                       value={passcode}
@@ -1988,7 +2025,11 @@ export function AdminPanel({
                   disabled={loggingIn || lockSecondsLeft > 0 || !passcode.trim()}
                   className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-50 rounded-lg cursor-pointer"
                 >
-                  {loggingIn ? 'Verifying Passcode...' : 'Unlock Admin Panel'}
+                  {loggingIn
+                    ? 'Verifying Passcode...'
+                    : canClaimServerBootstrap
+                      ? 'Save & Unlock Admin Panel'
+                      : 'Unlock Admin Panel'}
                 </button>
               </form>
             </div>

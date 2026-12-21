@@ -7,9 +7,11 @@ import {
   ADMIN_SESSION_IDLE_TIMEOUT_MS,
   ADMIN_SESSION_MAX_AGE_MS,
   authenticateAdminLogin,
+  hashAdminPasscodeScrypt,
   refreshAdminSessionToken,
   resetAdminRateLimitsForTests,
   verifyAdminSessionToken,
+  verifyClaimedAdminPasscodeLogin,
 } from '../server/adminAuth.ts';
 import {
   buildKnowledgeItem,
@@ -78,6 +80,49 @@ test('adminAuth rejects unset ADMIN_PASSCODE with 503 and zero hardcoded fallbac
     assert.equal(res.code, 'PASSCODE_NOT_CONFIGURED');
   } finally {
     if (prevPass !== undefined) process.env.ADMIN_PASSCODE = prevPass;
+  }
+});
+
+test('adminAuth normalizes NFC/whitespace and verifies scrypt claimed passcodes safely', async () => {
+  resetAdminRateLimitsForTests();
+  const prevPass = process.env.ADMIN_PASSCODE;
+  process.env.ADMIN_PASSCODE = '  hariomkumar@000  ';
+
+  try {
+    const envOk = await authenticateAdminLogin({
+      clientKey: '198.51.100.21',
+      isHttps: false,
+      passcode: 'hariomkumar@000',
+    });
+    assert.equal(envOk.status, 200);
+    assert.equal(envOk.ok, true);
+
+    const record = hashAdminPasscodeScrypt('hariomkumar@000');
+    assert.ok(record.salt.length === 32);
+    assert.ok(record.hash.length === 64);
+
+    const wrongClaim = verifyClaimedAdminPasscodeLogin({
+      clientKey: '198.51.100.22',
+      isHttps: true,
+      passcode: 'wrongpass',
+      record,
+    });
+    assert.equal(wrongClaim.status, 401);
+    assert.equal(wrongClaim.code, 'INVALID_PASSCODE');
+
+    const okClaim = verifyClaimedAdminPasscodeLogin({
+      clientKey: '198.51.100.22',
+      isHttps: true,
+      passcode: ' hariomkumar@000 ',
+      record,
+    });
+    assert.equal(okClaim.status, 200);
+    assert.equal(okClaim.ok, true);
+    assert.ok(okClaim.cookieHeader?.includes('acc_admin_session='));
+  } finally {
+    resetAdminRateLimitsForTests();
+    if (prevPass === undefined) delete process.env.ADMIN_PASSCODE;
+    else process.env.ADMIN_PASSCODE = prevPass;
   }
 });
 

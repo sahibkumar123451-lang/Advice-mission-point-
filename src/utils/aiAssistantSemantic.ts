@@ -389,25 +389,34 @@ async function fetchLiveKnowledge(
   const cleaned = rawQuery.trim();
   if (cleaned.length < 3 || cleaned.length > 160) return null;
 
-  try {
+  const tryFetchOnce = async (timeoutMs: number): Promise<{ text: string; title: string } | null> => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 2000);
-    const url = `/api/knowledge?lang=${encodeURIComponent(lang)}&q=${encodeURIComponent(cleaned)}`;
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: { Accept: 'application/json' },
-    }).finally(() => window.clearTimeout(timer));
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const url = `/api/knowledge?lang=${encodeURIComponent(lang)}&q=${encodeURIComponent(cleaned)}`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
 
-    if (!res.ok) return null;
-    const ctype = (res.headers.get('content-type') || '').toLowerCase();
-    if (!ctype.includes('application/json')) return null;
+      if (!res.ok) return null;
+      const ctype = (res.headers.get('content-type') || '').toLowerCase();
+      if (!ctype.includes('application/json')) return null;
 
-    const data = (await res.json()) as { summary?: string; title?: string };
-    const summary = typeof data?.summary === 'string' ? data.summary.trim() : '';
-    const title = typeof data?.title === 'string' ? data.title.trim() : '';
-    if (summary.length < 20) return null;
+      const data = (await res.json()) as { summary?: string; title?: string };
+      const summary = typeof data?.summary === 'string' ? data.summary.trim() : '';
+      const title = typeof data?.title === 'string' ? data.title.trim() : '';
+      if (summary.length < 20) return null;
 
-    return { text: summary, title };
+      return { text: summary, title };
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
+
+  try {
+    return await tryFetchOnce(5500);
   } catch {
     return null;
   }

@@ -669,10 +669,18 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     const rankedEn = rankVoicesForLang(enVoices, 'en', false);
     assert.equal(rankedEn[0]?.name, 'Microsoft Prabhat Online (Natural)');
 
+    const androidHiVoices = [
+      { name: 'Google हिन्दी', lang: 'hi-IN', localService: true },
+      { name: 'hi-in-x-hia-local', lang: 'hi-IN', localService: true },
+      { name: 'hi-in-x-hid-local', lang: 'hi-IN', localService: true },
+    ] as unknown as SpeechSynthesisVoice[];
+    const rankedAndroidHi = rankVoicesForLang(androidHiVoices, 'hi', false);
+    assert.equal(rankedAndroidHi[0]?.name, 'hi-in-x-hid-local');
+
     const prosodyMale = getHumanProsody('नमस्ते, मैं आपकी मदद के लिए हूँ।', 0, 'hi', rankedHi[0]);
     const prosodyFemaleFallback = getHumanProsody('नमस्ते, मैं आपकी मदद के लिए हूँ।', 0, 'hi', hiVoices[1]);
-    assert.ok(prosodyMale.pitch <= 0.87 && prosodyMale.pitch >= 0.78);
-    assert.ok(prosodyFemaleFallback.pitch <= 0.76 && prosodyFemaleFallback.pitch >= 0.68);
+    assert.ok(prosodyMale.pitch <= 0.98 && prosodyMale.pitch >= 0.91, `Male pitch: ${prosodyMale.pitch}`);
+    assert.ok(prosodyFemaleFallback.pitch <= 0.91 && prosodyFemaleFallback.pitch >= 0.84, `Fallback pitch: ${prosodyFemaleFallback.pitch}`);
   });
 
   it('synthesizes shorthand trained Q=A pairs cleanly without echoing raw questions and handles broad GK & student isolation', async () => {
@@ -708,6 +716,18 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
 
     const bakingSoda = await processAssistantQuery('बेकिंग सोडा का सूत्र क्या है?');
     assert.ok(bakingSoda.text.includes('NaHCO₃'), `Got: ${bakingSoda.text}`);
+
+    const solar = await processAssistantQuery('सौर मंडल का सबसे बड़ा ग्रह कौन सा है?');
+    assert.ok(solar.text.includes('बृहस्पति') || /jupiter/i.test(solar.text), `Got: ${solar.text}`);
+
+    // Normal heart rate must NOT collide with website feedback rating intent
+    const heartRate = await processAssistantQuery('What is the normal human heart rate?');
+    assert.ok(!heartRate.text.includes('5-star'), `Collided with rating: ${heartRate.text}`);
+    assert.ok(/72|बीट|beat/i.test(heartRate.text), `Got: ${heartRate.text}`);
+
+    // Update tracker & version query
+    const updateQuery = await processAssistantQuery('यह कौन सा अपडेट है और क्या नया अपडेट हुआ है?');
+    assert.ok(updateQuery.text.includes('12') && updateQuery.text.includes('2.6.0'), `Got: ${updateQuery.text}`);
 
     // Random unrelated gibberish must NOT falsely trigger coaching answers
     const randomUnrelated = await processAssistantQuery('क्वांटम थ्रस्टर हाइपरड्राइव कैलिब्रेशन कोड एक्सवाईजेड');

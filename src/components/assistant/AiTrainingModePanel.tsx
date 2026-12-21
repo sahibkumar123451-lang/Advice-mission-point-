@@ -6,6 +6,8 @@ import {
   Database,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   FlaskConical,
   Inbox,
   Loader2,
@@ -61,6 +63,8 @@ import {
   type ResumableImportCheckpoint,
 } from '../../utils/aiKnowledgeImportJob';
 import {
+  checkAdminBackendStatus,
+  claimAdminPasscodeOnServer,
   formatLockoutCountdown,
   loginAdminWithPasscode,
 } from '../../utils/adminSessionClient';
@@ -155,10 +159,20 @@ export function AiTrainingModePanel({
 }: AiTrainingModePanelProps) {
   // Auth / Passcode gate state
   const [passcode, setPasscode] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [canClaimServerBootstrap, setCanClaimServerBootstrap] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [lockUntil, setLockUntil] = useState<number | null>(null);
   const [lockSecondsLeft, setLockSecondsLeft] = useState(0);
+
+  useEffect(() => {
+    if (!adminProofHash) {
+      void checkAdminBackendStatus().then((st) => {
+        setCanClaimServerBootstrap(st.canClaimBootstrap);
+      });
+    }
+  }, [adminProofHash]);
 
   // ChatGPT-style Training Chat state
   const [composerMode, setComposerMode] = useState<ComposerMode>('train');
@@ -285,17 +299,43 @@ export function AiTrainingModePanel({
   // Auth Handler (Password-only unlock — no Google account required)
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = passcode.trim();
+    const clean = passcode.normalize('NFC').trim();
     if (!clean || authLoading || lockSecondsLeft > 0) return;
     setAuthLoading(true);
     setAuthError('');
     try {
+      if (canClaimServerBootstrap) {
+        const claimed = await claimAdminPasscodeOnServer(clean);
+        if (claimed.ok && claimed.proofHash) {
+          setCanClaimServerBootstrap(false);
+          setPasscode('');
+          setLockUntil(null);
+          onAdminAuthenticated(claimed.proofHash);
+          return;
+        }
+        setAuthError(claimed.error || (isHindi ? 'पासवर्ड सेव नहीं हो सका।' : 'Could not set admin password.'));
+        return;
+      }
+
       const res = await loginAdminWithPasscode(clean);
       if (res.ok && res.proofHash) {
         setPasscode('');
         setLockUntil(null);
         onAdminAuthenticated(res.proofHash);
       } else {
+        if (res.notConfigured) {
+          const st = await checkAdminBackendStatus();
+          if (st.canClaimBootstrap) {
+            const claimed = await claimAdminPasscodeOnServer(clean);
+            if (claimed.ok && claimed.proofHash) {
+              setCanClaimServerBootstrap(false);
+              setPasscode('');
+              setLockUntil(null);
+              onAdminAuthenticated(claimed.proofHash);
+              return;
+            }
+          }
+        }
         if (res.rateLimited && (res.lockedUntil || res.retryAfterSeconds)) {
           setLockUntil(res.lockedUntil || Date.now() + (res.retryAfterSeconds || 900) * 1000);
         }
@@ -1149,16 +1189,29 @@ export function AiTrainingModePanel({
             </div>
 
             <div className="space-y-2">
-              <input
-                type="password"
-                value={passcode}
-                disabled={lockSecondsLeft > 0}
-                onChange={(e) => setPasscode(e.target.value)}
-                placeholder={isHindi ? 'एडमिन पासवर्ड डालें' : 'Enter Admin Password'}
-                autoComplete="current-password"
-                autoFocus
-                className="w-full h-11 px-3.5 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-sm text-[var(--acc-text)] placeholder:text-[var(--acc-muted)] focus:outline-none focus:border-sky-400 disabled:opacity-50"
-              />
+              <div className="relative">
+                <input
+                  type={showPasscode ? 'text' : 'password'}
+                  value={passcode}
+                  disabled={lockSecondsLeft > 0}
+                  onChange={(e) => setPasscode(e.target.value)}
+                  placeholder={isHindi ? 'एडमिन पासवर्ड डालें' : 'Enter Admin Password'}
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoFocus
+                  className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] text-sm text-[var(--acc-text)] placeholder:text-[var(--acc-muted)] focus:outline-none focus:border-sky-400 disabled:opacity-50"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPasscode((prev) => !prev)}
+                  aria-label={showPasscode ? 'Hide password' : 'Show password'}
+                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-[var(--acc-muted)] hover:text-[var(--acc-text)] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
               {lockSecondsLeft > 0 && (
                 <p className="text-xs text-amber-300 flex items-center gap-1.5">
                   <AlertCircle className="w-3.5 h-3.5 shrink-0" />

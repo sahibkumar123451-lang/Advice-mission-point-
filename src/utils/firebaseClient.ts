@@ -350,7 +350,7 @@ function mapStudentDirectoryDoc(docId: string, data: Record<string, unknown>): S
 export async function verifyAdminPasscodeInCloud(
   passcode: string,
 ): Promise<{ ok: boolean; proofHash?: string; error?: string }> {
-  const clean = (passcode || '').trim();
+  const clean = (passcode || '').normalize('NFC').trim();
   if (!clean) {
     return { ok: false, error: 'Please enter the admin passcode.' };
   }

@@ -64,6 +64,16 @@ export function normalizeForKnowledge(input: string): string {
     .replace(/\bfav(?:ou?rite|rate|rite|ret|orite)s?\b/g, 'favourite')
     .replace(/\bcolou?rs?\b/g, 'color')
     .replace(/\bflowers?\b/g, 'flower')
+    .replace(/\bganit\b|\bmaths\b/g, 'math')
+    .replace(/\bvigyan\b/g, 'science')
+    .replace(/\bitihas\b/g, 'history')
+    .replace(/\bbhugol\b/g, 'geography')
+    .replace(/\bsamvidhan\b/g, 'constitution')
+    .replace(/\brasayan\b/g, 'chemistry')
+    .replace(/\bjeev\s*vigyan\b|\bjiv\s*vigyan\b/g, 'biology')
+    .replace(/\bbhautik\b/g, 'physics')
+    .replace(/\bvyakaran\b/g, 'grammar')
+    .replace(/\bsutra\b|\bfarmula\b/g, 'formula')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -563,7 +573,7 @@ export function searchAiKnowledgeBaseMulti(
   if (docs.length <= 280) {
     candidateIndices = docs.map((_, i) => i);
   } else {
-    if (candidateCounts.size < 25 && postings.size <= 35000) {
+    if (candidateCounts.size < 40 && postings.size <= 60000) {
       for (const tok of scoringTokens) {
         if (tok.length < 3 || KNOWLEDGE_STOPWORDS.has(tok)) continue;
         const prefix = tok.slice(0, 3);
@@ -572,20 +582,20 @@ export function searchAiKnowledgeBaseMulti(
             for (const docIdx of docList) {
               candidateCounts.set(docIdx, (candidateCounts.get(docIdx) || 0) + 0.65);
             }
-            if (candidateCounts.size >= 400) break;
+            if (candidateCounts.size >= 520) break;
           }
         }
-        if (candidateCounts.size >= 400) break;
+        if (candidateCounts.size >= 520) break;
       }
     }
     const ranked = Array.from(candidateCounts.entries())
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 360)
+      .slice(0, 480)
       .map(([docIdx]) => docIdx);
     candidateIndices =
       ranked.length >= 25
         ? ranked
-        : Array.from(new Set([...ranked, ...docs.slice(0, 220).map((_, i) => i)]));
+        : Array.from(new Set([...ranked, ...docs.slice(0, 260).map((_, i) => i)]));
   }
 
   const results: KnowledgeMatchResult[] = [];
