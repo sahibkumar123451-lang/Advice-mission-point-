@@ -273,15 +273,96 @@ describe('Advice Coaching Classes Personal AI Assistant (Website + Class 6-12 En
     assert.ok(questionHi.pitch > neutralHi.pitch, 'Question intonation should rise naturally');
     assert.ok(exclaimHi.rate > questionHi.rate, 'Exclamation should sound livelier');
 
-    assert.equal(getNaturalPauseMs('सोचिए…'), 260);
-    assert.equal(getNaturalPauseMs('क्या आप तैयार हैं?'), 215);
-    assert.equal(getNaturalPauseMs('ठीक है।'), 175);
-    assert.equal(getNaturalPauseMs('अरे हाँ,'), 95);
+    assert.equal(getNaturalPauseMs('सोचिए…'), 320);
+    assert.equal(getNaturalPauseMs('क्या आप तैयार हैं?'), 260);
+    assert.equal(getNaturalPauseMs('ठीक है।'), 210);
+    assert.equal(getNaturalPauseMs('अरे हाँ,'), 125);
 
     const spoken = prepareTextForSpeech('**सुरेंद्र सर** PDF और OCR नोट्स दिखाते हैं।', 'hi');
     assert.ok(!spoken.includes('**'));
     assert.ok(spoken.includes('पी डी एफ') && spoken.includes('ओ सी आर'));
     assert.ok(splitTextIntoSpeechChunks('यह एक वाक्य है। यह दूसरा वाक्य है।', 20).length >= 2);
+  });
+
+  it('understands direct website navigation commands without auto-navigating on how-to questions', async () => {
+    const notesNav = await processAssistantQuery('Notes khol do');
+    assert.equal(notesNav.autoNavigateAction, 'nav_notes');
+
+    const selfNotesNav = await processAssistantQuery('Self Notes pe le jao');
+    assert.equal(selfNotesNav.autoNavigateAction, 'nav_self_notes');
+
+    const settingsNav = await processAssistantQuery('Settings open');
+    assert.equal(settingsNav.autoNavigateAction, 'nav_settings');
+
+    const homeNav = await processAssistantQuery('Home le chalo');
+    assert.equal(homeNav.autoNavigateAction, 'nav_home');
+
+    const contactNav = await processAssistantQuery('Contact kholo');
+    assert.equal(contactNav.autoNavigateAction, 'nav_contact');
+
+    const aboutNav = await processAssistantQuery('About kholo');
+    assert.equal(aboutNav.autoNavigateAction, 'nav_about');
+
+    const profileNav = await processAssistantQuery('Profile kholo');
+    assert.equal(profileNav.autoNavigateAction, 'open_profile');
+
+    const howTo = await processAssistantQuery('Notes kaise khole?');
+    assert.equal(howTo.autoNavigateAction, undefined);
+  });
+
+  it('answers Class 12 Rainbow Part II detailed Q&A and Class 6-12 practice sets accurately', async () => {
+    const prose1 = await processAssistantQuery('Class 12 English Prose Ch 1 Q&A batao');
+    assert.equal(prose1.kind, 'english_edu');
+    assert.ok(/Gandhi|गांधी|civilization/i.test(prose1.text));
+
+    const restless = await processAssistantQuery('What does restless bird mean in Indian Civilization and Culture?');
+    assert.equal(restless.kind, 'english_edu');
+
+    const nanukaka = await processAssistantQuery('Nanukaka character sketch A Pinch of Snuff');
+    assert.equal(nanukaka.kind, 'english_edu');
+    assert.ok(/Nanukaka|नानूकाका/i.test(nanukaka.text));
+
+    const seibei = await processAssistantQuery('Seibei gourd 600 yen The Artist');
+    assert.equal(seibei.kind, 'english_edu');
+
+    const benjy = await processAssistantQuery('Benjy The Earth question answer');
+    assert.equal(benjy.kind, 'english_edu');
+
+    const oxen = await processAssistantQuery('Oxen Meadows A Marriage Proposal');
+    assert.equal(oxen.kind, 'english_edu');
+
+    const macavity = await processAssistantQuery('Macavity Hidden Paw poem question answer');
+    assert.equal(macavity.kind, 'english_edu');
+
+    const tower = await processAssistantQuery('Tower of Silence Fire Hymn');
+    assert.equal(tower.kind, 'english_edu');
+
+    const kingExile = await processAssistantQuery('king in exile Snake poem');
+    assert.equal(kingExile.kind, 'english_edu');
+
+    const verbs = await processAssistantQuery('V1 V2 V3 verb forms list');
+    assert.equal(verbs.kind, 'english_edu');
+
+    const idioms = await processAssistantQuery('idioms and phrases with meaning');
+    assert.equal(idioms.kind, 'english_edu');
+
+    const oneWord = await processAssistantQuery('one word substitution examples');
+    assert.equal(oneWord.kind, 'english_edu');
+
+    const voiceEx = await processAssistantQuery('Active to Passive voice examples');
+    assert.equal(voiceEx.kind, 'english_edu');
+
+    const narrEx = await processAssistantQuery('Direct to Indirect narration examples');
+    assert.equal(narrEx.kind, 'english_edu');
+
+    const diary = await processAssistantQuery('diary entry format kaise likhe');
+    assert.equal(diary.kind, 'english_edu');
+  });
+
+  it('never mentions the old brand name in coaching identity replies', async () => {
+    const idHi = await processAssistantQuery('Advice Coaching Classes kya hai?');
+    assert.ok(idHi.text.includes('Advice Coaching Classes'));
+    assert.ok(!/mission\s*point/i.test(idHi.text));
   });
 
   it('guarantees fresh empty isolated sessions on reopen while preserving old chats in History', () => {

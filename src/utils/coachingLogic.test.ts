@@ -712,56 +712,41 @@ test('daily updates validation, chronological sorting, filtering, and upload siz
   assert.equal(getUploadLimitForMediaType('lecture.mp4', 'video/mp4').label, '100 MB');
 });
 
-test('replaceLegacyCoachingBrand and normalizeSiteBrandData convert Advice Mission Point variants to Advice Coaching Classes everywhere', () => {
+test('replaceLegacyCoachingBrand and normalizeSiteBrandData normalize Class 1 to 12 references to Class 6 to 12 cleanly', () => {
   assert.equal(
-    replaceLegacyCoachingBrand('Welcome to Advice Mission Point, Ramauli'),
-    'Welcome to Advice Coaching Classes, Ramauli',
+    replaceLegacyCoachingBrand('Advice Coaching Classes offers Class 1 to 12 guidance.'),
+    'Advice Coaching Classes offers Class 6 to 12 guidance.',
   );
   assert.equal(
-    replaceLegacyCoachingBrand('advice mission point'),
-    'Advice Coaching Classes',
-  );
-  assert.equal(
-    replaceLegacyCoachingBrand('Advice Mission Learning Hub'),
-    'Advice Coaching Classes Learning Hub',
-  );
-  assert.equal(
-    replaceLegacyCoachingBrand('Welcome to Advice Mission'),
-    'Welcome to Advice Coaching Classes',
-  );
-  assert.equal(
-    replaceLegacyCoachingBrand('एडवाइस मिशन पॉइंट में आपका हार्दिक स्वागत है!'),
-    'एडवाइस कोचिंग क्लासेस में आपका हार्दिक स्वागत है!',
+    replaceLegacyCoachingBrand('कक्षा 1 से 12वीं तक मार्गदर्शन'),
+    'कक्षा 6 से 12वीं तक मार्गदर्शन',
   );
 
   const normalized = normalizeSiteBrandData({
     ...DEFAULT_SITE_DATA,
     coaching: {
       ...DEFAULT_SITE_DATA.coaching,
-      name: 'Advice Mission Point',
-      aboutDescription: 'Advice Mission Point & एडवाइस मिशन पॉइंट offers Class 1 to 12 guidance.',
-      address: 'Ramauli, Advice Mission Point Campus',
+      name: 'Advice Coaching Classes',
+      aboutDescription: 'Advice Coaching Classes offers Class 1 to Class 12 guidance.',
+      address: 'Ramauli, Darbhanga',
     },
     teacher: {
       ...DEFAULT_SITE_DATA.teacher,
-      roleTitle: 'Founder — Advice Mission Point',
-      introduction: 'एडवाइस मिशन पॉइंट में आपका स्वागत है।',
-      skills: ['📚 ADVICE MISSION POINT में शिक्षा', '❤️ ADVICE MISSION'],
+      roleTitle: 'Founder — Advice Coaching Classes',
+      introduction: 'एडवाइस कोचिंग क्लासेस में आपका स्वागत है।',
+      skills: ['English Grammar', 'Class 12 English Literature'],
     },
   });
 
   assert.equal(normalized.coaching.name, 'Advice Coaching Classes');
   assert.equal(
     normalized.coaching.aboutDescription,
-    'Advice Coaching Classes & एडवाइस कोचिंग क्लासेस offers Class 6 to 12 guidance.',
+    'Advice Coaching Classes offers Class 6 to Class 12 guidance.',
   );
-  assert.equal(normalized.coaching.address, 'Ramauli, Advice Coaching Classes Campus');
+  assert.equal(normalized.coaching.address, 'Ramauli, Darbhanga');
   assert.equal(normalized.teacher.roleTitle, 'Founder — Advice Coaching Classes');
   assert.equal(normalized.teacher.introduction, 'एडवाइस कोचिंग क्लासेस में आपका स्वागत है।');
-  assert.deepEqual(normalized.teacher.skills, [
-    '📚 Advice Coaching Classes में शिक्षा',
-    '❤️ Advice Coaching Classes',
-  ]);
+  assert.deepEqual(normalized.teacher.skills, ['English Grammar', 'Class 12 English Literature']);
 });
 
 test('resolveHeroCaptionDisplay keeps undefined/blank hidden and supports explicit custom edits', () => {

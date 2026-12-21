@@ -274,7 +274,6 @@ export function prepareTextForSpeech(rawText: string, lang: AssistantLang): stri
       [/\bSurendra Sir\b/gi, 'सुरेंद्र सर'],
       [/\bHariom Kumar\b/gi, 'हरिओम कुमार'],
       [/\bAdvice Coaching Classes\b/gi, 'एडवाइस कोचिंग क्लासेस'],
-      [/\bAdvice Mission Point\b/gi, 'एडवाइस मिशन पॉइंट'],
       [/\bCommerce stream\b/gi, 'कॉमर्स स्ट्रीम'],
       [/\bCommerce\b/gi, 'कॉमर्स'],
       [/\bEnglish\b/gi, 'इंग्लिश'],
@@ -558,20 +557,20 @@ const KNOWN_FEMALE_VOICE_RE =
   /(hi-in-x-hia|hi-in-x-hif|hi-in-x-cfn|en-in-x-ena|en-in-x-enc|en-in-x-ahp|swara|lekha|kiyara|neerja|kalpana|heera|veena|priya|ananya|shruti|kavya|meera|divya|zira|susan|hazel|aria|jenny|sonia|libby|samantha|victoria|karen|moira|tessa|female|woman|girl|google\s*हिन्दी|google\s*hindi)/i;
 
 /**
- * Compute natural Google-like pause & breath durations between spoken phrases.
+ * Compute natural expressive pause & breath durations between spoken phrases.
  */
 export function getNaturalPauseMs(chunkText: string): number {
   const t = chunkText.trim();
-  if (/(?:\.\.\.|…)$/.test(t)) return 260;
-  if (/[?？!！]$/.test(t)) return 215;
-  if (/[।.]$/.test(t)) return 175;
-  if (/[,;:—–]$/.test(t)) return 95;
-  return 95;
+  if (/(?:\.\.\.|…)$/.test(t)) return 320;
+  if (/[?？!！]$/.test(t)) return 260;
+  if (/[।.]$/.test(t)) return 210;
+  if (/[,;:—–]$/.test(t)) return 125;
+  return 110;
 }
 
 /**
- * Shape a sweet, clear, warm, lively, slightly faster Google-like female prosody contour
- * with natural emotion for questions, greetings, and cheerful statements.
+ * Shape a sweet, loud, clear, warm, lively, slightly faster Google-like female prosody contour
+ * with rich natural emotion for questions, greetings, encouragement, and cheerful statements.
  */
 export function getHumanProsody(
   chunkText: string,
@@ -582,32 +581,35 @@ export function getHumanProsody(
   const t = chunkText.trim();
   const isQuestion = /[?？]$/.test(t) || /^(?:क्या|कैसे|कौन|कब|कहाँ|क्यों)\s/u.test(t);
   const isExclaim = /[!！]$/.test(t);
-  const isGreeting = /^(?:नमस्ते|प्रणाम|सुप्रभात|अरे|वाह|धन्यवाद|बहुत\s*अच्छा|बिल्कुल|hello|hi|hey|namaste|good morning|great|awesome|wonderful)/i.test(t);
+  const isGreeting = /^(?:नमस्ते|प्रणाम|सुप्रभात|अरे|वाह|धन्यवाद|बहुत\s*अच्छा|बिल्कुल|शाबाश|hello|hi|hey|namaste|good morning|great|awesome|wonderful|sure)/i.test(t);
+  const isEmpathy = /(माफ़|क्षमा|चिंता\s*मत|sorry|don't worry|no worries|happy to help)/i.test(t);
   const vn = voice?.name || '';
   const isKnownFemale = vn ? KNOWN_FEMALE_VOICE_RE.test(vn) : false;
   const isKnownMale = vn ? KNOWN_MALE_VOICE_RE.test(vn) && !isKnownFemale : false;
 
-  // Sweet, bright, friendly, confident female register.
-  const basePitch = isKnownFemale ? 1.04 : isKnownMale ? 1.16 : 1.07;
+  // Bright, warm, expressive, confident female register.
+  const basePitch = isKnownFemale ? 1.05 : isKnownMale ? 1.18 : 1.08;
   const pitchOffset = isQuestion
-    ? 0.055
+    ? 0.07
     : isExclaim
-      ? 0.045
+      ? 0.06
       : isGreeting
-        ? 0.035
-        : chunkIdx % 2 === 0
-          ? 0.005
-          : -0.012;
+        ? 0.045
+        : isEmpathy
+          ? -0.02
+          : chunkIdx % 2 === 0
+            ? 0.012
+            : -0.014;
 
   if (lang === 'en') {
-    const rate = isQuestion ? 1.06 : isExclaim ? 1.1 : isGreeting ? 1.08 : 1.08;
+    const rate = isEmpathy ? 1.06 : isQuestion ? 1.09 : isExclaim ? 1.15 : isGreeting ? 1.13 : 1.12;
     return {
       rate,
       pitch: Number((basePitch + pitchOffset).toFixed(3)),
     };
   }
 
-  const rate = isQuestion ? 1.05 : isExclaim ? 1.09 : isGreeting ? 1.07 : 1.07;
+  const rate = isEmpathy ? 1.05 : isQuestion ? 1.08 : isExclaim ? 1.14 : isGreeting ? 1.12 : 1.11;
   return {
     rate,
     pitch: Number((basePitch + pitchOffset).toFixed(3)),
@@ -900,7 +902,7 @@ async function fetchTtsArrayBuffer(
  * Fallback playback rate on legacy browsers without Web Audio API decodeAudioData.
  */
 function applyNaturalPlaybackRate(audio: HTMLAudioElement, _lang: AssistantLang): void {
-  const rate = 1.07;
+  const rate = 1.12;
   const el = audio as HTMLAudioElement & {
     preservesPitch?: boolean;
     mozPreservesPitch?: boolean;
@@ -915,142 +917,12 @@ function applyNaturalPlaybackRate(audio: HTMLAudioElement, _lang: AssistantLang)
   }
   audio.defaultPlaybackRate = rate;
   audio.playbackRate = rate;
-}
-
-/**
- * Clean Pitch-Synchronous WSOLA (Waveform Similarity Overlap-Add):
- * - Enforces strictly forward monotone frame progression (zero frame repeat buzz)
- * - Uses voiced/unvoiced guard so consonants (स, श, प, त, क) stay crisp & human
- * - Exact per-sample weight normalization for smooth, distortion-free adult male pitch
- */
-export function timeCompressForMalePitch(
-  input: Float32Array,
-  sampleRate: number,
-  compressRatio: number,
-): Float32Array {
-  if (
-    !input ||
-    input.length === 0 ||
-    sampleRate <= 0 ||
-    compressRatio >= 0.98 ||
-    compressRatio <= 0.35
-  ) {
-    return input;
-  }
-  let winLen = Math.round(0.03 * sampleRate);
-  if (winLen < 64) winLen = 64;
-  if (winLen % 2 !== 0) winLen += 1;
-  if (input.length < winLen * 2) return input;
-
-  const halfWin = winLen >> 1;
-  const outLen = Math.max(winLen, Math.round(input.length * compressRatio));
-  const output = new Float32Array(outLen);
-  const weightSum = new Float32Array(outLen);
-  const hann = new Float32Array(winLen);
-  for (let n = 0; n < winLen; n += 1) {
-    hann[n] = 0.5 * (1 - Math.cos((2 * Math.PI * n) / winLen));
-  }
-
-  // First frame: full gain on initial half, Hann taper on overlap tail
-  for (let n = 0; n < halfWin; n += 1) {
-    output[n] = input[n];
-    weightSum[n] = 1;
-  }
-  for (let n = halfWin; n < winLen; n += 1) {
-    output[n] = input[n] * hann[n];
-    weightSum[n] = hann[n];
-  }
-
-  const maxInStart = input.length - winLen;
-  const searchTol = Math.round(0.01 * sampleRate);
-  const minStep = Math.round(halfWin * 0.88);
-  let prevInPos = 0;
-
-  for (let outPos = halfWin; outPos + winLen <= outLen; outPos += halfWin) {
-    const idealIn = Math.min(maxInStart, Math.round((outPos / outLen) * maxInStart));
-    const refStart = prevInPos + halfWin;
-
-    const minFloor = Math.min(maxInStart, prevInPos + minStep);
-    const minCand = Math.max(0, Math.max(idealIn - searchTol, minFloor));
-    const maxCand = Math.min(maxInStart, Math.max(minCand, idealIn + searchTol));
-    let bestPos = Math.min(maxCand, Math.max(minCand, idealIn));
-
-    if (refStart + halfWin <= input.length && maxCand > minCand) {
-      let refEnergy = 0;
-      for (let i = 0; i < halfWin; i += 2) {
-        const r = input[refStart + i];
-        refEnergy += r * r;
-      }
-
-      if (refEnergy > 1e-5) {
-        let bestScore = -Infinity;
-        let bestRawCorr = 0;
-        let matchedPos = bestPos;
-
-        const scoreCand = (cand: number): number => {
-          let dot = 0;
-          let e1 = 0;
-          for (let i = 0; i < halfWin; i += 2) {
-            const a = input[cand + i];
-            const b = input[refStart + i];
-            dot += a * b;
-            e1 += a * a;
-          }
-          return dot / (Math.sqrt(e1 * refEnergy) + 1e-6);
-        };
-
-        for (let cand = minCand; cand <= maxCand; cand += 2) {
-          const corr = scoreCand(cand);
-          const score = corr - 0.015 * (Math.abs(cand - idealIn) / (searchTol + 1));
-          if (score > bestScore) {
-            bestScore = score;
-            bestRawCorr = corr;
-            matchedPos = cand;
-          }
-        }
-        for (
-          let cand = Math.max(minCand, matchedPos - 1);
-          cand <= Math.min(maxCand, matchedPos + 1);
-          cand += 1
-        ) {
-          const corr = scoreCand(cand);
-          const score = corr - 0.015 * (Math.abs(cand - idealIn) / (searchTol + 1));
-          if (score > bestScore) {
-            bestScore = score;
-            bestRawCorr = corr;
-            matchedPos = cand;
-          }
-        }
-
-        // Only shift frame phase on clearly voiced speech; keep consonants & breaths cleanly aligned
-        if (bestRawCorr >= 0.34) {
-          bestPos = matchedPos;
-        }
-      }
-    }
-
-    for (let n = 0; n < winLen; n += 1) {
-      const w = hann[n];
-      output[outPos + n] += input[bestPos + n] * w;
-      weightSum[outPos + n] += w;
-    }
-    prevInPos = bestPos;
-  }
-
-  for (let i = 0; i < outLen; i += 1) {
-    const w = weightSum[i];
-    if (w > 1e-4) {
-      const v = output[i] / w;
-      output[i] = v > 0.98 ? 0.98 : v < -0.98 ? -0.98 : v;
-    }
-  }
-
-  return output;
+  audio.volume = 1.0;
 }
 
 /**
  * Play native Google female MP3 ArrayBuffer through the unlocked Web Audio API AudioContext
- * with a clean, sweet, silky Studio Female Vocal EQ (zero pitch-shifting artifacts).
+ * with a clean, louder, silky Studio Female Vocal EQ + Gain Boost + Dynamics Limiter.
  * Returns 'ok', 'error', or 'aborted'.
  */
 async function playViaAudioContext(
@@ -1077,7 +949,7 @@ async function playViaAudioContext(
       }
       const source = ctx.createBufferSource();
       source.buffer = decoded;
-      source.playbackRate.value = 1.05;
+      source.playbackRate.value = 1.11;
       try {
         if (typeof ctx.createBiquadFilter === 'function') {
           const subCut = ctx.createBiquadFilter();
@@ -1088,30 +960,55 @@ async function playViaAudioContext(
           const sweetWarmth = ctx.createBiquadFilter();
           sweetWarmth.type = 'lowshelf';
           sweetWarmth.frequency.value = 260;
-          sweetWarmth.gain.value = 0.8;
+          sweetWarmth.gain.value = 1.0;
 
           const vocalClarity = ctx.createBiquadFilter();
           vocalClarity.type = 'peaking';
           vocalClarity.frequency.value = 3200;
           vocalClarity.Q.value = 0.85;
-          vocalClarity.gain.value = 1.8;
+          vocalClarity.gain.value = 2.4;
 
           const silkyAir = ctx.createBiquadFilter();
           silkyAir.type = 'highshelf';
           silkyAir.frequency.value = 6800;
-          silkyAir.gain.value = 1.0;
+          silkyAir.gain.value = 1.2;
 
           const smoothTop = ctx.createBiquadFilter();
           smoothTop.type = 'lowpass';
           smoothTop.frequency.value = 11500;
           smoothTop.Q.value = 0.55;
 
+          const loudnessGain = typeof ctx.createGain === 'function' ? ctx.createGain() : null;
+          if (loudnessGain) loudnessGain.gain.value = 1.48;
+
+          const limiter =
+            typeof ctx.createDynamicsCompressor === 'function'
+              ? ctx.createDynamicsCompressor()
+              : null;
+          if (limiter) {
+            limiter.threshold.value = -12;
+            limiter.knee.value = 18;
+            limiter.ratio.value = 4.5;
+            limiter.attack.value = 0.004;
+            limiter.release.value = 0.16;
+          }
+
           source.connect(subCut);
           subCut.connect(sweetWarmth);
           sweetWarmth.connect(vocalClarity);
           vocalClarity.connect(silkyAir);
           silkyAir.connect(smoothTop);
-          smoothTop.connect(ctx.destination);
+
+          let tail: AudioNode = smoothTop;
+          if (loudnessGain) {
+            tail.connect(loudnessGain);
+            tail = loudnessGain;
+          }
+          if (limiter) {
+            tail.connect(limiter);
+            tail = limiter;
+          }
+          tail.connect(ctx.destination);
         } else {
           source.connect(ctx.destination);
         }

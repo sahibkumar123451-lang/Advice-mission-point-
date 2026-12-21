@@ -6,6 +6,8 @@ import {
   BookOpen,
   Check,
   Copy,
+  ImagePlus,
+  Loader2,
   MapPin,
   Menu,
   MessageSquare,
@@ -65,6 +67,7 @@ import type {
   ChatbotActionType,
   ChatbotSuggestedAction,
 } from '../../utils/chatbotKnowledgeBase';
+import { runOfflineOcr } from '../../utils/ocrEngine';
 
 export interface AssistantMessage {
   id: string;
@@ -77,6 +80,7 @@ export interface AssistantMessage {
   status?: 'sent' | 'failed';
   suggestedActions?: ChatbotSuggestedAction[];
   followUp?: { question: string; topicId: string };
+  imagePreviewUrl?: string;
 }
 
 interface AssistantScreenProps {
@@ -90,10 +94,10 @@ const LANG_STORAGE_KEY = 'acc_assistant_lang_v2';
 const AUTOSPEAK_STORAGE_KEY = 'acc_assistant_autospeak_v1';
 
 const WELCOME_SUGGESTIONS: Array<{ label: string; query: string }> = [
-  { label: 'Notes और PDF कैसे इस्तेमाल करें?', query: 'Notes और PDF कैसे इस्तेमाल करें?' },
-  { label: 'Offline Mode और Self Notes बताइए', query: 'Offline Mode और Self Notes कैसे काम करता है?' },
+  { label: 'Notes पेज खोल दो', query: 'Notes पेज खोल दो' },
+  { label: 'Class 12 English Ch 1 के Q&A बताओ', query: 'Prose Chapter 1 Indian Civilization and Culture question answer' },
   { label: 'Tenses आसानी से समझाइए', query: 'Tenses आसानी से समझाइए' },
-  { label: 'Class 12 English के Chapters बताइए', query: 'Class 12 English के Chapters की सूची बताइए' },
+  { label: 'Offline Mode और Self Notes बताइए', query: 'Offline Mode और Self Notes कैसे काम करता है?' },
 ];
 
 const MENU_TOPICS: Array<{
@@ -205,11 +209,16 @@ export function AssistantScreen({
   const [isListening, setIsListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [isScanningPhoto, setIsScanningPhoto] = useState(false);
+  const [scanProgress, setScanProgress] = useState(0);
+  const [scanPreviewUrl, setScanPreviewUrl] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const autoNavTimerRef = useRef<number | null>(null);
   const micBaseTextRef = useRef<string>('');
   const isSendingRef = useRef<boolean>(false);
   const lastSubmitGuardRef = useRef<DuplicateSubmitGuardState | null>(null);
@@ -271,7 +280,7 @@ export function AssistantScreen({
       createdAt: activeSessionCreatedAtRef.current,
       updatedAt: messages[messages.length - 1]?.createdAt || new Date().toISOString(),
       responseLang,
-      messages,
+      messages: messages.map(({ imagePreviewUrl: _img, ...rest }) => rest),
       context: {
         responseLanguage: responseLang,
         lastTopicId: contextRef.current.lastTopicId,
@@ -296,6 +305,9 @@ export function AssistantScreen({
       endActiveAssistantSession();
       if (noticeTimerRef.current) {
         window.clearTimeout(noticeTimerRef.current);
+      }
+      if (autoNavTimerRef.current) {
+        window.clearTimeout(autoNavTimerRef.current);
       }
     };
   }, []);
@@ -529,7 +541,7 @@ export function AssistantScreen({
   }, []);
 
   const sendMessage = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, options?: { imagePreviewUrl?: string }) => {
       const query = rawText.trim();
       const nowMs = Date.now();
       if (!query || isSendingRef.current || isGenerating) return;
@@ -540,6 +552,11 @@ export function AssistantScreen({
 
       isSendingRef.current = true;
       lastSubmitGuardRef.current = { textNorm: normalizeSubmitText(query), atMs: nowMs };
+
+      if (autoNavTimerRef.current) {
+        window.clearTimeout(autoNavTimerRef.current);
+        autoNavTimerRef.current = null;
+      }
 
       abortSpeechInput();
       setIsListening(false);
@@ -559,6 +576,7 @@ export function AssistantScreen({
         lang: responseLang,
         status: 'sent',
         createdAt: new Date().toISOString(),
+        imagePreviewUrl: options?.imagePreviewUrl,
       };
 
       const targetSessionId = activeSessionIdRef.current;
@@ -611,6 +629,17 @@ export function AssistantScreen({
         if (autoSpeak && isSpeechSupported()) {
           startSpeakingMessage(assistantMessage);
         }
+
+        if (result.autoNavigateAction) {
+          const targetAction = result.autoNavigateAction;
+          if (autoNavTimerRef.current) {
+            window.clearTimeout(autoNavTimerRef.current);
+          }
+          autoNavTimerRef.current = window.setTimeout(() => {
+            autoNavTimerRef.current = null;
+            handleActionClick(targetAction);
+          }, 1250);
+        }
       } catch (err) {
         if (targetSessionId !== activeSessionIdRef.current) return;
         const networkErr = isLikelyNetworkError(err);
@@ -644,6 +673,7 @@ export function AssistantScreen({
     [
       autoSpeak,
       clearComposerImmediately,
+      handleActionClick,
       isGenerating,
       messages,
       responseLang,
@@ -651,6 +681,82 @@ export function AssistantScreen({
       siteData,
       startSpeakingMessage,
     ],
+  );
+
+  const handlePhotoUploadChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || isScanningPhoto || isGenerating) return;
+      if (!file.type.startsWith('image/')) {
+        showNotice(
+          responseLang === 'en'
+            ? 'Please choose a photo (JPG, PNG, or WebP).'
+            : 'कृपया प्रश्न की कोई सही फ़ोटो (JPG, PNG) चुनें।',
+        );
+        return;
+      }
+
+      stopAssistantSpeech();
+      handleStopMic();
+      setSpeakingId(null);
+      showNotice('');
+
+      const objectUrl = URL.createObjectURL(file);
+      setScanPreviewUrl(objectUrl);
+      setScanProgress(8);
+      setIsScanningPhoto(true);
+
+      let extracted = '';
+      try {
+        try {
+          const res = await runOfflineOcr(file, {
+            lang: 'eng+hin',
+            enhanceContrast: true,
+            onProgress: (info) => setScanProgress(info.progress),
+          });
+          extracted = res.cleanedText.trim();
+        } catch {
+          const resFallback = await runOfflineOcr(file, {
+            lang: 'eng',
+            enhanceContrast: true,
+            onProgress: (info) => setScanProgress(info.progress),
+          });
+          extracted = resFallback.cleanedText.trim();
+        }
+
+        if (!extracted || extracted.length < 3) {
+          showNotice(
+            responseLang === 'en'
+              ? 'Could not read clear text from this photo. Try a sharper photo or type the question.'
+              : 'फ़ोटो में प्रश्न साफ़ नहीं पढ़ा जा सका। कृपया साफ़ रोशनी में नज़दीक से फोटो लें या लिखकर पूछें।',
+            5500,
+          );
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+
+        // Send extracted question directly with the photo thumbnail attached to the message
+        const previewKeep = objectUrl;
+        setScanPreviewUrl(null);
+        setIsScanningPhoto(false);
+        await sendMessage(extracted, { imagePreviewUrl: previewKeep });
+        return;
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        showNotice(
+          responseLang === 'en'
+            ? 'Could not scan the photo right now. Please try again or type your question.'
+            : 'अभी फ़ोटो स्कैन नहीं हो पाई। कृपया दोबारा प्रयास करें या लिखकर पूछें।',
+          5000,
+        );
+      } finally {
+        setIsScanningPhoto(false);
+        setScanProgress(0);
+        setScanPreviewUrl(null);
+      }
+    },
+    [handleStopMic, isGenerating, isScanningPhoto, responseLang, sendMessage, showNotice],
   );
 
   const handleRetryMessage = useCallback(
@@ -752,7 +858,7 @@ export function AssistantScreen({
         createdAt: activeSessionCreatedAtRef.current,
         updatedAt: messages[messages.length - 1]?.createdAt || new Date().toISOString(),
         responseLang,
-        messages,
+        messages: messages.map(({ imagePreviewUrl: _img, ...rest }) => rest),
         context: {
           responseLanguage: responseLang,
           lastTopicId: contextRef.current.lastTopicId,
@@ -1236,8 +1342,15 @@ export function AssistantScreen({
                 if (msg.role === 'user') {
                   return (
                     <div key={msg.id} className="flex flex-col items-end gap-1">
-                      <div className="max-w-[85%] sm:max-w-[75%] px-4 py-2.5 rounded-3xl rounded-br-lg bg-[var(--acc-secondary)] text-[var(--acc-text)] text-[15px] leading-relaxed whitespace-pre-wrap break-words border border-[var(--acc-border)]/70">
-                        {msg.text}
+                      <div className="max-w-[85%] sm:max-w-[75%] px-4 py-2.5 rounded-3xl rounded-br-lg bg-[var(--acc-secondary)] text-[var(--acc-text)] text-[15px] leading-relaxed whitespace-pre-wrap break-words border border-[var(--acc-border)]/70 space-y-2">
+                        {msg.imagePreviewUrl && (
+                          <img
+                            src={msg.imagePreviewUrl}
+                            alt={isHindi ? 'अपलोड किया गया प्रश्न' : 'Uploaded question photo'}
+                            className="max-h-40 rounded-xl border border-[var(--acc-border)]/60 object-contain"
+                          />
+                        )}
+                        <span className="block">{msg.text}</span>
                       </div>
                       {msg.status === 'failed' && (
                         <button
@@ -1388,17 +1501,73 @@ export function AssistantScreen({
               </span>
             </p>
           )}
+          {isScanningPhoto && (
+            <div
+              role="status"
+              className="flex items-center gap-3 px-3.5 py-2 rounded-2xl bg-[var(--acc-card)] border border-sky-400/35 w-fit mx-auto shadow-md"
+            >
+              {scanPreviewUrl && (
+                <img
+                  src={scanPreviewUrl}
+                  alt={isHindi ? 'स्कैन हो रही फ़ोटो' : 'Scanning photo'}
+                  className="w-10 h-10 rounded-lg object-cover border border-[var(--acc-border)] shrink-0"
+                />
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-sky-200 flex items-center gap-1.5">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>
+                    {isHindi
+                      ? `फ़ोटो से प्रश्न पढ़ा जा रहा है… ${scanProgress}%`
+                      : `Reading question from photo… ${scanProgress}%`}
+                  </span>
+                </p>
+                <div className="mt-1 h-1 w-36 rounded-full bg-[var(--acc-secondary)] overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-sky-400 to-indigo-400 transition-all duration-200"
+                    style={{ width: `${Math.max(8, scanProgress)}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void sendMessage(inputQuery);
             }}
-            className={`flex items-end gap-1.5 rounded-[26px] bg-[var(--acc-card)] border pl-4 pr-2 py-1.5 shadow-lg transition-all ${
+            className={`flex items-end gap-1 rounded-[26px] bg-[var(--acc-card)] border pl-2 pr-2 py-1.5 shadow-lg transition-all ${
               isListening
                 ? 'border-sky-400/70 ring-2 ring-sky-500/20'
                 : 'border-[var(--acc-border)] focus-within:border-indigo-400/60 focus-within:ring-2 focus-within:ring-indigo-500/15'
             }`}
           >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => void handlePhotoUploadChange(e)}
+              className="hidden"
+              aria-hidden="true"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isGenerating || isScanningPhoto}
+              aria-label={isHindi ? 'प्रश्न की फ़ोटो अपलोड करें' : 'Upload question photo'}
+              title={
+                isHindi
+                  ? 'प्रश्न की फ़ोटो से उत्तर पाएँ (मुफ़्त ऑफ़लाइन OCR)'
+                  : 'Scan question from photo (free offline OCR)'
+              }
+              className="w-10 h-10 mb-0.5 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all active:scale-95 text-[var(--acc-muted)] hover:text-sky-300 hover:bg-[var(--acc-secondary)]/80 disabled:opacity-35"
+            >
+              {isScanningPhoto ? (
+                <Loader2 className="w-[18px] h-[18px] animate-spin text-sky-300" />
+              ) : (
+                <ImagePlus className="w-[18px] h-[18px]" />
+              )}
+            </button>
             <textarea
               ref={textareaRef}
               rows={1}

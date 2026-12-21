@@ -12,6 +12,25 @@ export interface AppUpdateEntry {
 
 export const APP_UPDATE_HISTORY: AppUpdateEntry[] = [
   {
+    updateNumber: 14,
+    version: '2.8.0',
+    date: '2026-12-21',
+    titleHi: 'अपडेट #14 — साफ़ Advice Coaching Classes ब्रांड, तेज़ व बुलंद AI आवाज़, संपूर्ण Class 12 English Q&A और फोटो सवाल अपलोड',
+    titleEn: 'Update #14 — Clean Advice Coaching Classes Branding, Louder Expressive Voice, Full Class 12 English Q&A & Photo Question Upload',
+    changesHi: [
+      'सर्च, मेटाडेटा और पूरी वेबसाइट में अब केवल "Advice Coaching Classes" नाम रखा गया है।',
+      'AI की आवाज़ को और तेज़, बुलंद (Gain + Limiter के साथ स्पष्ट वॉल्यूम) और भावपूर्ण पॉज़ व ठहराव वाली female voice में उन्नत किया गया।',
+      'Class 6 से 12 और विशेष रूप से Class 12 English (Rainbow Part II के सभी 11 Prose और 10 Poetry chapters) के मुख्य प्रश्न-उत्तर जोड़े गए।',
+      'AI Assistant में मुफ़्त ऑफ़लाइन फोटो अपलोड (OCR) जोड़ा गया ताकि प्रश्न की फोटो से सीधे उत्तर पाया जा सके।',
+    ],
+    changesEn: [
+      'Unified branding and Google SEO metadata exclusively under "Advice Coaching Classes".',
+      'Upgraded AI female voice with louder volume boost, slightly faster natural pace, and expressive emotional pauses.',
+      'Expanded Class 6–12 and complete Class 12 English (Rainbow Part II: 11 Prose & 10 Poetry) chapter Q&A bank.',
+      'Added free offline photo question upload (OCR) inside the Personal AI Assistant.',
+    ],
+  },
+  {
     updateNumber: 13,
     version: '2.7.0',
     date: '2026-12-21',
@@ -103,7 +122,7 @@ export const DEFAULT_APP_SEO_CONFIG: AppSeoConfig = {
   metaDescription:
     'Advice Coaching Classes by Surendra Sir in Ramauli, Darbhanga, Bihar. Concept-driven coaching for Class 6 to Class 12, Class 12 English notes, video classes, and offline study PDFs.',
   keywords:
-    'Advice Coaching Classes, Advice Mission Point, Surendra Sir, Hariom Kumar, Hariom Kumar developer, Hariom Kumar 11th commerce 387 marks, Coaching in Ramauli Darbhanga, Surendra Sir coaching, Class 6 to 12 coaching Bihar',
+    'Advice Coaching Classes, Surendra Sir, Hariom Kumar, Hariom Kumar developer, Hariom Kumar 11th commerce 387 marks, Coaching in Ramauli Darbhanga, Surendra Sir coaching, Class 6 to 12 coaching Bihar, Class 12 English notes Bihar Board',
   canonicalUrl: 'https://advice-mission-point.vercel.app/',
   faviconUrl: '/favicon-512x512.png',
   ogTitle: 'Advice Coaching Classes — Surendra Sir | Ramauli, Darbhanga',

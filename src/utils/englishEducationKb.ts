@@ -1,4 +1,5 @@
 import type { AssistantLang } from './assistantVoice';
+import { matchClass12AndEnglishQa } from './class12EnglishQa';
 
 export interface EnglishMatchResult {
   topicId: string;
@@ -442,6 +443,12 @@ export function matchEnglishEducationQuery(
       topicId: 'c12_syllabus_list',
       text: 'जी, Class 12 English (Rainbow Part II) के मुख्य Chapters इस प्रकार हैं:\n\nProse (गद्य — 11):\n1. Indian Civilization and Culture — Mahatma Gandhi\n2. Bharat Is My Home — Dr. Zakir Husain\n3. A Pinch of Snuff — Manohar Malgonkar\n4. I Have a Dream — Martin Luther King, Jr.\n5. Ideas That Have Helped Mankind — Bertrand Russell\n6. The Artist — Shiga Naoya\n7. A Child Is Born — Germaine Greer\n8. How Free Is the Press — Dorothy L. Sayers\n9. The Earth — H. E. Bates\n10. India Through a Traveller’s Eyes — Pearl S. Buck\n11. A Marriage Proposal — Anton Chekhov\n\nPoetry (पद्य — 10):\n1. Sweetest Love I Do Not Goe — John Donne\n2. Song of Myself — Walt Whitman\n3. Now the Leaves Are Falling Fast — W. H. Auden\n4. To Autumn — John Keats\n5. An Epitaph — Walter de la Mare\n6. The Soldier — Rupert Brooke\n7. Macavity: The Mystery Cat — T. S. Eliot\n8. Fire-Hymn — Keki N. Daruwalla\n9. Snake — D. H. Lawrence\n10. My Grandmother’s House — Kamala Das\n\nआप किसी भी chapter या poem का नाम लिखकर उसका सारांश और महत्वपूर्ण बिंदु पूछ सकते हैं!',
     };
+  }
+
+  // 1.5 Specific Class 12 chapter Q&A (subjective, objective, character sketches) & Class 6–12 practice banks
+  const qaHit = matchClass12AndEnglishQa(rawQuery, norm, lang);
+  if (qaHit) {
+    return qaHit;
   }
 
   // 2. Specific Class 12 chapter / poem lookup

@@ -460,7 +460,7 @@ export function AboutScreen({ siteData, onBack }: AboutScreenProps) {
                   <span>हरिओम कुमार कौन है और सुरेंद्र सर का कौन है?</span>
                 </h2>
                 <p className="text-xs sm:text-sm text-[var(--acc-muted)] leading-relaxed pl-7">
-                  हरिओम कुमार (Hariom Kumar) Advice Coaching Classes (Advice Mission Point) की वेबसाइट के आधिकारिक निर्माता और डेवलपर हैं। सुरेंद्र सर के साथ उनका संबंध गुरु और शिष्य का है—वे सुरेंद्र सर के सबसे पहले छात्र (first student) हैं।
+                  हरिओम कुमार (Hariom Kumar) Advice Coaching Classes की वेबसाइट के आधिकारिक निर्माता और डेवलपर हैं। सुरेंद्र सर के साथ उनका संबंध गुरु और शिष्य का है—वे सुरेंद्र सर के सबसे पहले छात्र (first student) हैं।
                 </p>
               </div>
 
@@ -631,7 +631,7 @@ export function AboutScreen({ siteData, onBack }: AboutScreenProps) {
           Website Developed by <span className="text-[#38BDF8] font-bold">Hariom Kumar</span> (First Student of Surendra Sir · Class 11th Commerce, BSEB · 387 Marks in Matric)
         </p>
         <p className="text-[11px] text-slate-500">
-          Ramauli, Darbhanga, Bihar · Official Platform: advice-mission-point.vercel.app
+          Ramauli, Darbhanga, Bihar · Official Advice Coaching Classes Platform
         </p>
       </footer>
     </div>

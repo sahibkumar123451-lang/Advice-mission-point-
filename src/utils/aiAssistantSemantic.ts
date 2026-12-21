@@ -9,6 +9,7 @@ import {
   getPoliteScopeReply,
   hasUnsupportedFacilityQuery,
   isAffirmativeFollowUp,
+  matchDirectNavigationIntent,
   matchGreetingOrConversation,
   matchWebsiteFeature,
   normalizeQueryText,
@@ -132,6 +133,20 @@ export async function processAssistantQuery(
       responseLanguage: activeLang,
       kind: 'out_of_domain',
       suggestedActions: [{ label: activeLang === 'en' ? 'Open Contact' : 'संपर्क खोलें', action: 'nav_contact' }],
+    };
+  }
+
+  // 4.5 Direct smart navigation command ("Notes khol do", "Self Notes pe le jao", "Settings open")
+  const navIntent = matchDirectNavigationIntent(effectiveQuery, queryNorm, activeLang);
+  if (navIntent) {
+    return {
+      text: navIntent.text,
+      responseLanguage: activeLang,
+      topicId: navIntent.topicId,
+      kind: 'exact_kb',
+      suggestedActions: navIntent.suggestedActions,
+      autoNavigateAction:
+        navIntent.autoNavigateAction === 'open_maps' ? undefined : navIntent.autoNavigateAction,
     };
   }
 

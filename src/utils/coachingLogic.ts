@@ -626,11 +626,6 @@ export function mergeSiteDataPreserveExisting(
 export function replaceLegacyCoachingBrand(value: string): string {
   if (!value) return value;
   return value
-    .replace(/advice\s+mission\s+point/gi, 'Advice Coaching Classes')
-    .replace(/advice\s+mission\s+learning\s+hub/gi, 'Advice Coaching Classes Learning Hub')
-    .replace(/advice\s+mission/gi, 'Advice Coaching Classes')
-    .replace(/एडवाइस\s*मिशन\s*पॉइंट/g, 'एडवाइस कोचिंग क्लासेस')
-    .replace(/एडवाइस\s*मिशन/g, 'एडवाइस कोचिंग क्लासेस')
     .replace(/class\s+1\s+to\s+class\s+12/gi, 'Class 6 to Class 12')
     .replace(/class\s+1\s+to\s+12/gi, 'Class 6 to 12')
     .replace(/कक्षा\s*1\s*से\s*12वीं/g, 'कक्षा 6 से 12वीं')

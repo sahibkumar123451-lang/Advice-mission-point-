@@ -748,27 +748,20 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
     titleHi: 'एडवाइस कोचिंग क्लासेस का परिचय',
     titleEn: 'About Advice Coaching Classes',
     keywords: [
-      'advice', 'coaching', 'classes', 'mission point', 'advice mission point',
+      'advice', 'coaching', 'classes',
       'coaching kya hai', 'coaching ke bare', 'institute', 'sanstha',
       'संस्था', 'कोचिंग', 'परिचय', 'एडवाइस', 'kiski coaching', 'kisne shuru', 'about coaching',
     ],
     semanticSummary:
       'Advice Coaching Classes is a coaching institute in Ramauli, Darbhanga, Bihar led by Surendra Sir for students of Class 6 to Class 12 with English as the primary subject.',
-    buildAnswer: (lang, queryNorm, siteData) => {
+    buildAnswer: (lang, _queryNorm, siteData) => {
       const addr = getVerifiedAddress(siteData);
       const addrHi = toPureHindiAddress(addr);
       const teacherName = siteData?.teacher?.name?.trim() || 'Surendra Sir';
       const classes = siteData?.coaching?.classesRangeText?.trim() || 'Class 6 to Class 12';
       const tagline = siteData?.coaching?.tagline?.trim() || 'TO STRUGGLE, TAKE SUCCESS.';
-      const askingAlias = queryNorm.includes('mission point') || queryNorm.includes('पुराना नाम');
 
       if (lang === 'en') {
-        if (askingAlias) {
-          return {
-            text: `Yes, Advice Mission Point is the earlier name of Advice Coaching Classes. Both refer to the same coaching institute in ${addr}, run by ${teacherName}.`,
-            suggestedActions: [{ label: 'Open About', action: 'nav_about' }],
-          };
-        }
         return {
           text: `Advice Coaching Classes is a coaching institute in ${addr}, Bihar, run by ${teacherName}. It teaches students from ${classes}, with English as the primary subject. Motto: "${tagline}".`,
           suggestedActions: [{ label: 'Open About', action: 'nav_about' }],
@@ -776,13 +769,6 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
             question: 'Would you like to know more about Surendra Sir?',
             topicId: 'teacher_surendra_sir',
           },
-        };
-      }
-
-      if (askingAlias) {
-        return {
-          text: `जी हाँ, Advice Mission Point इस कोचिंग का पुराना नाम है। अब इसे Advice Coaching Classes के नाम से जाना जाता है। यह ${addrHi}, बिहार में स्थित है और इसे सुरेंद्र सर चलाते हैं।`,
-          suggestedActions: [{ label: 'हमारे बारे में देखें', action: 'nav_about' }],
         };
       }
 
@@ -1292,8 +1278,14 @@ export function searchKnowledgeBaseFast(
         score += 18;
       }
     }
+    if (item.id === 'coaching_identity') {
+      if (/(advice coaching|एडवाइस कोचिंग|coaching kya hai|about coaching|coaching ke bare)/.test(norm)) {
+        score += 20;
+      }
+    }
     if (item.id === 'classes_and_curriculum') {
-      if (/(class|classes|kaksha|subject|subjects|vishay|6 to 12|6 se 12|10th|11th|12th|कक्षा|विषय)/.test(norm)) {
+      const withoutBrand = norm.replace(/advice\s+coaching\s+classes|एडवाइस\s+कोचिंग\s+क्लासेस/g, ' ');
+      if (/(class|classes|kaksha|subject|subjects|vishay|6 to 12|6 se 12|10th|11th|12th|कक्षा|विषय)/.test(withoutBrand)) {
         score += 14;
       }
     }
@@ -1356,5 +1348,131 @@ export interface ProcessedQueryResult {
     | 'clarification'
     | 'unknown';
   suggestedActions: ChatbotSuggestedAction[];
+  autoNavigateAction?: ChatbotActionType;
   followUp?: { question: string; topicId: string };
 }
+
+/**
+ * Understand natural Hindi, Hinglish, and English commands asking to jump directly
+ * to a real page/feature in Advice Coaching Classes (never fires on "how to" questions).
+ */
+export function matchDirectNavigationIntent(
+  rawQuery: string,
+  queryNorm: string,
+  lang: AssistantLang,
+): {
+  topicId: string;
+  text: string;
+  suggestedActions: ChatbotSuggestedAction[];
+  autoNavigateAction: ChatbotActionType;
+} | null {
+  const combined = `${rawQuery.toLowerCase()} ${queryNorm}`;
+
+  // Skip informational "how to / kya hai / kaise" queries so we explain instead of jumping away
+  if (/(kaise|kese|kya\s+hai|kya\s+hota|how\s+to|how\s+do|what\s+is|समझा|बताओ|कैसे\s*इस्तेमाल|कैसे\s*बना)/.test(combined)) {
+    return null;
+  }
+
+  const hasGoVerb =
+    /(khol\s*do|kholo|khol\s*de|khol\s*dijiye|kholna|le\s*chalo|le\s*jao|dikhao|chalo|open\s+|go\s+to|take\s+me\s+to|navigate\s+to|show\s+me|खोल\s*दो|खोलो|खोलिए|ले\s*चलो|ले\s*जाओ|दिखाओ|जाना\s*है)/i.test(
+      combined,
+    );
+  if (!hasGoVerb) return null;
+
+  const targets: Array<{
+    topicId: string;
+    match: RegExp;
+    action: ChatbotActionType;
+    hi: string;
+    en: string;
+    btnHi: string;
+    btnEn: string;
+  }> = [
+    {
+      topicId: 'nav_direct_self_notes',
+      match: /(self\s*notes?|my\s*notes?|meri\s*copy|apni\s*copy|personal\s*notes?|माई\s*नोट्स|मेरी\s*कॉपी|सेल्फ\s*नोट्स)/i,
+      action: 'nav_self_notes',
+      hi: 'जी बिल्कुल! मैं आपको अभी आपकी डिजिटल कॉपी (**My Notes / Self Notes**) पर ले जा रही हूँ।',
+      en: 'Sure! Taking you straight to your digital notebook (**My Notes / Self Notes**).',
+      btnHi: 'My Notes खोलें',
+      btnEn: 'Open My Notes',
+    },
+    {
+      topicId: 'nav_direct_notes',
+      match: /(\bnotes?\b|\bpdfs?\b|study\s*material|padhai\s*material|video\s*class|नोट्स|पीडीएफ)/i,
+      action: 'nav_notes',
+      hi: 'जी बिल्कुल! मैं आपको अभी **Notes और PDF** पेज पर ले जा रही हूँ, वहाँ आपको Class 12 English के नोट्स, PDF और वीडियो मिल जाएँगे।',
+      en: 'Sure! Opening the **Notes & PDFs** section for you right now.',
+      btnHi: 'Notes खोलें',
+      btnEn: 'Open Notes',
+    },
+    {
+      topicId: 'nav_direct_settings',
+      match: /(settings?|theme|dark\s*mode|light\s*mode|offline\s*mode|notification|सेटिंग्स|थीम|ऑफलाइन)/i,
+      action: 'nav_settings',
+      hi: 'जी, मैं आपको अभी **Settings** पेज पर ले जा रही हूँ। वहाँ से आप थीम, भाषा, नोटिफिकेशन और ऑफ़लाइन मोड सेट कर सकते हैं।',
+      en: 'Sure! Taking you to **Settings** where you can change theme, language, notifications, and offline options.',
+      btnHi: 'Settings खोलें',
+      btnEn: 'Open Settings',
+    },
+    {
+      topicId: 'nav_direct_contact',
+      match: /(contact|phone|number|enquiry|feedback|rating|review|सुझाव|रेटिंग|संपर्क|नंबर)/i,
+      action: 'nav_contact',
+      hi: 'जी बिल्कुल! मैं आपको **Contact** पेज पर ले जा रही हूँ। वहाँ से आप सीधे संपर्क, पूछताछ या रेटिंग-सुझाव भेज सकते हैं।',
+      en: 'Sure! Opening the **Contact** page where you can reach Surendra Sir or submit feedback/ratings.',
+      btnHi: 'Contact खोलें',
+      btnEn: 'Open Contact',
+    },
+    {
+      topicId: 'nav_direct_about',
+      match: /(about|surendra\s*sir|hariom|developer|teacher\s*profile|हमारे\s*बारे|अबाउट|परिचय)/i,
+      action: 'nav_about',
+      hi: 'जी, मैं आपको **About** पेज पर ले जा रही हूँ—वहाँ Advice Coaching Classes, सुरेंद्र सर और वेबसाइट डेवलपर हरिओम कुमार की पूरी जानकारी है।',
+      en: 'Sure! Opening the **About** page with full details about Advice Coaching Classes, Surendra Sir, and developer Hariom Kumar.',
+      btnHi: 'About खोलें',
+      btnEn: 'Open About',
+    },
+    {
+      topicId: 'nav_direct_home',
+      match: /(\bhome\b|main\s*page|start\s*page|updates?|gallery|photo|होम|मुख्य\s*पेज|अपडेट|गैलरी)/i,
+      action: 'nav_home',
+      hi: 'जी बिल्कुल! मैं आपको **Home** पेज पर ले जा रही हूँ। वहाँ आपको ताज़ा अपडेट, मुख्य झलकियाँ और सभी सेक्शन तुरंत मिल जाएँगे।',
+      en: 'Sure! Taking you back to the **Home** page right now.',
+      btnHi: 'Home खोलें',
+      btnEn: 'Open Home',
+    },
+    {
+      topicId: 'nav_direct_profile',
+      match: /(profile|student\s*profile|account|login|नाम\s*बदल|प्रोफाइल|लॉगिन)/i,
+      action: 'open_profile',
+      hi: 'जी, मैं आपके लिए **Student Profile** विंडो खोल रही हूँ—वहाँ से आप अपना नाम और कक्षा अपडेट कर सकते हैं।',
+      en: 'Sure! Opening your **Student Profile** panel right now.',
+      btnHi: 'Profile खोलें',
+      btnEn: 'Open Profile',
+    },
+    {
+      topicId: 'nav_direct_maps',
+      match: /(google\s*map|location|map|rasta|address|पता|नक्शा|लोकेशन|मैप)/i,
+      action: 'open_maps',
+      hi: 'जी, नीचे बटन दबाते ही Ramauli, Darbhanga का **Google Maps** रास्ता खुल जाएगा।',
+      en: 'Tap the button below to open Ramauli, Darbhanga on **Google Maps**.',
+      btnHi: 'Google Maps खोलें',
+      btnEn: 'Open Google Maps',
+    },
+  ];
+
+  for (const t of targets) {
+    if (t.match.test(combined)) {
+      return {
+        topicId: t.topicId,
+        text: lang === 'en' ? t.en : t.hi,
+        suggestedActions: [{ label: lang === 'en' ? t.btnEn : t.btnHi, action: t.action }],
+        autoNavigateAction: t.action,
+      };
+    }
+  }
+
+  return null;
+}
+
