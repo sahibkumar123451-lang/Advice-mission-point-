@@ -769,12 +769,6 @@ export default function App() {
                 }}
                 onBack={navigateBack}
                 onOpenProfileModal={() => setIsProfileModalOpen(true)}
-                isAdminUnlocked={isAdminUnlocked}
-                adminProofHash={adminProofHash}
-                onAdminSessionChange={(unlocked, proofHash) => {
-                  setIsAdminUnlocked(unlocked);
-                  setAdminProofHash(unlocked ? proofHash || null : null);
-                }}
               />
             )}
           </AppShell>

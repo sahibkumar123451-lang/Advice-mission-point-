@@ -1,12 +1,6 @@
 import type { SiteData } from '../types/coaching';
 import type { AssistantLang } from './assistantVoice';
-import type { LearnedFact } from './assistantMemory';
-import {
-  formatOfficeHoursHi,
-  matchExpandedGkAndMath,
-  matchRichConversation,
-  pickVariant,
-} from './chatbotExtras';
+import { CURRENT_APP_UPDATE } from './seedData';
 
 export type ChatbotActionType =
   | 'nav_home'
@@ -30,8 +24,6 @@ export interface AssistantContext {
   lastTopicId?: string;
   lastFollowUpTopicId?: string;
   lastFollowUpQuestion?: string;
-  pendingFactToSave?: string;
-  learnedFacts?: LearnedFact[];
   recentTurns?: Array<{ role: 'user' | 'assistant'; text: string }>;
 }
 
@@ -64,23 +56,98 @@ export interface KnowledgeItem {
   };
 }
 
+let variantCounter = 0;
+export function pickVariant(seed: string, variants: string[]): string {
+  if (variants.length === 0) return '';
+  if (variants.length === 1) return variants[0];
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  const idx = (hash + variantCounter) % variants.length;
+  variantCounter = (variantCounter + 1) % 97;
+  return variants[idx];
+}
+
+/**
+ * Convert English office hours like "Mon–Sat: 5:30 AM – 9:00 PM" into clean pure Hindi.
+ */
+export function formatOfficeHoursHi(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return '';
+
+  const dayMap: Array<[RegExp, string]> = [
+    [/\bMon(?:day)?\b/gi, 'सोमवार'],
+    [/\bTue(?:sday)?\b/gi, 'मंगलवार'],
+    [/\bWed(?:nesday)?\b/gi, 'बुधवार'],
+    [/\bThu(?:rsday)?\b/gi, 'गुरुवार'],
+    [/\bFri(?:day)?\b/gi, 'शुक्रवार'],
+    [/\bSat(?:urday)?\b/gi, 'शनिवार'],
+    [/\bSun(?:day)?\b/gi, 'रविवार'],
+  ];
+
+  let out = clean;
+  for (const [pat, hi] of dayMap) {
+    out = out.replace(pat, hi);
+  }
+
+  out = out.replace(/(\d{1,2}(?::\d{2})?)\s*(AM|PM)/gi, (_m, time: string, mer: string) => {
+    const hour = Number(time.split(':')[0]);
+    const isPm = mer.toUpperCase() === 'PM';
+    let part = 'सुबह';
+    if (isPm) {
+      if (hour === 12 || hour < 4) part = 'दोपहर';
+      else if (hour < 7) part = 'शाम';
+      else part = 'रात';
+    } else if (hour === 12 || hour < 4) {
+      part = 'रात';
+    }
+    return `${part} ${time}`;
+  });
+
+  out = out
+    .replace(/\s*[—–-]+\s*/g, ' से ')
+    .replace(/\s*·\s*/g, ' ')
+    .replace(/([^\d])\s*:\s*/g, '$1: ')
+    .replace(/\s+/g, ' ')
+    .replace(/^से\s+|\s+से$/g, '')
+    .trim();
+
+  if (!/बजे|तक/.test(out) && /\d/.test(out)) {
+    out = `${out} बजे तक`;
+  }
+  return out;
+}
+
 export const OUT_OF_DOMAIN_RESPONSE_HI =
-  'जी, माफ़ कीजिएगा, मुझे अभी इस विषय की पक्की जानकारी नहीं है। कोचिंग से जुड़ी जानकारी के लिए आप सुरेंद्र सर से संपर्क कर सकते हैं।';
+  'जी सर, मैं Advice Coaching Classes की Personal AI Assistant हूँ। मेरा मुख्य काम आपको हमारी Coaching और वेबसाइट से जुड़ी जानकारी देना तथा English की पढ़ाई में सहायता करना है। अगर आपको Coaching से संबंधित कोई जानकारी चाहिए, तो आप बेझिझक मुझसे पूछ सकते हैं। मैं आपकी मदद करने की पूरी कोशिश करूँगी।';
 
 export const OUT_OF_DOMAIN_RESPONSE_EN =
-  'I am sorry, I do not have confirmed information about that topic right now. For coaching details, please check with Surendra Sir.';
+  'Hello! I am the Personal AI Assistant of Advice Coaching Classes. My role is to help you with our Coaching website features and Class 6–12 English studies. If you have any question about the coaching or English, please feel free to ask—I will be happy to help!';
 
-export const UNKNOWN_QUERY_RESPONSE_HI =
-  'माफ़ कीजिएगा, अभी मेरे पास इस सवाल की पक्की जानकारी नहीं है, और मैं गलत अंदाज़ा नहीं लगाऊँगा। मैं मुख्य रूप से Advice Coaching Classes, पढ़ाई और सामान्य ज्ञान के लिए बना हूँ—कोचिंग से जुड़ी जानकारी के लिए आप सुरेंद्र सर से संपर्क कर सकते हैं।';
-
-export const UNKNOWN_QUERY_RESPONSE_EN =
-  'I am sorry, I do not know the exact answer to that right now, and I prefer not to guess. I am mainly built for Advice Coaching Classes, studies, and verified general knowledge — for official coaching details, please check with Surendra Sir.';
+export const UNKNOWN_QUERY_RESPONSE_HI = OUT_OF_DOMAIN_RESPONSE_HI;
+export const UNKNOWN_QUERY_RESPONSE_EN = OUT_OF_DOMAIN_RESPONSE_EN;
 
 export const CLARIFICATION_RESPONSE_HI =
-  'लगता है आपका सवाल पूरा समझ नहीं आया। थोड़ा और साफ़ लिख दीजिए, मैं तुरंत मदद करूँगा।';
+  'जी, आपका सवाल थोड़ा अधूरा लगा। कृपया थोड़ा साफ़ लिख दीजिए—वेबसाइट की किसी सुविधा, Coaching की जानकारी, या English के किसी topic के बारे में पूछना चाहते हैं?';
 
 export const CLARIFICATION_RESPONSE_EN =
-  'I did not quite catch that. Could you share a little more detail so I can help properly?';
+  'I did not quite catch that. Could you share a little more detail about the coaching, website feature, or English topic you need help with?';
+
+export function getPoliteScopeReply(seed: string, lang: AssistantLang): string {
+  if (lang === 'en') {
+    return pickVariant(seed, [
+      OUT_OF_DOMAIN_RESPONSE_EN,
+      'Sorry, I do not have information on that topic, and I never want to guess. I am dedicated to helping with Advice Coaching Classes, website features, and Class 6–12 English studies—feel free to ask anything from those areas!',
+      'Thank you for asking! I only assist with Advice Coaching Classes website guidance and English education (Grammar, Translation, Vocabulary, and Class 12 chapters). Let me know how I can help with either of those.',
+    ]);
+  }
+  return pickVariant(seed, [
+    OUT_OF_DOMAIN_RESPONSE_HI,
+    'माफ़ कीजिएगा सर, मुझे इस विषय की पक्की जानकारी नहीं है और मैं गलत अंदाज़ा नहीं लगाना चाहती। मैं खास तौर पर Advice Coaching Classes की वेबसाइट और Class 6 से 12 की English पढ़ाई में सहायता के लिए बनी हूँ। इन दोनों से जुड़ा कोई भी सवाल हो तो बेझिझक पूछिए, धन्यवाद!',
+    'जी, मैं केवल Advice Coaching Classes, इस वेबसाइट के सभी फीचर्स और English Grammar व Class 12 English से जुड़े सवालों में आपकी मदद कर सकती हूँ। अगर आपको इनमें से किसी भी विषय पर मार्गदर्शन चाहिए, तो कृपया पूछ लीजिए।',
+  ]);
+}
 
 /**
  * Normalize text for robust Hindi, English, Hinglish, extra-letter and typo-tolerant matching.
@@ -108,23 +175,12 @@ export function normalizeQueryText(input: string): string {
     .replace(/\bktne\b/g, 'kitne')
     .replace(/\bktni\b/g, 'kitni')
     .replace(/\bkyu\b|\bkahe\b|\bkye\b/g, 'kyon')
-    .replace(/\bka\s+hot\s*ba\b|\bkaisen\s+ba\b|\bka\s+ba\b/g, 'kya hai')
-    .replace(/\bkaise\s+hola\b/g, 'kaise hota hai')
-    .replace(/\bhot\s*ba\b|\bhola\b|\bbanela\b|\bhavela\b/g, 'hota hai')
-    .replace(/\bkaam\s+karela\b|\bkam\s+karela\b/g, 'kaam karta hai')
-    .replace(/\bkhulela\b/g, 'khulta hai')
     .replace(/\bkrta\b/g, 'karta')
     .replace(/\bkrti\b/g, 'karti')
     .replace(/\bkrte\b/g, 'karte')
     .replace(/\b(kaun|kya|kitna|kitne|kitni|kaha|kahan|kab|kyon)\s+h\b/g, '$1 hai')
     .replace(/\bh$/g, 'hai')
     .replace(/\bweb\s*site\b/g, 'website')
-    .replace(/\bclr\b/g, 'colour')
-    .replace(/\bflwr\b/g, 'flower')
-    .replace(/\bpradhan\s*mantri\b/g, 'pradhanmantri')
-    .replace(/\bmukhya\s*mantri\b/g, 'mukhyamantri')
-    .replace(/\brashtra\s*pati\b/g, 'rashtrapati')
-    .replace(/\braj\s*dhani\b|\brajdani\b/g, 'rajdhani')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -183,20 +239,25 @@ export function detectLanguageRequest(rawQuery: string): LanguageCommandResult {
   const q = rawQuery.trim();
   const norm = q.toLowerCase();
 
+  // Do NOT treat "english me kaise kahe / translate" as a language-switch command
+  if (/(kaise\s+kahe|kaise\s+likhe|translate|translation|अनुवाद|इंग्लिश\s*में\s*कैसे|अंग्रेजी\s*में\s*कैसे|अंग्रेज़ी\s*में\s*कैसे|इंग्लिश\s*में\s*क्या)/i.test(q)) {
+    return { requested: null, isCommandOnly: false };
+  }
+
   const englishRequestPatterns = [
     /\b(reply|answer|respond|speak|explain|tell|write|talk|chat)\s+(?:to\s+me\s+)?(?:in|with)\s+(?:simple\s+)?english\b/i,
     /\b(?:only\s+|just\s+|switch\s+to\s+|change\s+(?:language\s+)?to\s+|use\s+)english\b/i,
-    /\benglish\s+(?:me|mein|m|main)\s*(?:batao|bataiye|bolo|jawab|reply|samjhao|likho)?\b/i,
+    /\benglish\s+(?:me|mein|m|main)\s*(?:batao|bataiye|bolo|jawab|reply|samjhao|likho)\b/i,
     /\bin\s+english\b(?:\s+please)?\s*[.?!]*$/i,
-    /इंग्लिश\s*में|अंग्रेजी\s*में|अंग्रेज़ी\s*में/i,
+    /(?:इंग्लिश|अंग्रेजी|अंग्रेज़ी)\s*में\s*(?:बताओ|बताइए|जवाब|बोलो|लिखो|समझाओ)/i,
   ];
 
   const hindiRequestPatterns = [
     /\b(reply|answer|respond|speak|explain|tell|write|talk|chat)\s+(?:to\s+me\s+)?(?:in|with)\s+(?:simple\s+)?hindi\b/i,
     /\b(?:only\s+|just\s+|switch\s+to\s+|change\s+(?:language\s+)?to\s+|use\s+)hindi\b/i,
-    /\bhindi\s+(?:me|mein|m|main)\s*(?:batao|bataiye|bolo|jawab|reply|samjhao|likho)?\b/i,
+    /\bhindi\s+(?:me|mein|m|main)\s*(?:batao|bataiye|bolo|jawab|reply|samjhao|likho)\b/i,
     /\bin\s+hindi\b(?:\s+please)?\s*[.?!]*$/i,
-    /हिंदी\s*में|हिन्दी\s*में/i,
+    /(?:हिंदी|हिन्दी)\s*में\s*(?:बताओ|बताइए|जवाब|बोलो|लिखो|समझाओ)/i,
   ];
 
   const otherLanguagePatterns: Array<[RegExp, string]> = [
@@ -260,8 +321,7 @@ export function isAffirmativeFollowUp(rawQuery: string): boolean {
 }
 
 /**
- * Warm, gentle, loving everyday conversation in pure Hindi (default) or English when requested.
- * Never guesses Good Night / शुभ रात्रि from the clock!
+ * Warm, polite teacher-like greetings & everyday acknowledgements.
  */
 export function matchGreetingOrConversation(
   rawQuery: string,
@@ -270,84 +330,6 @@ export function matchGreetingOrConversation(
   const norm = normalizeQueryText(rawQuery);
   const wordCount = norm.split(/\s+/).filter(Boolean).length;
 
-  // How is your day going / aaj ka din kaisa gaya
-  if (
-    /(aaj ka din kaisa|din kaisa gaya|din kaisa raha|din kaisa chal|how is your day|how was your day|आज का दिन कैसा|दिन कैसा गया|दिन कैसा रहा)/.test(
-      norm,
-    )
-  ) {
-    return lang === 'en'
-      ? 'My day is going well, thank you for asking! How has your day been?'
-      : 'मेरा दिन अच्छा जा रहा है, पूछने के लिए धन्यवाद। आप बताइए, आपका दिन कैसा रहा?';
-  }
-
-  // User replying their day went good / bad
-  if (
-    wordCount <= 8 &&
-    /(mera din acha|mera din accha|din acha gaya|din accha raha|accha gaya|acha gaya|bahut acha|badhiya hai|thik hai|sab badhiya|मेरा दिन अच्छा|बहुत अच्छा|बढ़िया है|सब ठीक है|ठीक हूँ)/.test(
-      norm,
-    )
-  ) {
-    return lang === 'en'
-      ? 'That makes me so happy to hear! Tell me, how can I help you today?'
-      : 'वाह, यह सुनकर मुझे बहुत खुशी हुई! ऐसे ही खुश रहिए और मन लगाकर आगे बढ़िए। बताइए, अब मैं आपकी क्या मदद करूँ?';
-  }
-
-  // Feeling sad / tired / stressed / not feeling like studying
-  if (
-    /(mood kharab|man nahi lag|padhai me man|udaas|sad|tired|thak gaya|bored|bor ho raha|tension|मूड खराब|मन नहीं लग|पढ़ाई में मन नहीं|उदास|थक गया|बोर हो रहा|टेंशन)/.test(
-      norm,
-    )
-  ) {
-    return lang === 'en'
-      ? 'I understand, it is completely okay to feel tired sometimes. Take a short break, drink a glass of water, and start with just ten minutes of an easy topic. I am right here with you.'
-      : 'जी, मैं समझ सकता हूँ। कभी-कभी मन थोड़ा भारी या थका हुआ लगना बिल्कुल सामान्य बात है। थोड़ा आराम कीजिए, एक गिलास पानी पीजिए और मुस्कुराइए। जब मन हल्का लगे, तब बस दस मिनट आसान पढ़ाई से शुरुआत कीजिए। आप बहुत अच्छा कर सकते हैं!';
-  }
-
-  // What are you doing?
-  if (
-    wordCount <= 7 &&
-    /(kya kar rahe ho|kya kar rhe ho|what are you doing|kya chal raha|क्या कर रहे हो|क्या कर रहे हैं|क्या चल रहा)/.test(
-      norm,
-    )
-  ) {
-    return lang === 'en'
-      ? 'I am here and ready to help with your questions or studies. What would you like to know?'
-      : 'मैं यहीं आपके सवालों के जवाब देने के लिए तैयार हूँ। बताइए, आज क्या जानना या पूछना चाहते हैं?';
-  }
-
-  // Have you eaten? (friendly everyday chat)
-  if (
-    wordCount <= 7 &&
-    /(khana khaya|khana khaye|kha liya|lunch|dinner|breakfast|खाना खाया|खाना खाए|खाना खा लिए)/.test(norm)
-  ) {
-    return lang === 'en'
-      ? 'Thank you for asking! As a digital assistant I do not need food, but please make sure you eat on time and take care of yourself.'
-      : 'पूछने के लिए धन्यवाद! मैं एक डिजिटल सहायक हूँ, इसलिए मुझे खाने की आवश्यकता नहीं होती। आप अपना ध्यान रखिए और समय पर भोजन ज़रूर कीजिए।';
-  }
-
-  // Where do you live?
-  if (
-    wordCount <= 7 &&
-    /(kaha rehte ho|kahan rahte ho|where do you live|कहाँ रहते हो|कहाँ रहते हैं)/.test(norm)
-  ) {
-    return lang === 'en'
-      ? 'I live right inside the Advice Coaching Classes app so you can reach me anytime.'
-      : 'जी, मैं इसी एडवाइस कोचिंग क्लासेस ऐप में रहता हूँ, ताकि जब भी आपको कोई जानकारी चाहिए हो, मैं तुरंत मदद कर सकूँ।';
-  }
-
-  // Compliments
-  if (
-    wordCount <= 8 &&
-    /(tum acche ho|tum ache ho|bahut acche|bahut ache|good boy|nice ai|smart|love you|pyara|pyare|तुम अच्छे हो|बहुत अच्छे हो|अच्छा लगा|प्यारा|बहुत बढ़िया)/.test(
-      norm,
-    )
-  ) {
-    return lang === 'en'
-      ? 'Thank you for the compliment! Glad I could be helpful. Let me know whenever you need anything else.'
-      : 'धन्यवाद! यह सुनकर अच्छा लगा कि मेरी मदद आपके काम आई। आगे भी कोई सवाल हो तो बेझिझक पूछिए।';
-  }
-
   // How are you?
   if (
     /^(how are you|how r u|how are u|kaise ho|kaise hain|aap kaise ho|aap kaise hain|kya haal hai|kya hal hai|sab thik|कैसे हो|कैसे हैं|आप कैसे हैं|क्या हाल है|आप कैसे हो)$/.test(
@@ -355,347 +337,373 @@ export function matchGreetingOrConversation(
     )
   ) {
     return lang === 'en'
-      ? 'I am doing very well, thank you for asking! How are you today?'
-      : 'जी, मैं बिल्कुल ठीक और खुश हूँ! बहुत अच्छा लगा कि आपने मेरा हाल पूछा। आप बताइए, आप कैसे हैं और आज मैं आपकी क्या मदद करूँ?';
+      ? 'I am doing great, thank you for asking! How can I help you with the Coaching website or English today?'
+      : pickVariant(norm, [
+          'मैं बिल्कुल ठीक हूँ, पूछने के लिए धन्यवाद! बताइए, आज आपको हमारी वेबसाइट या English की पढ़ाई में क्या मदद चाहिए?',
+          'जी, मैं बहुत अच्छी हूँ! उम्मीद है आप भी अच्छे होंगे। चलिए बताइए, आज कौन-सा feature या English topic देखें?',
+        ]);
   }
 
-  // Good morning
+  // Good morning / afternoon / evening / night
   if (/^(good morning|gm|suprabhat|सुप्रभात|गुड मॉर्निंग)$/.test(norm)) {
     return lang === 'en'
-      ? 'Good morning! Wishing you a bright and joyful day ahead. How can I help you?'
-      : 'सुप्रभात जी! आपका आज का दिन खुशियों और सफलता से भरा रहे। बताइए, मैं आपकी क्या सेवा कर सकता हूँ?';
+      ? 'Good morning! Wishing you a productive day. What would you like to learn or check today?'
+      : 'सुप्रभात जी! आपका दिन शुभ और ज्ञानवर्धक रहे। बताइए, आज Coaching वेबसाइट या English में क्या मदद करूँ?';
   }
-
-  // Good afternoon
   if (/^(good afternoon|shubh dopahar|गुड आफ्टरनून|शुभ दोपहर)$/.test(norm)) {
     return lang === 'en'
-      ? 'Good afternoon! Hope your day is going smoothly. How can I help?'
-      : 'शुभ दोपहर जी! उम्मीद है आपका दिन बहुत अच्छा चल रहा होगा। बताइए, क्या मदद करूँ?';
+      ? 'Good afternoon! How can I help you today?'
+      : 'शुभ दोपहर जी! बताइए, आज मैं आपकी क्या सहायता कर सकती हूँ?';
   }
-
-  // Good evening
   if (/^(good evening|shubh sandhya|शुभ संध्या|गुड इवनिंग)$/.test(norm)) {
     return lang === 'en'
-      ? 'Good evening! Hope you had a wonderful day. How can I help you?'
-      : 'शुभ संध्या जी! उम्मीद है आपका आज का दिन अच्छा रहा होगा। बताइए, कैसे मदद करूँ?';
+      ? 'Good evening! Ready whenever you want to revise English or check site features.'
+      : 'शुभ संध्या जी! शाम की पढ़ाई के लिए तैयार हैं? बताइए, क्या पूछना चाहते हैं?';
   }
-
-  // Good night — ONLY if user explicitly wrote good night
   if (/^(good night|gn|shubh ratri|शुभ रात्रि|गुड नाइट)$/.test(norm)) {
     return lang === 'en'
-      ? 'Good night! Sleep peacefully and wake up refreshed tomorrow.'
-      : 'शुभ रात्रि जी! आराम से सोइए और मीठे सपने देखिए। कल फिर मिलेंगे।';
+      ? 'Good night! Take good rest and keep up your English practice tomorrow.'
+      : 'शुभ रात्रि जी! आराम से सोइए, कल फिर पढ़ाई और तैयारी में मिलते हैं।';
   }
 
-  // Hello / Namaste
+  // Hello / Namaste / Hi
   if (/^(hello|hlo|namaste|namaskar|pranam|pranaam|नमस्ते|नमस्कार|प्रणाम|हेलो|हैलो|राम राम|राधे राधे)$/.test(norm)) {
     return lang === 'en'
       ? pickVariant(norm, [
-          'Hello! Very happy to hear from you. How are you, and how can I help?',
-          'Namaste! Glad you are here. Tell me, what can I help you with today?',
+          'Namaste! Welcome to Advice Coaching Classes. How can I help you with our website or English studies today?',
+          'Hello! Glad to see you here. Ask me anything about coaching features or Class 6–12 English!',
         ])
       : pickVariant(norm, [
-          'नमस्ते जी! आप कैसे हैं? बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?',
-          'प्रणाम जी! स्वागत है आपका। कहिए, आज किस विषय पर जानकारी चाहिए?',
-          'नमस्ते जी! आज क्या पूछना या समझना चाहते हैं? बेझिझक लिखिए।',
+          'नमस्ते जी! Advice Coaching Classes में आपका स्वागत है। बताइए, वेबसाइट की किसी सुविधा या English की पढ़ाई में आपकी क्या मदद करूँ?',
+          'प्रणाम सर! कैसे हैं आप? आज Coaching से जुड़ी जानकारी चाहिए या English का कोई topic समझना है?',
+          'नमस्ते! मैं आपकी Personal AI Assistant हूँ। बेझिझक अपना सवाल पूछिए।',
         ]);
   }
 
-  // Hi / Hey
   if (/^(hi|hii|hiii|hey|heyy|हाय|हे|हाए)$/.test(norm)) {
     return lang === 'en'
       ? pickVariant(norm, [
-          'Hi! So glad you dropped by. How is your day going?',
-          'Hey there! Happy to chat with you. How can I help?',
+          'Hi! Happy to help with Advice Coaching Classes or Class 6–12 English.',
+          'Hey there! Ask me about Notes, Self Notes, Settings, or any English grammar topic.',
         ])
       : pickVariant(norm, [
-          'नमस्ते जी! कैसे हैं आप और आपका आज का दिन कैसा चल रहा है? बताइए, मैं क्या मदद करूँ?',
-          'जी कहिए! बड़ी खुशी हुई आपको देखकर। आज क्या पूछना या जानना चाहते हैं?',
+          'जी, नमस्ते! बताइए, वेबसाइट के किसी फीचर या English Grammar में क्या सहायता करूँ?',
+          'हैलो जी! कैसे मदद कर सकती हूँ—Coaching की जानकारी या English की पढ़ाई?',
         ]);
   }
 
-  // Hello + how are you combined
   if (
     wordCount <= 6 &&
     /^(hi|hello|hey|namaste)\s+(how are you|kaise ho|kaise hain|aap kaise hain)$/.test(norm)
   ) {
     return lang === 'en'
-      ? 'Hello! I am doing wonderfully, thank you! How are you and how can I help?'
-      : 'नमस्ते जी! मैं बिल्कुल ठीक हूँ, धन्यवाद! आप कैसे हैं? बताइए, आज आपकी क्या मदद करूँ?';
+      ? 'Hello! I am doing great, thank you! How can I help you with Coaching or English today?'
+      : 'नमस्ते जी! मैं बिल्कुल ठीक हूँ, धन्यवाद! बताइए, आज मैं आपकी क्या मदद करूँ?';
   }
 
   // Thank you
   if (/^(thank you|thanks|thank u|thx|tq|dhanyawad|dhanyavad|shukriya|बहुत धन्यवाद|धन्यवाद|शुक्रिया|थैंक यू|थैंक्स)$/.test(norm)) {
     return lang === 'en'
-      ? 'You are always welcome! Feel free to ask anything whenever you like.'
-      : 'अरे, इसमें धन्यवाद की कोई बात नहीं जी! आपकी मदद करके मुझे बहुत खुशी हुई। कोई भी सवाल हो तो बेझिझक पूछिए।';
+      ? pickVariant(norm, [
+          'You are very welcome! Ask anytime you need help with coaching or English.',
+          'My pleasure! Keep learning and shining.',
+        ])
+      : pickVariant(norm, [
+          'जी, आपका बहुत-बहुत धन्यवाद! जब भी Coaching वेबसाइट या English में कोई सवाल हो, बेझिझक पूछिएगा।',
+          'अरे, धन्यवाद कैसा जी! आपकी मदद करके बहुत अच्छा लगा। मन लगाकर पढ़ाई कीजिए!',
+        ]);
   }
 
-  // Welcome
-  if (/^(welcome|you are welcome|your welcome|swagat hai|स्वागत है)$/.test(norm)) {
+  // Sorry / apology
+  if (/^(sorry|sry|maaf karo|maaf kijiye|galti ho gayi|माफ़ करो|माफ करो|माफ़ कीजिए|सॉरी|गलती हो गई)$/.test(norm)) {
     return lang === 'en'
-      ? 'Thank you! I am glad to help.'
-      : 'आपका बहुत-बहुत धन्यवाद जी! मैं हमेशा आपकी मदद के लिए हाज़िर हूँ।';
+      ? 'No problem at all! Let me know how I can help.'
+      : 'कोई बात नहीं जी, इसमें माफ़ी की ज़रूरत नहीं। बताइए, क्या मदद करूँ?';
+  }
+
+  // Short acknowledgment
+  if (/^(ok|okay|okk|acha|achha|accha|thik hai|theek hai|hmm|hm|nice|good|great|wah|अच्छा|ठीक है|ओके|बढ़िया|वाह|सही है)$/.test(norm)) {
+    return lang === 'en'
+      ? 'Glad to help! Let me know if you have another coaching or English question.'
+      : pickVariant(norm, [
+          'जी बिल्कुल! और कोई सवाल हो तो बेझिझक पूछिएगा।',
+          'बहुत बढ़िया जी! मैं यहीं हूँ, जब चाहें तब पूछ लीजिए।',
+        ]);
   }
 
   // Bye
   if (/^(bye|bye bye|goodbye|good bye|see you|alvida|tata|बाय|अलविदा|फिर मिलेंगे|चलता हूँ|जाता हूँ)$/.test(norm)) {
     return lang === 'en'
-      ? 'Goodbye! Take great care of yourself and keep shining in your studies.'
-      : 'अच्छा जी, अपना पूरा ध्यान रखिएगा और खूब मन लगाकर पढ़ाई कीजिएगा। फिर जल्दी मिलेंगे!';
+      ? 'Goodbye! Keep revising your English notes, and see you soon!'
+      : 'अच्छा जी, अपना ध्यान रखिएगा और नियमित पढ़ाई करते रहिएगा। फिर मिलेंगे!';
   }
 
-  // Who are you / your name
+  // Who are you / your role
   if (
-    wordCount <= 7 &&
-    /(who are you|what is your name|your name|tum kaun ho|aap kaun ho|tera naam|aapka naam|naam kya hai|तुम कौन हो|आप कौन हो|आपका नाम क्या है|तुम्हारा नाम क्या है|तुम क्या हो)/.test(
+    wordCount <= 8 &&
+    /(who are you|what is your name|your name|tum kaun ho|aap kaun ho|tera naam|aapka naam|naam kya hai|तुम कौन हो|आप कौन हो|आपका नाम क्या है|तुम्हारा नाम क्या है|तुम क्या कर सकते|तुम क्या कर सकती|what can you do)/.test(
       norm,
     )
   ) {
     return lang === 'en'
-      ? 'I am Advice Assistant, the digital assistant for Advice Coaching Classes. I can help with coaching info, app features, studies, reasoning, general knowledge, and facts you teach me.'
-      : 'जी, मैं एडवाइस असिस्टेंट हूँ—एडवाइस कोचिंग क्लासेस का डिजिटल सहायक। मैं कोचिंग की जानकारी, पढ़ाई, सामान्य ज्ञान, वेबसाइट की सुविधाओं और आपके द्वारा सिखाई गई बातों के आधार पर आपकी मदद करता हूँ।';
+      ? 'I am the Personal AI Assistant of Advice Coaching Classes. I do two main things: (1) guide you step-by-step through every feature of our coaching website, and (2) help you learn Class 6–12 English (Grammar, Vocabulary, Translation, Writing, and Class 12 chapters).'
+      : 'जी, मैं Advice Coaching Classes की Personal AI Assistant हूँ। मेरे दो मुख्य काम हैं—(1) हमारी Coaching और वेबसाइट के हर फीचर (Notes, PDF, Self Notes, Profile, Settings, Offline Mode आदि) की आसान जानकारी देना, और (2) Class 6 से 12 तक English Grammar, Translation, Vocabulary व Class 12 Chapters समझाने में आपकी मदद करना।';
   }
 
-  // Who created you? (specifically the AI assistant -> Hariom Kumar!)
+  // Who created you?
   if (
-    /(tumhe kisne banaya|tumko kisne banaya|aapko kisne banaya|who made you|who created you|who built you|तुम्हें किसने बनाया|तुमको किसने बनाया|आपको किसने बनाया|तुम्हारा निर्माता)/.test(
+    /(tumhe kisne banaya|tumko kisne banaya|aapko kisne banaya|who made you|who created you|who built you|तुम्हें किसने बनाया|तुमको किसने बनाया|आपको किसने बनाया)/.test(
       norm,
     )
   ) {
     return lang === 'en'
       ? 'I was built by Hariom Kumar, the first student of Surendra Sir, for Advice Coaching Classes.'
-      : 'जी, मुझे हरिओम कुमार ने एडवाइस कोचिंग क्लासेस के लिए बनाया है। वे सुरेंद्र सर के सबसे पहले छात्र हैं।';
+      : 'जी, मुझे हरिओम कुमार ने Advice Coaching Classes के लिए बनाया है। वे सुरेंद्र सर के सबसे पहले छात्र हैं।';
   }
 
-  return matchRichConversation(norm, lang);
+  return null;
+}
+
+export interface FeatureMatchResult {
+  topicId: string;
+  text: string;
+  suggestedActions: ChatbotSuggestedAction[];
+  followUp?: { question: string; topicId: string };
 }
 
 /**
- * Built-in verified offline General Knowledge (GK) in warm pure Hindi.
+ * Step-by-step accurate guide for every REAL feature in the Advice Coaching Classes PWA.
+ * Never claims features that do not exist.
  */
-export function matchGeneralKnowledge(
-  rawQuery: string,
+export function matchWebsiteFeature(
+  norm: string,
   lang: AssistantLang,
-): string | null {
-  const norm = normalizeQueryText(rawQuery);
-
-  const gkEntries: Array<{ test: RegExp; hi: string; en: string }> = [
-    {
-      test: /(bharat ka pradhanmantri|bharat ke pradhanmantri|pradhanmantri kaun|india prime minister|prime minister of india|pm of india|pm kaun|भारत का प्रधानमंत्री|भारत के प्रधानमंत्री|प्रधानमंत्री कौन|प्रधानमंत्री का नाम)/,
-      hi: 'जी, भारत के माननीय प्रधानमंत्री श्री नरेन्द्र मोदी जी हैं।',
-      en: 'The Prime Minister of India is Shri Narendra Modi.',
-    },
-    {
-      test: /(bharat ka rashtrapati|bharat ke rashtrapati|rashtrapati kaun|president of india|भारत का राष्ट्रपति|भारत के राष्ट्रपति|राष्ट्रपति कौन)/,
-      hi: 'जी, भारत की माननीय राष्ट्रपति श्रीमती द्रौपदी मुर्मू जी हैं।',
-      en: 'The President of India is Smt. Droupadi Murmu.',
-    },
-    {
-      test: /(bharat ki rajdhani|capital of india|भारत की राजधानी)/,
-      hi: 'जी, भारत की राजधानी नई दिल्ली है।',
-      en: 'The capital of India is New Delhi.',
-    },
-    {
-      test: /(bihar ka mukhyamantri|bihar ke mukhyamantri|mukhyamantri kaun|chief minister of bihar|cm of bihar|बिहार का मुख्यमंत्री|बिहार के मुख्यमंत्री|मुख्यमंत्री कौन)/,
-      hi: 'जी, बिहार के माननीय मुख्यमंत्री श्री नीतीश कुमार जी हैं।',
-      en: 'The Chief Minister of Bihar is Shri Nitish Kumar.',
-    },
-    {
-      test: /(bihar ki rajdhani|capital of bihar|बिहार की राजधानी)/,
-      hi: 'जी, बिहार की राजधानी पटना है।',
-      en: 'The capital of Bihar is Patna.',
-    },
-    {
-      test: /(rashtriya pakshi|national bird|राष्ट्रीय पक्षी)/,
-      hi: 'जी, भारत का राष्ट्रीय पक्षी मोर है।',
-      en: 'The national bird of India is the Peacock.',
-    },
-    {
-      test: /(rashtriya pashu|national animal|राष्ट्रीय पशु)/,
-      hi: 'जी, भारत का राष्ट्रीय पशु बाघ है।',
-      en: 'The national animal of India is the Bengal Tiger.',
-    },
-    {
-      test: /(rashtriya phool|national flower|राष्ट्रीय फूल)/,
-      hi: 'जी, भारत का राष्ट्रीय फूल कमल है।',
-      en: 'The national flower of India is the Lotus.',
-    },
-    {
-      test: /(rashtriya phal|national fruit|राष्ट्रीय फल)/,
-      hi: 'जी, भारत का राष्ट्रीय फल आम है।',
-      en: 'The national fruit of India is the Mango.',
-    },
-    {
-      test: /(rashtriya gaan|national anthem|राष्ट्रगान|राष्ट्रीय गान)/,
-      hi: 'जी, भारत का राष्ट्रगान "जन गण मन" है, जिसे गुरुदेव रबीन्द्रनाथ टैगोर जी ने लिखा था।',
-      en: 'The national anthem of India is "Jana Gana Mana", written by Rabindranath Tagore.',
-    },
-    {
-      test: /(rashtriya geet|national song|राष्ट्रीय गीत|राष्ट्रगीत)/,
-      hi: 'जी, भारत का राष्ट्रीय गीत "वन्दे मातरम्" है, जिसे बंकिम चंद्र चट्टोपाध्याय जी ने लिखा था।',
-      en: 'The national song of India is "Vande Mataram", written by Bankim Chandra Chattopadhyay.',
-    },
-    {
-      test: /(rashtriya mudra|national currency|bharat ki mudra|राष्ट्रीय मुद्रा|भारत की मुद्रा)/,
-      hi: 'जी, भारत की राष्ट्रीय मुद्रा भारतीय रुपया है।',
-      en: 'The currency of India is the Indian Rupee.',
-    },
-    {
-      test: /(bharat kab aazad|independence day|swatantrata diwas|भारत कब आज़ाद|भारत कब आजाद|स्वतंत्रता दिवस)/,
-      hi: 'जी, भारत 15 अगस्त 1947 को आज़ाद हुआ था। इसलिए हर साल 15 अगस्त को हम स्वतंत्रता दिवस मनाते हैं।',
-      en: 'India gained independence on 15 August 1947, celebrated every year as Independence Day.',
-    },
-    {
-      test: /(republic day|gantantra diwas|ganatantra diwas|गणतंत्र दिवस|संविधान कब लागू)/,
-      hi: 'जी, भारत का संविधान 26 जनवरी 1950 को लागू हुआ था। इसीलिए हर साल 26 जनवरी को हम गणतंत्र दिवस मनाते हैं।',
-      en: 'India celebrates Republic Day every year on 26 January, when the Constitution came into force in 1950.',
-    },
-    {
-      test: /(mahatma gandhi|rashtrapita|father of nation|राष्ट्रपिता|महात्मा गांधी)/,
-      hi: 'जी, महात्मा गांधी जी को हमारे देश में राष्ट्रपिता कहा जाता है। उनका पूरा नाम मोहनदास करमचंद गांधी था।',
-      en: 'Mahatma Gandhi is honored as the Father of the Nation in India.',
-    },
-    {
-      test: /(saurmandal|solar system|kitne grah|how many planets|कितने ग्रह|सौरमंडल)/,
-      hi: 'जी, हमारे सौरमंडल में कुल 8 ग्रह हैं—बुध, शुक्र, पृथ्वी, मंगल, बृहस्पति, शनि, अरुण और वरुण।',
-      en: 'There are 8 planets in our solar system: Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, and Neptune.',
-    },
-    {
-      test: /(pani ka sutra|water formula|jal ka sutra|पानी का सूत्र|जल का सूत्र)/,
-      hi: 'जी, पानी का रासायनिक सूत्र एच टू ओ है, यानी इसमें हाइड्रोजन के दो और ऑक्सीजन का एक परमाणु होता है।',
-      en: 'The chemical formula of water is H2O.',
-    },
-    {
-      test: /(ek saal me kitne din|days in a year|1 saal me kitne din|एक साल में कितने दिन|साल में कितने दिन)/,
-      hi: 'जी, एक सामान्य साल में 365 दिन और लीप वर्ष में 366 दिन होते हैं।',
-      en: 'A normal year has 365 days and a leap year has 366 days.',
-    },
-    {
-      test: /(kitne rajya|states in india|भारत में कितने राज्य)/,
-      hi: 'जी, भारत में वर्तमान में कुल 28 राज्य और 8 केंद्र शासित प्रदेश हैं।',
-      en: 'India has 28 states and 8 union territories.',
-    },
-    {
-      test: /(teacher'?s day|shikshak diwas|शिक्षक दिवस)/,
-      hi: 'जी, भारत में हर साल 5 सितंबर को डॉ. सर्वपल्ली राधाकृष्णन जी के जन्मदिवस पर शिक्षक दिवस मनाया जाता है।',
-      en: 'Teachers’ Day in India is celebrated every year on 5 September.',
-    },
-    {
-      test: /(duniya ka sabse bada|largest country|sabse bada desh|सबसे बड़ा देश)/,
-      hi: 'जी, क्षेत्रफल के हिसाब से दुनिया का सबसे बड़ा देश रूस है।',
-      en: 'By land area, Russia is the largest country in the world.',
-    },
-    {
-      test: /(aaj ki tarikh|aaj ka din kaunsa|what date is today|today date|आज की तारीख|आज कौन सा दिन|आज का वार)/,
-      hi: (() => {
-        const now = new Date();
-        const formatted = now.toLocaleDateString('hi-IN', {
-          weekday: 'long',
-          day: 'numeric',
-          month: 'long',
-          year: 'numeric',
-        });
-        return `जी, आज ${formatted} है।`;
-      })(),
-      en: (() => {
-        const now = new Date();
-        const formatted = now.toLocaleDateString('en-IN', {
-          weekday: 'long',
-          day: 'numeric',
-          month: 'long',
-          year: 'numeric',
-        });
-        return `Today is ${formatted}.`;
-      })(),
-    },
-    {
-      test: /(abhi kitna baja|time kya hua|what time is it|अभी कितना बजा|समय क्या हुआ|टाइम क्या हुआ)/,
-      hi: (() => {
-        const now = new Date();
-        const formatted = now.toLocaleTimeString('hi-IN', {
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true,
-        });
-        return `जी, अभी लगभग ${formatted} हो रहे हैं।`;
-      })(),
-      en: (() => {
-        const now = new Date();
-        const formatted = now.toLocaleTimeString('en-IN', {
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true,
-        });
-        return `The current time is around ${formatted}.`;
-      })(),
-    },
-  ];
-
-  for (const entry of gkEntries) {
-    if (entry.test.test(norm)) {
-      return lang === 'en' ? entry.en : entry.hi;
-    }
-  }
-  return matchExpandedGkAndMath(rawQuery, norm, lang);
-}
-
-/**
- * Simple offline arithmetic evaluator (e.g. "12 + 8", "50 का 20%", "24 * 6").
- */
-export function matchBasicMath(rawQuery: string, lang: AssistantLang): string | null {
-  const cleaned = rawQuery
-    .toLowerCase()
-    .replace(/जोड़|plus|add/g, '+')
-    .replace(/घटाओ|minus/g, '-')
-    .replace(/गुणा|multiply|into|×/g, '*')
-    .replace(/भाग|divide|÷/g, '/');
-
-  // Percentage: e.g. "500 का 20%" or "20% of 500"
-  const pctHi = cleaned.match(/(\d+(?:\.\d+)?)\s*(?:का|ka)\s*(\d+(?:\.\d+)?)\s*%/);
-  if (pctHi) {
-    const base = Number(pctHi[1]);
-    const pct = Number(pctHi[2]);
-    const ans = (base * pct) / 100;
-    const ansStr = Number.isInteger(ans) ? String(ans) : ans.toFixed(2);
-    return lang === 'en'
-      ? `${pct}% of ${base} is ${ansStr}.`
-      : `जी, ${base} का ${pct} प्रतिशत ${ansStr} होता है।`;
+): FeatureMatchResult | null {
+  // 1. Login / Student Account honesty
+  if (/(login|log in|sign in|sign up|signup|register|password bhul|लॉगिन|साइन इन|रजिस्टर|अकाउंट कैसे)/.test(norm) && !/(admin|एडमिन)/.test(norm)) {
+    return {
+      topicId: 'feature_login_profile',
+      text:
+        lang === 'en'
+          ? 'Students do not need a separate password login to browse notes! Just open Settings → Student Profile to save your name, class (6th–12th), and avatar/photo. That personalizes your greeting and keeps your notes organized. (Only the Admin Panel uses a private passcode.)'
+          : 'जी, विद्यार्थियों को इस वेबसाइट पर पढ़ाई या नोट्स देखने के लिए अलग से Login/Password की ज़रूरत नहीं पड़ती! बस यह आसान कदम करें:\n1. नीचे से Settings खोलें।\n2. Student Profile पर टैप करें।\n3. अपना नाम, कक्षा (6 से 12) और पसंद का avatar या photo चुनकर Save कर लें।\n(केवल Admin Panel ही पासकोड से खुलता है।)',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Profile' : 'प्रोफाइल खोलें', action: 'open_profile' }],
+    };
   }
 
-  const exprMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*([+\-*/])\s*(\d+(?:\.\d+)?)/);
-  if (!exprMatch) return null;
-
-  const a = Number(exprMatch[1]);
-  const op = exprMatch[2];
-  const b = Number(exprMatch[3]);
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
-
-  let result: number;
-  let opWordHi = '';
-  if (op === '+') {
-    result = a + b;
-    opWordHi = 'जोड़';
-  } else if (op === '-') {
-    result = a - b;
-    opWordHi = 'घटाव';
-  } else if (op === '*') {
-    result = a * b;
-    opWordHi = 'गुणा';
-  } else {
-    if (b === 0) {
-      return lang === 'en'
-        ? 'Division by zero is not possible.'
-        : 'जी, किसी भी संख्या को शून्य से भाग नहीं दिया जा सकता।';
-    }
-    result = a / b;
-    opWordHi = 'भाग';
+  // 2. Rating, Reviews & Feedback
+  if (
+    /(rating|rate\s+(?:this|the|coaching|app|website|us)|star|stars|review|reviews|feedback|suggestion|suggestions|shkayat|shikayat|रेटिंग|स्टार|रिव्यू|फीडबैक|सुझाव|शिकायत|रेट कैसे)/.test(
+      norm,
+    )
+  ) {
+    return {
+      topicId: 'feature_rating_feedback',
+      text:
+        lang === 'en'
+          ? 'To rate or send feedback:\n1. Open Contact.\n2. Enter your name and select 1 to 5 stars.\n3. Add your message or email (optional) and tap Submit.\nTop approved ratings are shown publicly by Admin.'
+          : 'जी, रेटिंग और सुझाव देना बहुत आसान है:\n1. नीचे से Contact (संपर्क) खोलें।\n2. अपना नाम लिखें और 1 से 5 सितारे चुनें।\n3. चाहें तो अपना संदेश या ईमेल लिखकर Submit दबा दें।\nबढ़िया रेटिंग को Admin सबके देखने के लिए प्रकाशित भी करते हैं।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Contact' : 'संपर्क खोलें', action: 'nav_contact' }],
+    };
   }
 
-  const ansStr = Number.isInteger(result) ? String(result) : result.toFixed(2);
-  return lang === 'en'
-    ? `The answer is ${ansStr}.`
-    : `जी, ${a} और ${b} का ${opWordHi} ${ansStr} होता है।`;
+  // 3. App Version & Update History
+  if (
+    /(?:version|app\s*version|update\s*number|update\s*no|kaun\s*sa\s*update|konsa\s*update|kya\s*update\s*hua|changelog|संस्करण|वर्ज़न|वर्जन|अपडेट\s*नंबर|कौन\s*सा\s*अपडेट|क्या\s*अपडेट\s*हुआ)/.test(
+      norm,
+    )
+  ) {
+    return {
+      topicId: 'feature_app_version',
+      text:
+        lang === 'en'
+          ? `This app is on Update #${CURRENT_APP_UPDATE.updateNumber} (v${CURRENT_APP_UPDATE.version}). Check the full update history inside Settings.`
+          : `जी, अभी यह ऐप Update #${CURRENT_APP_UPDATE.updateNumber} (संस्करण ${CURRENT_APP_UPDATE.version}) पर चल रहा है। पूरा अपडेट इतिहास Settings के अंदर देखा जा सकता है।`,
+      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
+    };
+  }
+
+  // 4. Daily Updates & Notices
+  if (/(daily update|daily updates|announcement|announcements|notice|notices|suchna|khabar|ghoshna|अपडेट|घोषणा|सूचना|नोटिस|खबर)/.test(norm)) {
+    return {
+      topicId: 'feature_daily_updates',
+      text:
+        lang === 'en'
+          ? 'Latest coaching announcements, test dates, and batch notices appear on the Home page and inside Settings under recent notices.'
+          : 'जी, कोचिंग की सभी ताज़ा सूचनाएँ, टेस्ट की जानकारी और घोषणाएँ आपको मुख्य पन्ने (Home) पर और Settings की सूचना सूची में दिख जाती हैं।',
+      suggestedActions: [{ label: lang === 'en' ? 'Go to Home' : 'मुख्य पन्ना देखें', action: 'nav_home' }],
+    };
+  }
+
+  // 5. Notifications
+  if (/(notification|notifications|alert|alerts|नोटिफ़िकेशन|नोटिफिकेशन|अलर्ट)/.test(norm)) {
+    return {
+      topicId: 'feature_settings_notifications',
+      text:
+        lang === 'en'
+          ? 'To enable class alerts: open Settings → Notifications → tap Enable. You can also send a test notification once allowed.'
+          : 'जी, कक्षा के अलर्ट पाने के लिए: Settings खोलें → Notifications भाग में जाकर चालू (Enable) बटन दबाएँ। अनुमति मिलते ही आप एक टेस्ट नोटिफ़िकेशन भी भेज सकते हैं।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
+    };
+  }
+
+  // 6. Camera / OCR permission
+  if (/(camera permission|camera allow|कैमरा अनुमति|कैमरा चालू|कैमरा परमिशन)/.test(norm)) {
+    return {
+      topicId: 'feature_settings_camera',
+      text:
+        lang === 'en'
+          ? 'Allow camera access inside Settings → Camera (OCR Scanner). It is used only when scanning textbook/notebook pages into Self Notes.'
+          : 'जी, Settings में Camera (OCR Scanner) के सामने से आप अनुमति चालू कर सकते हैं। इसका उपयोग केवल कॉपी या किताब के पन्ने स्कैन करके Self Notes में लिखावट जोड़ने के लिए होता है।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
+    };
+  }
+
+  // 7. Offline Mode, Persistent Storage & Sync
+  if (/(offline mode|offline kaise|persistent storage|offline storage|sync now|sync|सिंक|ऑफ़लाइन|ऑफलाइन|स्थायी स्टोरेज|इंटरनेट के बिना|बिना नेट)/.test(norm)) {
+    return {
+      topicId: 'feature_settings_offline',
+      text:
+        lang === 'en'
+          ? 'How Offline Mode works:\n1. Install the app from the header or Settings.\n2. Self Notes are saved automatically on your device so you can read and edit them without internet.\n3. In Settings → Offline Storage & Sync, you can check sync status, tap Sync Now, and enable Persistent Storage.\nWhen internet returns, pending notes sync automatically.'
+          : 'जी, Offline Mode का इस्तेमाल बहुत आसान है:\n1. ऐप को Home Screen पर Install कर लें।\n2. आपके Self Notes बिना इंटरनेट के भी आपके फ़ोन में सुरक्षित रहते हैं और आप उन्हें कभी भी पढ़ या लिख सकते हैं।\n3. Settings में जाकर Sync Status देख सकते हैं, "Sync Now" दबा सकते हैं और Offline Storage को स्थायी (Persistent) बना सकते हैं।\nइंटरनेट आते ही पेंडिंग नोट्स अपने आप सिंक हो जाते हैं।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
+    };
+  }
+
+  // 8. Share Website
+  if (/(share website|copy link|link share|share kaise|शेयर|साझा|लिंक कॉपी|वेबसाइट भेजो)/.test(norm)) {
+    return {
+      topicId: 'feature_settings_share',
+      text:
+        lang === 'en'
+          ? 'Open Settings and tap Share Website or Copy Link to share Advice Coaching Classes with classmates.'
+          : 'जी, दोस्तों को यह वेबसाइट भेजने के लिए Settings खोलें और "Share Website" या "Copy Link" बटन दबा दें।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
+    };
+  }
+
+  // 9. Typing Assets partner link
+  if (/(typing asset|typing assets|studytype|study type|typing app|टाइपिंग|टाइपिंग एसेट्स)/.test(norm)) {
+    return {
+      topicId: 'feature_typing_assets',
+      text:
+        lang === 'en'
+          ? 'Typing Assets (StudyType) is a companion typing link available inside Settings under Coaching, Share & Management.'
+          : 'जी, टाइपिंग अभ्यास वाला सहयोगी लिंक आपको Settings के अंदर मिल जाता है, जहाँ से आप सीधे उसे खोल सकते हैं।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
+    };
+  }
+
+  // 10. Admin Panel
+  if (/(admin panel|admin feature|admin|passcode|एडमिन|पासकोड|एडमिन पैनल)/.test(norm)) {
+    return {
+      topicId: 'feature_admin_panel',
+      text:
+        lang === 'en'
+          ? 'The Admin Panel inside Settings is locked by a private passcode for authorized coaching management only. Admins can update coaching details, notes/PDFs, gallery media, daily notices, student records, approved ratings, and SEO settings.'
+          : 'जी, Admin Panel Settings के अंदर दिया गया है और यह केवल निजी पासकोड से खुलता है। यहाँ से संचालक कोचिंग जानकारी, Notes/PDF, Photos/Videos, Daily Notices, Student Records, Ratings और SEO सेटिंग्स मैनेज करते हैं।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
+    };
+  }
+
+  // 11. Troubleshooting / Problem solving
+  if (/(problem|issue|not working|error|nahi khul|nahi chal|slow|stuck|problem aa|दिक्कत|समस्या|नहीं खुल|नहीं चल|एरर|धीमा|काम नहीं)/.test(norm)) {
+    return {
+      topicId: 'feature_troubleshooting',
+      text:
+        lang === 'en'
+          ? 'Quick troubleshooting steps:\n1. Refresh the page and check your internet connection.\n2. If Self Notes show pending sync, open Settings → Sync Now.\n3. If a PDF fails to open, try switching Wi-Fi/mobile data or re-opening Notes.\n4. If voice/mic does not respond, allow microphone/audio permission in your browser.\nIf the issue continues, contact Surendra Sir from the Contact page.'
+          : 'जी, वेबसाइट में कोई दिक्कत आए तो ये आसान कदम आज़माएँ:\n1. पेज को एक बार Refresh करें और इंटरनेट कनेक्शन जाँचें।\n2. Self Notes में Sync पेंडिंग दिखे तो Settings → Sync Now दबाएँ।\n3. कोई PDF न खुले तो नेट बदलकर या Notes दोबारा खोलकर देखें।\n4. आवाज़ या माइक काम न करे तो ब्राउज़र में Sound/Mic अनुमति जाँचें।\nफिर भी परेशानी रहे तो Contact पन्ने से सुरेंद्र सर से संपर्क करें।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
+    };
+  }
+
+  // 12. Sound toggle
+  if (/(sound toggle|sound off|sound on|sound setting|mute app|आवाज़ बंद|आवाज बंद|साउंड)/.test(norm)) {
+    return {
+      topicId: 'feature_settings_sound',
+      text:
+        lang === 'en'
+          ? 'Toggle app sound effects in Settings, and tap the speaker icon at the top right of this chat to turn my voice on or off.'
+          : 'जी, पूरे ऐप का साउंड Settings से चालू या बंद होता है। और मेरी आवाज़ चालू/बंद करने के लिए ऊपर दाईं ओर स्पीकर बटन दबाएँ।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
+    };
+  }
+
+  // 13. Full Settings Overview
+  if (/(^|\s)(settings|setting|सेटिंग्स|सेटिंग|सैटिंग)(\s|$)/.test(norm) && !/(profile|theme|install|language)/.test(norm)) {
+    return {
+      topicId: 'feature_settings_overview',
+      text:
+        lang === 'en'
+          ? 'In Settings you can: edit Student Profile, open/export Self Notes, switch Theme (Navy Blue/Dark/Light), change Language (Hindi/English), toggle Sound, enable Notifications & Camera (OCR), check Offline Storage & Sync, Install/Share the app, check Version/Notices, open Typing Assets, and unlock the passcode-protected Admin Panel.'
+          : 'जी, Settings के अंदर ये सभी वास्तविक सुविधाएँ हैं:\n• Student Profile बदलना\n• Self Notes खोलना व Backup लेना\n• Theme (गहरा नीला, काला, हल्का) और Language (हिंदी/English)\n• Sound, Notifications और Camera (OCR)\n• Offline Storage & Sync Now\n• App Install, Share Link, Version इतिहास और Admin Panel।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Settings' : 'सेटिंग्स खोलें', action: 'nav_settings' }],
+    };
+  }
+
+  // 14. Video Notes & Classroom Gallery
+  if (/(video|videos|gallery|classroom photo|campus|वीडियो|गैलरी|क्लास की फोटो|तस्वीरें|तस्वीर)/.test(norm)) {
+    return {
+      topicId: 'feature_video_gallery',
+      text:
+        lang === 'en'
+          ? 'Coaching moments, classroom photos, and videos appear in the Home gallery and inside Photo Notes under the Notes section.'
+          : 'जी, कोचिंग और कक्षा की तस्वीरें व वीडियो आपको मुख्य पन्ने की गैलरी और Notes के अंदर Photo Notes भाग में मिल जाते हैं।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Notes' : 'नोट्स खोलें', action: 'nav_notes' }],
+    };
+  }
+
+  // 15. Self Notes tools & Backup
+  if (/(backup|export note|export self|trash|restore|delete note|favorite note|duplicate note|बैकअप|रीस्टोर|डिलीट नोट|ट्रैश|पसंदीदा नोट|कॉपी एक्सपोर्ट|नोट सेव)/.test(norm)) {
+    return {
+      topicId: 'feature_self_notes_tools',
+      text:
+        lang === 'en'
+          ? 'In Self Notes (My Notes), you can create, rename, duplicate, favorite, style pages, zoom in/out, restore from Trash, scan pages using offline OCR, and export a backup file from Settings.'
+          : 'जी, Self Notes (My Notes) में आप:\n1. नए नोट बना सकते हैं, नाम बदल सकते हैं और duplicate बना सकते हैं।\n2. Favorites में रख सकते हैं, page styling व zoom बदल सकते हैं।\n3. Trash से हटाए हुए नोट वापस Restore कर सकते हैं।\n4. Settings से अपने नोट्स का Backup भी डाउनलोड कर सकते हैं।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open My Notes' : 'मेरे नोट्स खोलें', action: 'nav_self_notes' }],
+    };
+  }
+
+  // 16. About section's 8 cards
+  if (/(vision|teaching approach|why choose|kyu chune|kaise padhate|padhane ka tarika|विज़न|विजन|क्यों चुनें|पढ़ाने का तरीका|खासियत|विशेषता)/.test(norm)) {
+    return {
+      topicId: 'feature_about_cards',
+      text:
+        lang === 'en'
+          ? 'Inside About you will find 8 sections: About Us, Our Vision, Teaching Approach, Why Choose Us, Meet Our Teacher (Surendra Sir), About Developer (Hariom Kumar), Our Motto, and Contact & Location.'
+          : 'जी, About (हमारे बारे में) भाग में 8 खंड हैं—संस्था का परिचय, हमारा लक्ष्य, पढ़ाने का तरीका, हमें क्यों चुनें, सुरेंद्र सर, निर्माता हरिओम कुमार, ध्येय वाक्य और संपर्क व पता।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open About' : 'हमारे बारे में देखें', action: 'nav_about' }],
+    };
+  }
+
+  // 17. Student Profile details
+  if (/(student profile|avatar|greeting|प्रोफाइल|अवतार|अपना नाम)/.test(norm)) {
+    return {
+      topicId: 'feature_student_profile',
+      text:
+        lang === 'en'
+          ? 'Save your name, class (6th–12th), and avatar/photo in Student Profile to get a personal welcome on the Home screen.'
+          : 'जी, Student Profile में अपना नाम, कक्षा (6 से 12) और फोटो/अवतार जोड़ने से Home पन्ने पर आपका व्यक्तिगत स्वागत दिखता है। Settings से इसे कभी भी बदला जा सकता है।',
+      suggestedActions: [{ label: lang === 'en' ? 'Open Profile' : 'प्रोफाइल खोलें', action: 'open_profile' }],
+    };
+  }
+
+  // 18. Floating AI button & voice guide
+  if (/(floating|advice ai button|side wala button|tairta|नीचे खींच|तैरता बटन|बोलकर सुना|new chat|history|इतिहास|नई चैट)/.test(norm)) {
+    return {
+      topicId: 'feature_assistant_guide',
+      text:
+        lang === 'en'
+          ? 'Each time you reopen this assistant, a fresh empty chat starts automatically. Older conversations stay separately in the History menu (top-left 3-line icon). You can drag the floating Advice AI button downward to hide it, and toggle voice playback with the top-right speaker icon.'
+          : 'जी, हर बार जब आप इस Assistant को खोलते हैं, एक बिल्कुल नई और साफ़ चैट शुरू होती है। पुरानी बातचीत ऊपर बाईं ओर तीन-लाइन मेनू के History भाग में अलग से सुरक्षित रहती है। किनारे वाला तैरता बटन नीचे खींचकर छिपाया जा सकता है, और ऊपर दाईं ओर स्पीकर आइकन से आवाज़ चालू/बंद होती है।',
+      suggestedActions: [],
+    };
+  }
+
+  return null;
 }
 
 export function getVerifiedSubjectsList(siteData?: SiteData): string[] {
@@ -762,7 +770,7 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
           };
         }
         return {
-          text: `Advice Coaching Classes is a coaching institute located in ${addr}, Bihar. It is run by ${teacherName} and provides academic coaching for ${classes}, with English as the primary subject. Its motto is "${tagline}".`,
+          text: `Advice Coaching Classes is a coaching institute in ${addr}, Bihar, run by ${teacherName}. It teaches students from ${classes}, with English as the primary subject. Motto: "${tagline}".`,
           suggestedActions: [{ label: 'Open About', action: 'nav_about' }],
           followUp: {
             question: 'Would you like to know more about Surendra Sir?',
@@ -773,20 +781,16 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
 
       if (askingAlias) {
         return {
-          text: `जी हाँ, एडवाइस मिशन पॉइंट इस कोचिंग का पुराना नाम है। अब इसे सब लोग एडवाइस कोचिंग क्लासेस के नाम से जानते हैं। यह ${addrHi}, बिहार में स्थित है और इसे सुरेंद्र सर बड़े मन से चलाते हैं।`,
+          text: `जी हाँ, Advice Mission Point इस कोचिंग का पुराना नाम है। अब इसे Advice Coaching Classes के नाम से जाना जाता है। यह ${addrHi}, बिहार में स्थित है और इसे सुरेंद्र सर चलाते हैं।`,
           suggestedActions: [{ label: 'हमारे बारे में देखें', action: 'nav_about' }],
-          followUp: {
-            question: 'क्या आप यहाँ पढ़ाई जाने वाली कक्षाओं के बारे में भी जानना चाहेंगे?',
-            topicId: 'classes_and_curriculum',
-          },
         };
       }
 
       return {
-        text: `जी, एडवाइस कोचिंग क्लासेस ${addrHi}, बिहार में स्थित एक बहुत ही अच्छा शिक्षण संस्थान है। इसे सुरेंद्र सर चलाते हैं और यहाँ कक्षा 6 से 12 तक के विद्यार्थियों को बड़े ध्यान से पढ़ाया जाता है। यहाँ मुख्य रूप से अंग्रेज़ी विषय पर ज़ोर दिया जाता है। संस्थान का ध्येय वाक्य है—संघर्ष करो, सफलता प्राप्त करो।`,
+        text: `जी, Advice Coaching Classes ${addrHi}, बिहार में स्थित शिक्षण संस्थान है। इसे सुरेंद्र सर चलाते हैं और यहाँ कक्षा 6 से 12 तक के विद्यार्थियों को मुख्य रूप से English बहुत सरल तरीके से पढ़ाई जाती है। संस्थान का ध्येय वाक्य है—संघर्ष करो, सफलता प्राप्त करो।`,
         suggestedActions: [{ label: 'हमारे बारे में देखें', action: 'nav_about' }],
         followUp: {
-          question: 'क्या आप सुरेंद्र सर के बारे में और जानना चाहेंगे?',
+          question: 'क्या आप सुरेंद्र सर के बारे में भी जानना चाहेंगे?',
           topicId: 'teacher_surendra_sir',
         },
       };
@@ -805,7 +809,7 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
       'सुरेंद्र', 'सर', 'शिक्षक', 'संचालक', 'योग्यता', 'अनुभव', 'डिग्री',
     ],
     semanticSummary:
-      'Surendra Sir is the founder and teacher of Advice Coaching Classes with M.A. (Political Science), ITI, CITS (Electrician) qualifications and 8 years of teaching experience, teaching English for Classes 6 to 12.',
+      'Surendra Sir is the founder and teacher of Advice Coaching Classes with M.A. (Political Science), ITI, CITS (Electrician) qualifications and 8 years of teaching experience.',
     buildAnswer: (lang, queryNorm, siteData) => {
       const quals =
         siteData?.teacher?.qualifications?.trim() || 'M.A. (Political Science), ITI, CITS (Electrician)';
@@ -818,58 +822,26 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
 
       if (lang === 'en') {
         if (askingQual && !askingExp) {
-          return {
-            text: `Surendra Sir's qualifications are ${quals}.`,
-            followUp: {
-              question: 'Would you like to know about his teaching experience?',
-              topicId: 'teacher_surendra_sir',
-            },
-          };
+          return { text: `Surendra Sir's qualifications are ${quals}.` };
         }
         if (askingExp && !askingQual) {
-          return {
-            text: `Surendra Sir has ${exp} of teaching experience.`,
-            followUp: {
-              question: 'Would you like to know his qualifications and subject focus?',
-              topicId: 'classes_and_curriculum',
-            },
-          };
+          return { text: `Surendra Sir has ${exp} of teaching experience.` };
         }
         return {
-          text: `Surendra Sir is the founder and teacher of Advice Coaching Classes. His qualifications are ${quals}, and he has ${exp} of teaching experience. He focuses on teaching English for Classes 6 to 12.`,
+          text: `Surendra Sir is the founder and teacher of Advice Coaching Classes. Qualifications: ${quals}. Experience: ${exp}. He teaches English for Classes 6 to 12.`,
           suggestedActions: [{ label: 'Teacher Profile', action: 'nav_about' }],
-          followUp: {
-            question: 'Would you like to know how to contact the coaching?',
-            topicId: 'contact_and_location',
-          },
         };
       }
 
       if (askingQual && !askingExp) {
-        return {
-          text: `जी, सुरेंद्र सर की योग्यता ${qualsHi} है।`,
-          followUp: {
-            question: 'क्या आप उनके पढ़ाने के अनुभव के बारे में भी जानना चाहेंगे?',
-            topicId: 'teacher_surendra_sir',
-          },
-        };
+        return { text: `जी, सुरेंद्र सर की योग्यता ${qualsHi} है।` };
       }
       if (askingExp && !askingQual) {
-        return {
-          text: `जी, सुरेंद्र सर के पास ${expHi} का पढ़ाने का बहुत अच्छा अनुभव है।`,
-          followUp: {
-            question: 'क्या आप उनकी योग्यता और मुख्य विषय के बारे में जानना चाहेंगे?',
-            topicId: 'classes_and_curriculum',
-          },
-        };
+        return { text: `जी, सुरेंद्र सर के पास ${expHi} का पढ़ाने का अनुभव है।` };
       }
       return {
-        text: `जी, सुरेंद्र सर एडवाइस कोचिंग क्लासेस के संस्थापक और मार्गदर्शक शिक्षक हैं। उनकी योग्यता ${qualsHi} है और उनके पास ${expHi} का पढ़ाने का अनुभव है। वे कक्षा 6 से 12 तक के विद्यार्थियों को मुख्य रूप से अंग्रेज़ी बहुत सरल भाषा में पढ़ाते हैं।`,
+        text: `जी, सुरेंद्र सर Advice Coaching Classes के संस्थापक और शिक्षक हैं। उनकी योग्यता ${qualsHi} है और उनके पास ${expHi} का अनुभव है। वे कक्षा 6 से 12 तक मुख्य रूप से English पढ़ाते हैं।`,
         suggestedActions: [{ label: 'शिक्षक परिचय देखें', action: 'nav_about' }],
-        followUp: {
-          question: 'क्या आप कोचिंग का पता या संपर्क जानकारी जानना चाहेंगे?',
-          topicId: 'contact_and_location',
-        },
       };
     },
   },
@@ -888,50 +860,26 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
       'Advice Coaching Classes teaches students from Class 6 to Class 12 with English as the primary subject.',
     buildAnswer: (lang, queryNorm, siteData) => {
       const subjects = getVerifiedSubjectsList(siteData);
-      const askingSubjects = /(subject|subjects|vishay|english|विषय|इंग्लिश|अंग्रेजी|अंग्रेज़ी|कौन-से विषय|कौन से विषय)/.test(
-        queryNorm,
-      );
+      const askingSubjects = /(subject|subjects|vishay|english|विषय|इंग्लिश|अंग्रेजी|अंग्रेज़ी)/.test(queryNorm);
 
       if (lang === 'en') {
-        if (askingSubjects) {
-          const extra =
-            subjects.length > 0
-              ? ` Listed subjects: ${subjects.join(', ')}.`
-              : ' English is confirmed as the primary subject taught here. For details on any other subject, please confirm directly with Surendra Sir.';
-          return {
-            text: `Classes 6 to 12 are taught at Advice Coaching Classes.${extra}`,
-            suggestedActions: [{ label: 'Open Notes', action: 'nav_notes' }],
-          };
-        }
+        const extra =
+          subjects.length > 0
+            ? ` Listed subjects: ${subjects.join(', ')}.`
+            : ' English is the primary subject taught here. For details on any other subject, please check with Surendra Sir.';
         return {
-          text: `Advice Coaching Classes teaches students from Class 6 to Class 12, with English as the primary subject.`,
-          followUp: {
-            question: 'Would you like to know about the subjects taught here?',
-            topicId: 'classes_and_curriculum',
-          },
+          text: `Classes 6 to 12 are taught at Advice Coaching Classes.${askingSubjects ? extra : ''}`,
+          suggestedActions: [{ label: 'Open Notes', action: 'nav_notes' }],
         };
       }
 
-      if (askingSubjects) {
-        const extra =
-          subjects.length > 0
-            ? ` उपलब्ध जानकारी के अनुसार यहाँ ${subjects.join(', ')} पढ़ाए जाते हैं।`
-            : ' यहाँ मुख्य विषय अंग्रेज़ी है। किसी अन्य विषय की पक्की जानकारी के लिए आप सुरेंद्र सर से सीधे बात कर सकते हैं।';
-        return {
-          text: `जी, यहाँ कक्षा 6 से 12 तक के विद्यार्थियों को पढ़ाया जाता है।${extra}`,
-          suggestedActions: [{ label: 'नोट्स देखें', action: 'nav_notes' }],
-          followUp: {
-            question: 'क्या आप नोट्स और पीडीएफ के बारे में भी जानना चाहेंगे?',
-            topicId: 'notes_and_pdf_resources',
-          },
-        };
-      }
+      const extra =
+        subjects.length > 0
+          ? ` उपलब्ध जानकारी के अनुसार यहाँ ${subjects.join(', ')} पढ़ाए जाते हैं।`
+          : ' यहाँ मुख्य विषय English है। किसी अन्य विषय की पक्की जानकारी के लिए आप सुरेंद्र सर से सीधे बात कर सकते हैं।';
       return {
-        text: `जी, यहाँ कक्षा 6 से 12 तक के विद्यार्थियों को पढ़ाया जाता है।`,
-        followUp: {
-          question: 'क्या आप यहाँ पढ़ाए जाने वाले विषयों के बारे में भी जानना चाहते हैं?',
-          topicId: 'classes_and_curriculum',
-        },
+        text: `जी, यहाँ कक्षा 6 से 12 तक के विद्यार्थियों को पढ़ाया जाता है।${askingSubjects ? extra : ''}`,
+        suggestedActions: [{ label: 'नोट्स खोलें', action: 'nav_notes' }],
       };
     },
   },
@@ -941,7 +889,7 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
     titleHi: 'पता और संपर्क',
     titleEn: 'Location & Contact',
     keywords: [
-      'address', 'location', 'located', 'situated', 'where', 'place', 'pata', 'kaha', 'kahan',
+      'address', 'location', 'located', 'situated', 'where', 'pata', 'kaha', 'kahan',
       'ramauli', 'darbhanga', 'bihar', 'phone', 'mobile', 'number', 'call', 'whatsapp',
       'email', 'mail', 'map', 'maps', 'contact', 'sampark',
       'पता', 'कहाँ', 'कहा', 'रामौली', 'दरभंगा', 'बिहार', 'फोन', 'नंबर', 'संपर्क', 'व्हाट्सएप',
@@ -964,7 +912,7 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
       if (lang === 'en') {
         if (askingPhone && !phone) {
           return {
-            text: 'No phone number is currently saved in the app records. You can check the Contact page or visit the coaching center in Ramauli, Darbhanga.',
+            text: 'No phone number is currently saved in the app records. Please check the Contact page or visit Ramauli, Darbhanga.',
             suggestedActions: actions,
           };
         }
@@ -977,17 +925,15 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
 
       if (askingPhone && !phone) {
         return {
-          text: 'जी, अभी ऐप में कोई फोन नंबर दर्ज नहीं है। आप नीचे दिए बटन से संपर्क पन्ना खोल सकते हैं या रामौली, दरभंगा आकर सुरेंद्र सर से मिल सकते हैं।',
+          text: 'जी, अभी ऐप में कोई फोन नंबर दर्ज नहीं है। आप Contact पन्ना खोल सकते हैं या रामौली, दरभंगा आकर सुरेंद्र सर से मिल सकते हैं।',
           suggestedActions: actions,
         };
       }
 
-      const partsHi = [`जी, एडवाइस कोचिंग क्लासेस ${addrHi}, बिहार में स्थित है।`];
-      if (phone) partsHi.push(`फोन नंबर है: ${phone}।`);
-      if (email) partsHi.push(`ईमेल पता है: ${email}।`);
+      const partsHi = [`जी, Advice Coaching Classes ${addrHi}, बिहार में स्थित है।`];
+      if (phone) partsHi.push(`फोन नंबर: ${phone}।`);
+      if (email) partsHi.push(`ईमेल: ${email}।`);
       if (hours) partsHi.push(`समय: ${formatOfficeHoursHi(hours)}।`);
-      if (!phone) partsHi.push('संपर्क के बाकी विकल्प देखने के लिए आप संपर्क पन्ना खोल सकते हैं।');
-
       return { text: partsHi.join(' '), suggestedActions: actions };
     },
   },
@@ -1011,16 +957,16 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
       actions.push({ label: lang === 'en' ? 'Open Contact' : 'संपर्क देखें', action: 'nav_contact' });
 
       if (lang === 'en') {
-        const extra = hours ? ` Recorded office hours are: ${hours}.` : '';
+        const extra = hours ? ` Recorded office hours: ${hours}.` : '';
         return {
-          text: `Exact fees, batch timings, and admission dates are not currently saved in the app data.${extra} Please contact Surendra Sir directly for accurate details.`,
+          text: `Exact fees, batch timings, and admission dates are not saved in the app data right now.${extra} Please contact Surendra Sir directly for accurate details.`,
           suggestedActions: actions,
         };
       }
 
-      const extraHi = hours ? ` अभी यहाँ दर्ज समय: ${formatOfficeHoursHi(hours)}।` : '';
+      const extraHi = hours ? ` अभी दर्ज समय: ${formatOfficeHoursHi(hours)}।` : '';
       return {
-        text: `जी, अभी ऐप के डेटा में सटीक फीस, बैच का समय या प्रवेश की तारीख दर्ज नहीं है।${extraHi} सटीक जानकारी के लिए कृपया सीधे सुरेंद्र सर से संपर्क करें।`,
+        text: `जी, अभी ऐप के डेटा में सटीक फीस, बैच का समय या प्रवेश की तारीख दर्ज नहीं है।${extraHi} सही जानकारी के लिए कृपया सीधे सुरेंद्र सर से संपर्क करें।`,
         suggestedActions: actions,
       };
     },
@@ -1028,66 +974,56 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
   {
     id: 'notes_and_pdf_resources',
     category: 'notes',
-    titleHi: 'नोट्स, पीडीएफ और फोटो नोट्स',
-    titleEn: 'Notes, PDFs & Photo Notes',
+    titleHi: 'नोट्स, पीडीएफ और सेल्फ नोट्स',
+    titleEn: 'Notes, PDFs & Self Notes',
     keywords: [
       'note', 'notes', 'pdf', 'pdfs', 'photo', 'photos', 'study material', 'material',
       'download', 'self note', 'self notes', 'my notes', 'notebook', 'create note',
       'नोट्स', 'पीडीएफ', 'फोटो', 'सामग्री', 'सेल्फ नोट', 'माई नोट्स', 'नोटबुक',
     ],
     semanticSummary:
-      'Students can view available PDF notes, photo notes, and personal offline self-notes inside the Notes section.',
+      'Students can view PDF notes, photo notes, and personal offline self-notes inside the Notes section.',
     buildAnswer: (lang, queryNorm, siteData) => {
       const pubNotes = (siteData?.learningHub || []).filter((n) => n.published);
       const pdfCount = pubNotes.filter((n) => n.resourceKind === 'pdf' || Boolean(n.pdfUrl)).length;
       const photoCount = (siteData?.gallery || []).filter(
         (g) => g.published && g.mediaType === 'image',
       ).length;
-      const askingSelfNote = /(self note|my notes|notebook|create note|सेल्फ नोट|माई नोट्स|नोटबुक)/.test(
-        queryNorm,
-      );
+      const askingSelfNote = /(self note|my notes|notebook|create note|सेल्फ नोट|माई नोट्स|नोटबुक)/.test(queryNorm);
 
       if (lang === 'en') {
         if (askingSelfNote) {
           return {
-            text: 'My Notes is your personal notebook inside the app. You can create, edit, favorite, and save notes directly on your device so they remain available offline.',
+            text: 'How to use Self Notes (My Notes):\n1. Open Notes → My Notes.\n2. Tap Create Note to write, edit, favorite, or style your page.\n3. Notes save automatically offline on your device and sync when online.\nYou can also scan text from a photo using OCR.',
             suggestedActions: [{ label: 'Open My Notes', action: 'nav_self_notes' }],
           };
         }
         return {
-          text: `In the Notes section, you can access PDF Notes, Photo Notes, My Notes, and Create Notes.`,
+          text: `How to use Notes & PDFs:\n1. Open the Notes section from navigation.\n2. Pick PDF Notes, Photo Notes, or My Notes (Self Notes).\n3. Tap any PDF or photo note to read or download it.${pdfCount > 0 ? ` Currently ${pdfCount} PDF(s) and ${photoCount} photo note(s) are published.` : ''}`,
           suggestedActions: [{ label: 'Open Notes', action: 'nav_notes' }],
         };
       }
 
       if (askingSelfNote) {
         return {
-          text: 'जी, मेरे नोट्स आपकी अपनी डिजिटल कॉपी है। इसमें आप अपने खुद के नोट्स लिख सकते हैं, सुधार सकते हैं और अपने फ़ोन में सुरक्षित रख सकते हैं ताकि बिना इंटरनेट के भी पढ़ सकें।',
+          text: 'जी, Self Notes (My Notes) आपकी अपनी डिजिटल कॉपी है। इसे ऐसे इस्तेमाल करें:\n1. Notes → My Notes खोलें।\n2. नया नोट बनाने के लिए Create Note दबाएँ।\n3. लिखने पर नोट अपने आप ऑफ़लाइन सुरक्षित हो जाता है और नेट मिलने पर सिंक होता है।\nआप फोटो से अक्षर निकालने (OCR) की सुविधा भी इस्तेमाल कर सकते हैं।',
           suggestedActions: [{ label: 'मेरे नोट्स खोलें', action: 'nav_self_notes' }],
-          followUp: {
-            question: 'क्या आप फोटो से अक्षर निकालने वाली सुविधा के बारे में जानना चाहेंगे?',
-            topicId: 'ocr_scanner_guide',
-          },
         };
       }
       const countsHi =
         pdfCount > 0 || photoCount > 0
-          ? ` अभी यहाँ ${pdfCount} पीडीएफ और ${photoCount} फोटो नोट्स उपलब्ध हैं।`
+          ? ` अभी यहाँ ${pdfCount} PDF और ${photoCount} फोटो नोट्स उपलब्ध हैं।`
           : '';
       return {
-        text: `जी, ऐप के नोट्स भाग में आपको पीडीएफ नोट्स, फोटो नोट्स, मेरे नोट्स और नए नोट्स लिखने की सुविधा मिलती है।${countsHi}`,
+        text: `जी, Notes और PDF देखने का तरीका:\n1. नेविगेशन से Notes भाग खोलें।\n2. अपनी पसंद से PDF Notes, Photo Notes या My Notes (Self Notes) चुनें।\n3. किसी भी PDF या फोटो पर टैप करके आसानी से पढ़ें।${countsHi}`,
         suggestedActions: [{ label: 'नोट्स खोलें', action: 'nav_notes' }],
-        followUp: {
-          question: 'क्या आप फोटो से अक्षर निकालने वाली सुविधा के बारे में जानना चाहेंगे?',
-          topicId: 'ocr_scanner_guide',
-        },
       };
     },
   },
   {
     id: 'ocr_scanner_guide',
     category: 'ocr',
-    titleHi: 'फोटो से लिखावट स्कैन करना',
+    titleHi: 'फोटो से लिखावट स्कैन करना (OCR)',
     titleEn: 'Offline OCR Scanner',
     keywords: [
       'ocr', 'scan', 'scanner', 'camera', 'photo to text', 'image to text', 'text scan',
@@ -1098,12 +1034,12 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
     buildAnswer: (lang) => {
       if (lang === 'en') {
         return {
-          text: 'The app includes an offline OCR option inside the Notes / Create Note flow. You can select or capture a clear photo of printed text, extract the text on your device, and insert it directly into your note.',
+          text: 'To scan text from a photo into Self Notes:\n1. Open Notes → My Notes and open/create a note.\n2. Tap the OCR / Scan button.\n3. Select or capture a clear photo of printed text.\n4. Insert the extracted text straight into your note.',
           suggestedActions: [{ label: 'Open Notes', action: 'nav_notes' }],
         };
       }
       return {
-        text: 'जी, हमारे ऐप के नोट्स और नए नोट्स बनाने वाले भाग में बिना इंटरनेट के भी फोटो से लिखावट पढ़ने की सुविधा है। आप किसी भी साफ़ फोटो को चुनिए या कैमरे से खींचिए, लिखा हुआ पाठ तुरंत आपके नोट में आ जाएगा।',
+        text: 'जी, फोटो से लिखावट निकालकर नोट में जोड़ना बहुत आसान है:\n1. Notes → My Notes खोलकर कोई नोट चुनें या नया बनाएँ।\n2. OCR / Scan बटन दबाएँ।\n3. किसी साफ़ पेज की फोटो चुनें या कैमरे से खींचें।\n4. निकली हुई लिखावट तुरंत आपके नोट में जुड़ जाती है।',
         suggestedActions: [{ label: 'नोट्स खोलें', action: 'nav_notes' }],
       };
     },
@@ -1122,35 +1058,19 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
     semanticSummary:
       'Website developed by Hariom Kumar, the first student of Surendra Sir, studying Class 11 Commerce (BSEB), scored 387 marks in Matric, Class 12 in 2027, board exam in February 2028.',
     buildAnswer: (lang, queryNorm) => {
-      const askingStudies = /(padhai|padhta|study|studying|class|marks|number|result|387|commerce|matric|पढ़|पढ़ाई|अंक|नंबर|मैट्रिक|कॉमर्स)/.test(
-        queryNorm,
-      );
-      const askingRelation = /(surendra sir ka|first student|relation|rishta|कौन है|पहला छात्र)/.test(
-        queryNorm,
-      );
-
+      const askingStudies = /(padhai|padhta|study|studying|class|marks|number|result|387|commerce|matric|पढ़|पढ़ाई|अंक|नंबर|मैट्रिक|कॉमर्स)/.test(queryNorm);
       if (lang === 'en') {
-        if (askingStudies && !askingRelation) {
-          return {
-            text: 'Hariom Kumar is currently studying in Class 11 (Commerce stream) under the Bihar Board (BSEB). He scored 387 marks in Class 10 (Matric), will enter Class 12 in 2027, and will take the Class 12 board exam in February 2028.',
-            suggestedActions: [{ label: 'Developer Info', action: 'nav_about' }],
-          };
-        }
         return {
-          text: 'This website was developed by Hariom Kumar, who is the first student of Surendra Sir. He is studying in Class 11 (Commerce, BSEB) and scored 387 marks in his Matric exam. He will move to Class 12 in 2027 and appear for the Class 12 board exam in February 2028.',
+          text: askingStudies
+            ? 'Hariom Kumar is studying Class 11 (Commerce, BSEB). He scored 387 marks in Matric, will enter Class 12 in 2027, and will take the Class 12 board exam in February 2028.'
+            : 'This website was developed by Hariom Kumar, the first student of Surendra Sir. He is studying Class 11 (Commerce, BSEB), scored 387 marks in Matric, enters Class 12 in 2027, and takes his Class 12 board exam in February 2028.',
           suggestedActions: [{ label: 'Developer Info', action: 'nav_about' }],
         };
       }
-
-      if (askingStudies && !askingRelation) {
-        return {
-          text: 'जी, हरिओम कुमार अभी बिहार बोर्ड से कक्षा ग्यारहवीं में कॉमर्स विषय की पढ़ाई कर रहे हैं। उनके मैट्रिक यानी दसवीं की परीक्षा में 387 अंक आए थे। वे 2027 में बारहवीं कक्षा में जाएँगे और फरवरी 2028 में अपनी बारहवीं की बोर्ड परीक्षा देंगे।',
-          suggestedActions: [{ label: 'हमारे बारे में देखें', action: 'nav_about' }],
-        };
-      }
-
       return {
-        text: 'जी, यह वेबसाइट हरिओम कुमार ने बनाई है। वे सुरेंद्र सर के सबसे पहले छात्र हैं। अभी वे बिहार बोर्ड से कक्षा ग्यारहवीं में कॉमर्स पढ़ रहे हैं और उनके मैट्रिक में 387 अंक आए थे। वे 2027 में बारहवीं में जाएँगे और फरवरी 2028 में अपनी बोर्ड परीक्षा देंगे।',
+        text: askingStudies
+          ? 'जी, हरिओम कुमार अभी बिहार बोर्ड से कक्षा 11 (Commerce) में पढ़ रहे हैं। उनके मैट्रिक में 387 अंक आए थे। वे 2027 में 12वीं में जाएँगे और फरवरी 2028 में बोर्ड परीक्षा देंगे।'
+          : 'जी, यह वेबसाइट हरिओम कुमार ने बनाई है। वे सुरेंद्र सर के सबसे पहले छात्र हैं। अभी वे बिहार बोर्ड से कक्षा 11 (Commerce) पढ़ रहे हैं, उनके मैट्रिक में 387 अंक आए थे, और वे फरवरी 2028 में 12वीं की बोर्ड परीक्षा देंगे।',
         suggestedActions: [{ label: 'हमारे बारे में देखें', action: 'nav_about' }],
       };
     },
@@ -1158,30 +1078,27 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
   {
     id: 'study_tips',
     category: 'study_tips',
-    titleHi: 'मन लगाकर पढ़ाई करने के उपाय',
-    titleEn: 'Study Tips & Encouragement',
+    titleHi: 'English पढ़ने के आसान उपाय',
+    titleEn: 'English Study Tips',
     keywords: [
       'padhai kaise', 'kaise padhe', 'study tip', 'tips', 'english kaise sikhe', 'yaad kaise',
       'exam ki taiyari', 'topper', 'पढ़ाई कैसे', 'कैसे पढ़ें', 'याद कैसे', 'परीक्षा की तैयारी',
       'अंग्रेज़ी कैसे सीखें', 'अंग्रेजी कैसे सीखें', 'मन लगाकर',
     ],
-    semanticSummary: 'Practical, gentle study tips for school students.',
+    semanticSummary: 'Practical, gentle study tips for English students.',
     buildAnswer: (lang, queryNorm) => {
       const askingEnglish = /(english|अंग्रेज़ी|अंग्रेजी|इंग्लिश)/.test(queryNorm);
       if (lang === 'en') {
         return {
           text: askingEnglish
-            ? 'Read a short English paragraph aloud every day, note down five new words with Hindi meanings, and practice small sentences regularly.'
-            : 'Study in short focused blocks of 30 minutes, revise your notes the same evening, and practice past questions without stress.',
-        };
-      }
-      if (askingEnglish) {
-        return {
-          text: 'जी, अंग्रेज़ी सीखना बहुत आसान है। रोज़ बस पाँच नए शब्द और उनके हिंदी अर्थ लिखिए, छोटे-छोटे वाक्य बोलने का अभ्यास कीजिए और रोज़ दस मिनट एक छोटा पाठ ज़ोर से पढ़िए। धीरे-धीरे आपका आत्मविश्वास अपने आप बढ़ जाएगा।',
+            ? 'Read one short English paragraph aloud every day, note 5 new words with Hindi meanings, and revise one grammar rule (like Tenses or Articles) with 3 small sentences.'
+            : 'Study in calm 30-minute blocks, write important points in your Self Notes, and revise the same evening without stress.',
         };
       }
       return {
-        text: 'जी, बहुत अच्छा सवाल पूछा आपने। पढ़ाई को बोझ समझकर नहीं बल्कि छोटे-छोटे कदमों में कीजिए—हर दिन आधा घंटा बिना फ़ोन के पढ़िए, कठिन बातों को अपनी कॉपी में आसान शब्दों में लिखिए और सोने से पहले एक बार दोहरा लीजिए। आपकी मेहनत एक दिन ज़रूर रंग लाएगी।',
+        text: askingEnglish
+          ? 'जी, English सीखना बहुत आसान है! रोज़ बस 5 नए शब्द और उनके हिंदी अर्थ लिखें, एक छोटा paragraph ज़ोर से पढ़ें और किसी एक grammar topic (जैसे Tense या Article) के 3 छोटे वाक्य बनाएँ। धीरे-धीरे आपका आत्मविश्वास अपने आप बढ़ जाएगा।'
+          : 'जी, पढ़ाई को बोझ समझकर नहीं बल्कि छोटे-छोटे कदमों में कीजिए—रोज़ 30 मिनट ध्यान से पढ़ें, मुख्य बातें अपने Self Notes में लिखें और सोने से पहले एक बार दोहरा लें।',
       };
     },
   },
@@ -1197,7 +1114,7 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
       'ऐप', 'वेबसाइट', 'फीचर', 'सुविधा', 'इंस्टॉल', 'थीम', 'प्रोफाइल', 'सेटिंग्स', 'ऑफ़लाइन', 'इस्तेमाल',
     ],
     semanticSummary:
-      'Explains how to install the app, switch themes, edit Student Profile, and use offline notes.',
+      'Explains how to install the app, switch themes, edit Student Profile, and use website features.',
     buildAnswer: (lang, queryNorm) => {
       const askingInstall = /(install|download app|pwa|home screen|इंस्टॉल|डाउनलोड)/.test(queryNorm);
       const askingTheme = /(theme|color|navy|dark|light|थीम|रंग|डार्क|लाइट)/.test(queryNorm);
@@ -1206,42 +1123,48 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
       if (lang === 'en') {
         if (askingInstall) {
           return {
-            text: 'You can install this app from the Install App button in the top header or inside Settings.',
+            text: 'To install this app on your phone: tap the Install App button in the top header or inside Settings. It will appear directly on your home screen.',
             suggestedActions: [{ label: 'Open Settings', action: 'nav_settings' }],
           };
         }
         if (askingTheme) {
           return {
-            text: 'The default theme is Navy Blue. You can switch between Navy Blue, Dark, and Light themes from the top header or inside Settings.',
+            text: 'The default theme is Navy Blue. Switch between Navy Blue, Dark, and Light themes from the header or Settings.',
             suggestedActions: [{ label: 'Open Settings', action: 'nav_settings' }],
           };
         }
+        if (askingProfile) {
+          return {
+            text: 'Open Settings → Student Profile to save your name, class (6th–12th), and avatar/photo.',
+            suggestedActions: [{ label: 'Open Profile', action: 'open_profile' }],
+          };
+        }
         return {
-          text: 'Use About for coaching details, Notes for PDF/Photo/My Notes, Settings for themes & profile, and Contact to reach Surendra Sir.',
+          text: 'Available features: Home (updates & gallery), Notes (PDFs, Photo Notes & My Notes with OCR), About (Surendra Sir & coaching info), Contact (call, map & ratings), Settings (theme, language, profile, offline sync & Admin Panel), and this Personal AI Assistant for Website & English help.',
           suggestedActions: [{ label: 'Open Notes', action: 'nav_notes' }],
         };
       }
 
       if (askingInstall) {
         return {
-          text: 'जी, इस ऐप को अपने फ़ोन में रखने के लिए ऊपर पट्टी पर या सेटिंग्स में दिए गए इंस्टॉल बटन को दबाइए। इसके बाद यह सीधे आपकी होम स्क्रीन से खुल जाएगा।',
+          text: 'जी, इस ऐप को फ़ोन में Install करने का आसान तरीका:\n1. ऊपर पट्टी पर या Settings में "Install App" बटन दबाएँ।\n2. Confirm करें—अब यह सीधे आपकी Home Screen से ऐप की तरह खुलेगा और ऑफ़लाइन भी काम करेगा।',
           suggestedActions: [{ label: 'सेटिंग्स खोलें', action: 'nav_settings' }],
         };
       }
       if (askingTheme) {
         return {
-          text: 'जी, ऐप का मुख्य रंग गहरा नीला है। आप ऊपर पट्टी या सेटिंग्स से जब चाहें इसे गहरा नीला, काला या हल्का रंग कर सकते हैं।',
+          text: 'जी, ऐप का मुख्य रंग गहरा नीला (Navy Blue) है। आप ऊपर पट्टी या Settings से इसे कभी भी Navy Blue, Dark या Light कर सकते हैं।',
           suggestedActions: [{ label: 'सेटिंग्स खोलें', action: 'nav_settings' }],
         };
       }
       if (askingProfile) {
         return {
-          text: 'जी, अपना नाम, कक्षा और तस्वीर बदलने के लिए ऊपर से या सेटिंग्स से अपनी प्रोफाइल खोल लीजिए। आपके सभी नोट्स आपके फ़ोन में सुरक्षित रहते हैं।',
+          text: 'जी, अपना नाम, कक्षा और तस्वीर बदलने के लिए Settings से Student Profile खोल लीजिए।',
           suggestedActions: [{ label: 'प्रोफाइल खोलें', action: 'open_profile' }],
         };
       }
       return {
-        text: 'जी, यहाँ मुख्य पन्ने पर कोचिंग की जानकारी है, नोट्स में पीडीएफ और अपनी कॉपी मिलती है, हमारे बारे में भाग में सुरेंद्र सर व हरिओम कुमार की जानकारी है, और सेटिंग्स से आप रंग व प्रोफाइल बदल सकते हैं।',
+        text: 'जी, हमारी वेबसाइट में ये सभी वास्तविक सुविधाएँ उपलब्ध हैं:\n• Home: ताज़ा सूचनाएँ और गैलरी\n• Notes: PDF Notes, Photo Notes और Self Notes (ऑफ़लाइन व OCR सहित)\n• About: सुरेंद्र सर, हरिओम कुमार और कोचिंग परिचय\n• Contact: पता, नक्शा, संपर्क व रेटिंग\n• Settings: Theme, Language, Profile, Offline Sync व Admin Panel।',
         suggestedActions: [{ label: 'नोट्स खोलें', action: 'nav_notes' }],
       };
     },
@@ -1258,20 +1181,26 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
     semanticSummary: 'The motto of Advice Coaching Classes is TO STRUGGLE, TAKE SUCCESS.',
     buildAnswer: (lang, _queryNorm, siteData) => {
       const motto = siteData?.coaching?.tagline?.trim() || 'TO STRUGGLE, TAKE SUCCESS.';
-      if (lang === 'en') {
-        return {
-          text: `The motto of Advice Coaching Classes is "${motto}".`,
-        };
-      }
       return {
-        text: `जी, एडवाइस कोचिंग क्लासेस का बहुत ही प्रेरणादायक ध्येय वाक्य है—संघर्ष करो, सफलता प्राप्त करो। यानी सच्ची मेहनत से हर सपना पूरा हो सकता है।`,
+        text:
+          lang === 'en'
+            ? `The motto of Advice Coaching Classes is "${motto}".`
+            : `जी, Advice Coaching Classes का ध्येय वाक्य है—संघर्ष करो, सफलता प्राप्त करो ("${motto}")।`,
       };
     },
   },
 ];
 
+export function hasUnsupportedFacilityQuery(norm: string): boolean {
+  const unsupported = [
+    'swimming pool', 'hostel', 'gym', 'bus', 'transport', 'mess', 'canteen',
+    'scholarship', 'online payment', 'fee payment', 'live class', 'zoom class',
+    'हॉस्टल', 'बस सेवा', 'कैंटीन', 'ऑनलाइन पेमेंट', 'लाइव क्लास', 'जिम', 'स्विमिंग पूल',
+  ];
+  return unsupported.some((u) => norm.includes(u));
+}
+
 export function isOutOfDomainQuery(_rawQuery: string, _hasActiveContext = false): boolean {
-  // Warm general-purpose companion mode: never harshly reject everyday or GK questions!
   return false;
 }
 
@@ -1282,22 +1211,16 @@ export function searchKnowledgeBaseFast(
   const norm = normalizeQueryText(rawQuery);
   if (!norm) return { item: null, score: 0 };
 
-  if (
-    /(surendra sir ka kaun|surendra sir ka kon|सुरेंद्र सर का कौन|सर का कौन है|sir ka kaun hai|sir ka kon hai)/.test(
-      norm,
-    )
-  ) {
+  if (/(surendra sir ka kaun|surendra sir ka kon|सुरेंद्र सर का कौन|सर का कौन है|sir ka kaun hai|sir ka kon hai)/.test(norm)) {
     const dev = KNOWLEDGE_BASE_ITEMS.find((i) => i.id === 'developer_hariom_kumar');
     if (dev) return { item: dev, score: 40 };
   }
 
-  // Unsupported facilities check (never hallucinate hostel, bus, swimming pool, etc.)
-  const unsupported = ['swimming pool', 'hostel', 'gym', 'bus', 'transport', 'mess', 'canteen', 'scholarship', 'हॉस्टल', 'बस सेवा', 'कैंटीन'];
-  if (unsupported.some((u) => norm.includes(u))) {
+  if (hasUnsupportedFacilityQuery(norm)) {
     return { item: null, score: 0 };
   }
 
-  // Context-aware follow-up resolution
+  // Context-aware follow-up resolution inside the current isolated session
   if (context?.lastTopicId === 'teacher_surendra_sir') {
     if (/(qualification|degree|experience|anubhav|subject|योग्यता|अनुभव|डिग्री|कितने साल)/.test(norm)) {
       const teacher = KNOWLEDGE_BASE_ITEMS.find((i) => i.id === 'teacher_surendra_sir');
@@ -1331,11 +1254,7 @@ export function searchKnowledgeBaseFast(
           ? tokens.includes(kwNorm)
           : kwNorm.length >= 4 && norm.includes(kwNorm);
         if (matchedSingle) {
-          if (kwNorm === 'coaching' || kwNorm === 'classes' || kwNorm === 'advice') {
-            score += 2;
-          } else {
-            score += 7;
-          }
+          score += kwNorm === 'coaching' || kwNorm === 'classes' || kwNorm === 'advice' ? 2 : 7;
         }
       }
     }
@@ -1362,9 +1281,7 @@ export function searchKnowledgeBaseFast(
 
     if (item.id === 'developer_hariom_kumar') {
       if (
-        /(hariom|developer|kisne banayi|kisne banaya|who made|who built|first student|pehla student|387|commerce|2028)/.test(
-          norm,
-        ) ||
+        /(hariom|developer|kisne banayi|kisne banaya|who made|who built|first student|pehla student|387|commerce|2028)/.test(norm) ||
         (/(matric|10th|मैट्रिक)/.test(norm) && /(marks|number|result|kitne|kitna|अंक|नंबर)/.test(norm))
       ) {
         score += 22;
@@ -1432,10 +1349,7 @@ export interface ProcessedQueryResult {
   kind:
     | 'exact_kb'
     | 'semantic_kb'
-    | 'learned_memory'
-    | 'save_prompt'
-    | 'save_confirmed'
-    | 'general_knowledge'
+    | 'english_edu'
     | 'chitchat'
     | 'language_switch'
     | 'out_of_domain'
@@ -1443,6 +1357,4 @@ export interface ProcessedQueryResult {
     | 'unknown';
   suggestedActions: ChatbotSuggestedAction[];
   followUp?: { question: string; topicId: string };
-  pendingFactToSave?: string;
-  factToPersist?: LearnedFact;
 }

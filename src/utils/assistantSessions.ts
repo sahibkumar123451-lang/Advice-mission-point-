@@ -153,3 +153,22 @@ export function deleteSessionFromList(
   saveChatSessions(next);
   return next;
 }
+
+/**
+ * End the currently active session marker and return a brand-new isolated empty session.
+ * Previous non-empty conversations stay separately inside History and NEVER auto-load into a new chat.
+ */
+export function startFreshAssistantSession(lang: AssistantLang = 'hi'): {
+  sessions: AssistantChatSession[];
+  activeSession: AssistantChatSession;
+} {
+  saveActiveSessionId(null);
+  const savedSessions = loadChatSessions();
+  const activeSession = createEmptySession(lang);
+  return { sessions: savedSessions, activeSession };
+}
+
+export function endActiveAssistantSession(): void {
+  saveActiveSessionId(null);
+}
+

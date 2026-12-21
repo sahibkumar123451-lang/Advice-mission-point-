@@ -422,8 +422,8 @@ export function rankVoicesForLang(
       if (vn.includes('swara') || vn.includes('neerja') || vn.includes('lekha') || /hi-in-x-hi[af]/.test(vn)) {
         score += 45;
       }
-      if (isFemaleHindi) score += 85;
-      if (isMaleHindi && !isFemaleHindi) score -= 50;
+      if (isFemaleHindi) score += 110;
+      if (isMaleHindi && !isFemaleHindi) score -= 95;
       if (vn.includes('hindi') || vn.includes('हिन्दी')) score += 25;
       if (vn.includes('microsoft') && vl.startsWith('hi')) score += 20;
       if (isRoboticVoice(vn)) score -= 65;
@@ -461,8 +461,8 @@ export function rankVoicesForLang(
     if (vn.includes('natural') || vn.includes('neural') || vn.includes('wavenet') || vn.includes('neerja') || /en-in-x-en[ac]/.test(vn)) {
       score += 38;
     }
-    if (isFemaleEng) score += 80;
-    if (isMaleEng && !isFemaleEng) score -= 45;
+    if (isFemaleEng) score += 110;
+    if (isMaleEng && !isFemaleEng) score -= 95;
     if (isRoboticVoice(vn)) score -= 60;
     if (preferOffline && v.localService) score += 50;
     return Math.max(score, 1);
@@ -562,15 +562,15 @@ const KNOWN_FEMALE_VOICE_RE =
  */
 export function getNaturalPauseMs(chunkText: string): number {
   const t = chunkText.trim();
-  if (/(?:\.\.\.|…)$/.test(t)) return 310;
-  if (/[?？!！]$/.test(t)) return 260;
-  if (/[।.]$/.test(t)) return 220;
-  if (/[,;:—–]$/.test(t)) return 115;
-  return 120;
+  if (/(?:\.\.\.|…)$/.test(t)) return 260;
+  if (/[?？!！]$/.test(t)) return 215;
+  if (/[।.]$/.test(t)) return 175;
+  if (/[,;:—–]$/.test(t)) return 95;
+  return 95;
 }
 
 /**
- * Shape a sweet, clear, warm, expressive Google-like female prosody contour
+ * Shape a sweet, clear, warm, lively, slightly faster Google-like female prosody contour
  * with natural emotion for questions, greetings, and cheerful statements.
  */
 export function getHumanProsody(
@@ -587,8 +587,8 @@ export function getHumanProsody(
   const isKnownFemale = vn ? KNOWN_FEMALE_VOICE_RE.test(vn) : false;
   const isKnownMale = vn ? KNOWN_MALE_VOICE_RE.test(vn) && !isKnownFemale : false;
 
-  // Sweet, clear, smiling female register (like Google Assistant).
-  const basePitch = isKnownFemale ? 1.03 : isKnownMale ? 1.15 : 1.06;
+  // Sweet, bright, friendly, confident female register.
+  const basePitch = isKnownFemale ? 1.04 : isKnownMale ? 1.16 : 1.07;
   const pitchOffset = isQuestion
     ? 0.055
     : isExclaim
@@ -596,18 +596,18 @@ export function getHumanProsody(
       : isGreeting
         ? 0.035
         : chunkIdx % 2 === 0
-          ? 0.0
-          : -0.015;
+          ? 0.005
+          : -0.012;
 
   if (lang === 'en') {
-    const rate = isQuestion ? 0.97 : isExclaim ? 1.01 : isGreeting ? 0.98 : 0.99;
+    const rate = isQuestion ? 1.06 : isExclaim ? 1.1 : isGreeting ? 1.08 : 1.08;
     return {
       rate,
       pitch: Number((basePitch + pitchOffset).toFixed(3)),
     };
   }
 
-  const rate = isQuestion ? 0.96 : isExclaim ? 1.01 : isGreeting ? 0.98 : 0.99;
+  const rate = isQuestion ? 1.05 : isExclaim ? 1.09 : isGreeting ? 1.07 : 1.07;
   return {
     rate,
     pitch: Number((basePitch + pitchOffset).toFixed(3)),
@@ -900,7 +900,7 @@ async function fetchTtsArrayBuffer(
  * Fallback playback rate on legacy browsers without Web Audio API decodeAudioData.
  */
 function applyNaturalPlaybackRate(audio: HTMLAudioElement, _lang: AssistantLang): void {
-  const rate = 1.0;
+  const rate = 1.07;
   const el = audio as HTMLAudioElement & {
     preservesPitch?: boolean;
     mozPreservesPitch?: boolean;
@@ -1077,29 +1077,29 @@ async function playViaAudioContext(
       }
       const source = ctx.createBufferSource();
       source.buffer = decoded;
-      source.playbackRate.value = 1.0;
+      source.playbackRate.value = 1.05;
       try {
         if (typeof ctx.createBiquadFilter === 'function') {
           const subCut = ctx.createBiquadFilter();
           subCut.type = 'highpass';
-          subCut.frequency.value = 110;
+          subCut.frequency.value = 115;
           subCut.Q.value = 0.7;
 
           const sweetWarmth = ctx.createBiquadFilter();
           sweetWarmth.type = 'lowshelf';
           sweetWarmth.frequency.value = 260;
-          sweetWarmth.gain.value = 1.0;
+          sweetWarmth.gain.value = 0.8;
 
           const vocalClarity = ctx.createBiquadFilter();
           vocalClarity.type = 'peaking';
-          vocalClarity.frequency.value = 3000;
+          vocalClarity.frequency.value = 3200;
           vocalClarity.Q.value = 0.85;
-          vocalClarity.gain.value = 1.6;
+          vocalClarity.gain.value = 1.8;
 
           const silkyAir = ctx.createBiquadFilter();
           silkyAir.type = 'highshelf';
-          silkyAir.frequency.value = 6500;
-          silkyAir.gain.value = 0.8;
+          silkyAir.frequency.value = 6800;
+          silkyAir.gain.value = 1.0;
 
           const smoothTop = ctx.createBiquadFilter();
           smoothTop.type = 'lowpass';

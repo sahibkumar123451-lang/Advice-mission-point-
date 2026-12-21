@@ -45,7 +45,6 @@ import { APP_UPDATE_HISTORY, CURRENT_APP_UPDATE } from '../../utils/seedData';
 import { getAvatarPreset } from '../../utils/studentProfile';
 import type { AdminTab } from '../AdminPanel';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
-import { AdminAiTrainerCard } from '../settings/AdminAiTrainerCard';
 import { GreyMovingLineLoader } from '../ui/MotionPrimitives';
 
 interface SettingsScreenProps {
@@ -1065,11 +1064,6 @@ export function SettingsScreen({
         </div>
         </section>
       </div>
-
-      {/* Admin-only AI Training section — completely hidden from regular users */}
-      {isAdminUnlocked ? (
-        <AdminAiTrainerCard isHindi={isHindi} adminProofHash={adminProofHash} />
-      ) : null}
 
       {/* Attribution Footer */}
       <footer className="pt-4 pb-2 text-center border-t border-[var(--acc-border)]">

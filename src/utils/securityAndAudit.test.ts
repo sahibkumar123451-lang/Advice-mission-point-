@@ -15,19 +15,6 @@ import {
 } from '../server/adminAuth.ts';
 import { loginAdminWithPasscode } from './adminSessionClient.ts';
 import {
-  buildKnowledgeItem,
-  buildKnowledgeSearchIndex,
-  deduplicateKnowledgeItems,
-  findDuplicateKnowledgeIds,
-  parseBackupRestoreDataset,
-  parseCsvDataset,
-  parseDirectBulkText,
-  parseJsonDataset,
-  parseJsonlDataset,
-  searchAiKnowledgeBase,
-  type CloudAiKnowledgeItem,
-} from './aiKnowledgeStore.ts';
-import {
   computeSyncRetryDelayMs,
   createEmptySelfNote,
   enqueueSyncOperation,
@@ -308,86 +295,6 @@ test('static security invariants confirm zero hardcoded admin SHA-256 hash and s
   assert.ok(rules.includes('match /studentNotes/{uid}/items/{noteId}'));
   assert.ok(rules.includes('request.auth.uid == uid'));
   assert.ok(rules.includes('ownerUid == request.auth.uid'));
-});
-
-test('large knowledge database supports bulk TXT/JSON/CSV/restore parsing, deduplication, and fast indexed multilingual retrieval across 2500+ items', () => {
-  const bulkText = `
-Coaching timing kya hai? = Subah 5:30 AM se raat 9:00 PM tak batches chalte hain.
-Q: Surendra Sir ka address kya hai?
-A: Advice Coaching Classes, Ramauli, Darbhanga, Bihar mein hai.
-प्रश्न: फीस कितनी है?
-उत्तर: कक्षा 6 से 12 के अनुसार बहुत ही किफायती मासिक शुल्क है।
-
-यह एक बड़ा ज्ञान अनुच्छेद है जिसमें बिहार बोर्ड की परीक्षा तैयारी और साप्ताहिक टेस्ट के नियम लिखे हैं।
-`;
-  const parsedDirect = parseDirectBulkText(bulkText, 'Direct Bulk', 'Coaching');
-  assert.equal(parsedDirect.length, 4);
-
-  const parsedJson = parseJsonDataset(
-    JSON.stringify([{ question: 'Test Series kab hoti hai?', answer: 'Har Sunday ko Saptahik Test hota hai.', category: 'Exams & Results' }]),
-  );
-  assert.equal(parsedJson.length, 1);
-
-  const parsedJsonl = parseJsonlDataset(
-    '{"question":"Physics teacher?","answer":"Hariom Kumar aur Surendra Sir Physics padhate hain."}\n{"bad json\n',
-  );
-  assert.equal(parsedJsonl.length, 1);
-
-  const parsedCsv = parseCsvDataset('question,answer,category\n"Biology notes, Hindi","Class 12 Biology notes available hain.",Subjects');
-  assert.equal(parsedCsv.length, 1);
-
-  const restored = parseBackupRestoreDataset(
-    JSON.stringify([{ question: 'Restore Item', answer: 'Restored cleanly from JSON backup.', category: 'Custom' }]),
-    'backup.json',
-  );
-  assert.equal(restored.length, 1);
-
-  // Deduplication & duplicate scanning
-  const dupCopy: CloudAiKnowledgeItem = { ...parsedDirect[0], id: 'ak_dup_copy_001', updatedAt: '2025-01-01T00:00:00.000Z' };
-  const combinedWithDup = [...parsedDirect, dupCopy];
-  const dupIds = findDuplicateKnowledgeIds(combinedWithDup);
-  assert.deepEqual(dupIds, ['ak_dup_copy_001']);
-
-  const deduped = deduplicateKnowledgeItems([dupCopy, ...parsedCsv], parsedDirect);
-  assert.equal(deduped.duplicates, 1);
-  assert.equal(deduped.unique.length, 1);
-
-  // Benchmark 2,500+ entries with inverted index + Hinglish/Hindi synonym queries
-  const largeDb: CloudAiKnowledgeItem[] = [];
-  for (let i = 0; i < 2500; i += 1) {
-    largeDb.push(
-      buildKnowledgeItem({
-        id: `ak_bench_${i}`,
-        questionText: `Practice Topic Number ${i} Chapter ${i % 15}`,
-        answerText: `Detailed classroom revision explanation for topic ${i} in Bihar Board preparation.`,
-        category: 'Subjects',
-        keywordsText: `topic${i}, chapter${i % 15}`,
-      }),
-    );
-  }
-  largeDb.push(
-    buildKnowledgeItem({
-      id: 'ak_target_photosynthesis',
-      questionText: 'प्रकाश संश्लेषण (Photosynthesis) क्या है?',
-      answerText: 'पौधे सूर्य के प्रकाश और क्लोरोफिल की मदद से अपना भोजन बनाते हैं, इसे प्रकाश संश्लेषण कहते हैं।',
-      category: 'Subjects',
-      keywordsText: 'photosynthesis, prakash sanshleshan, science, biology',
-    }),
-    ...parsedDirect,
-  );
-
-  const t0 = performance.now();
-  const idx = buildKnowledgeSearchIndex(largeDb);
-  assert.equal(idx.docs.length, largeDb.length);
-  const res1 = searchAiKnowledgeBase('prakash sanshleshan kya hota hai', largeDb);
-  const res2 = searchAiKnowledgeBase('shulk fees kitni h', largeDb);
-  const res3 = searchAiKnowledgeBase('tymng kab se hai coaching ka', largeDb);
-  const elapsedMs = performance.now() - t0;
-
-  assert.equal(res1?.item.id, 'ak_target_photosynthesis');
-  assert.ok(res2?.item.answerText.includes('मासिक शुल्क'));
-  assert.ok(res3?.item.answerText.includes('5:30 AM'));
-  assert.ok(elapsedMs < 500, `Expected 2,500+ search benchmark under 500ms, took ${elapsedMs.toFixed(1)}ms`);
 });
 
 test('offline sync preserves queue while offline, applies exponential backoff on failure, and reconciles remote updates cleanly', async () => {
