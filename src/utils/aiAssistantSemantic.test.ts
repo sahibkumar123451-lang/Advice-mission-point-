@@ -683,15 +683,15 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     assert.ok(prosodyMale.pitch <= 0.98 && prosodyMale.pitch >= 0.91, `Male pitch: ${prosodyMale.pitch}`);
     assert.ok(prosodyFemaleFallback.pitch <= 0.80 && prosodyFemaleFallback.pitch >= 0.73, `Fallback pitch: ${prosodyFemaleFallback.pitch}`);
 
-    // Verify monotone transient-guarded WSOLA time-compression used by Natural Studio Male DSP at 0.785 / 1.01 ratio
+    // Verify monotone transient-guarded WSOLA time-compression used by Natural Studio Male DSP at 0.795 / 1.06 (0.75) ratio
     const sampleRate = 24000;
     const toneLen = 4800; // 200ms
     const sine = new Float32Array(toneLen);
     for (let i = 0; i < toneLen; i += 1) {
       sine[i] = 0.6 * Math.sin((2 * Math.PI * 190 * i) / sampleRate);
     }
-    const compressed = timeCompressForMalePitch(sine, sampleRate, 0.785 / 1.01);
-    assert.ok(compressed.length > 3600 && compressed.length < 3950, `WSOLA length: ${compressed.length}`);
+    const compressed = timeCompressForMalePitch(sine, sampleRate, 0.795 / 1.06);
+    assert.ok(compressed.length > 3450 && compressed.length < 3750, `WSOLA length: ${compressed.length}`);
     let maxAmp = 0;
     let energy = 0;
     for (let i = 0; i < compressed.length; i += 1) {

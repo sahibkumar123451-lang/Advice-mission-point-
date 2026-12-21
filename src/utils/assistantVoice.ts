@@ -209,13 +209,15 @@ export function prepareTextForSpeech(rawText: string, lang: AssistantLang): stri
     .replace(/_([^_]+)_/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/^#{1,6}\s*/gm, '')
+    .replace(/\n+\s*[•*-]\s+/g, lang === 'hi' ? '। ' : '. ')
+    .replace(/\n+\s*\d+\.\s+/g, lang === 'hi' ? '। ' : '. ')
     .replace(/^\s*[•*-]\s+/gm, '')
     .replace(/^\s*\d+\.\s+/gm, '')
     .replace(/\n{2,}/g, lang === 'hi' ? '। ' : '. ')
-    .replace(/\n/g, lang === 'hi' ? ', ' : ', ')
+    .replace(/\n/g, ', ')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F\u200D]/gu, '')
     .replace(/[()[\]{}"'“”‘’]/g, ' ')
-    .replace(/\s*[—–|]+\s*/g, lang === 'hi' ? ', ' : ', ');
+    .replace(/\s*[—–|:]+\s*/g, ', ');
 
   if (lang === 'hi') {
     const replacements: Array<[RegExp, string]> = [
@@ -229,6 +231,13 @@ export function prepareTextForSpeech(rawText: string, lang: AssistantLang): stri
       [/\bP\.?\s*W\.?\s*A\.?\b/gi, 'पी डब्ल्यू ए'],
       [/advice\.ai\.save/gi, 'एडवाइस ए आई सेव'],
       [/\bA\.?\s*I\.?\b/gi, 'ए आई'],
+      [/\bA\.?\s*P\.?\s*I\b/gi, 'ए पी आई'],
+      [/\bS\.?\s*E\.?\s*O\b/gi, 'एस ई ओ'],
+      [/\bR\.?\s*B\.?\s*I\b/gi, 'आर बी आई'],
+      [/\bV\.?\s*P\.?\s*N\b/gi, 'वी पी एन'],
+      [/\bE\.?\s*M\.?\s*I\b/gi, 'ई एम आई'],
+      [/\bS\.?\s*I\.?\s*P\b/gi, 'एस आई पी'],
+      [/\bJSON\b/gi, 'जेसन'],
       [/\bH\.?\s*T\.?\s*T\.?\s*P\.?\s*S\b/gi, 'एच टी टी पी एस'],
       [/\bH\.?\s*T\.?\s*T\.?\s*P\b/gi, 'एच टी टी पी'],
       [/\bH\.?\s*T\.?\s*M\.?\s*L\b/gi, 'एच टी एम एल'],
@@ -546,8 +555,8 @@ const KNOWN_MALE_VOICE_RE =
   /(hi-in-x-hi[de]|en-in-x-en[de]|en-gb-x-gbd|en-gb-x-rjs|en-us-x-iom|en-us-x-tpd|madhur|prabhat|hemant|ravi|rishi|neil|ankit|amit|arjun|rohan|raj|vikram|sagar|aditya|aarav|kabir|kunal|dev|mark|david|george|daniel|ryan|guy|arthur|oliver|male|boy|man|mard|purush)/i;
 
 /**
- * Shape subtle human pitch & conversational cadence per clause so replies sound like a calm,
- * natural adult man — clean, warm, and free from artificial pitch-warping artifacts.
+ * Shape energetic, friendly, expressive Indian male prosody so speech flows like a real,
+ * warm, confident mentor rather than flat or slow synthetic delivery.
  */
 export function getHumanProsody(
   chunkText: string,
@@ -558,22 +567,30 @@ export function getHumanProsody(
   const t = chunkText.trim();
   const isQuestion = /[?？]$/.test(t) || /^(?:क्या|कैसे|कौन|कब|कहाँ|क्यों)\s/u.test(t);
   const isExclaim = /[!！]$/.test(t);
+  const isGreeting = /^(?:नमस्ते|प्रणाम|सुप्रभात|अरे|वाह|धन्यवाद|hello|hi|hey|namaste|good morning)/i.test(t);
   const isKnownMale = voice ? KNOWN_MALE_VOICE_RE.test(voice.name || '') : false;
 
-  // Native adult male voices sound best near 0.94 (natural register without muddiness).
-  // Offline unlabeled/female Web Speech fallbacks use a clean 0.76 male register.
-  const basePitch = isKnownMale ? 0.94 : 0.76;
-  const pitchOffset = isQuestion ? 0.02 : isExclaim ? 0.01 : chunkIdx % 2 === 0 ? 0.0 : -0.01;
+  // Confident, approachable Indian male voice register.
+  const basePitch = isKnownMale ? 0.95 : 0.78;
+  const pitchOffset = isQuestion
+    ? 0.025
+    : isExclaim || isGreeting
+      ? 0.015
+      : chunkIdx % 2 === 0
+        ? 0.0
+        : -0.015;
 
   if (lang === 'en') {
+    const rate = isQuestion ? 1.03 : isExclaim || isGreeting ? 1.06 : 1.04;
     return {
-      rate: isQuestion ? 0.98 : 1.0,
+      rate,
       pitch: Number((basePitch + pitchOffset).toFixed(3)),
     };
   }
 
+  const rate = isQuestion ? 1.03 : isExclaim || isGreeting ? 1.06 : 1.05;
   return {
-    rate: isQuestion ? 0.99 : isExclaim ? 1.01 : 1.0,
+    rate,
     pitch: Number((basePitch + pitchOffset).toFixed(3)),
   };
 }
@@ -755,13 +772,15 @@ function speakViaWebSpeechFallback(
       clearWatchdog();
       if (myToken !== activeSpeechToken || handled) return;
       handled = true;
+      const endedChunk = chunks[chunkIndex] || '';
       chunkIndex += 1;
       if (chunkIndex < chunks.length) {
-        // Subtle 55ms natural breath gap between sentences
+        // Natural conversational breath pause between full sentences vs mid-sentence clauses
+        const pauseMs = /[।.?!]$/.test(endedChunk.trim()) ? 110 : 50;
         pendingStartTimer = window.setTimeout(() => {
           pendingStartTimer = null;
           speakCurrentChunk();
-        }, 55);
+        }, pauseMs);
       } else {
         clearTimers();
         callbacks.onEnd?.();
@@ -862,7 +881,7 @@ async function fetchTtsArrayBuffer(
  * Fallback playback rate on legacy browsers without Web Audio API decodeAudioData.
  */
 function applyNaturalPlaybackRate(audio: HTMLAudioElement, lang: AssistantLang): void {
-  const rate = lang === 'hi' ? 0.86 : 0.87;
+  const rate = lang === 'hi' ? 0.9 : 0.91;
   const el = audio as HTMLAudioElement & {
     preservesPitch?: boolean;
     mozPreservesPitch?: boolean;
@@ -1032,9 +1051,9 @@ async function playViaAudioContext(
     const decoded = await ctx.decodeAudioData(ab.slice(0));
     if (myToken !== activeSpeechToken) return 'aborted';
 
-    // Warm, crystal-clear adult male register (~145 Hz @ 1.01x conversational pace) without formant distortion
-    const pitchRate = lang === 'hi' ? 0.785 : 0.8;
-    const targetSpeed = 1.01;
+    // Clear, friendly, energetic Indian male voice (~150 Hz @ 1.06x lively conversational speed)
+    const pitchRate = lang === 'hi' ? 0.795 : 0.81;
+    const targetSpeed = 1.06;
     const compressRatio = pitchRate / targetSpeed;
 
     const monoIn = new Float32Array(decoded.length);
@@ -1064,30 +1083,30 @@ async function playViaAudioContext(
         if (typeof ctx.createBiquadFilter === 'function') {
           const subCut = ctx.createBiquadFilter();
           subCut.type = 'highpass';
-          subCut.frequency.value = 75;
+          subCut.frequency.value = 85;
           subCut.Q.value = 0.7;
 
           const chestWarmth = ctx.createBiquadFilter();
           chestWarmth.type = 'lowshelf';
-          chestWarmth.frequency.value = 165;
-          chestWarmth.gain.value = 2.4;
+          chestWarmth.frequency.value = 155;
+          chestWarmth.gain.value = 1.8;
 
           const antiBox = ctx.createBiquadFilter();
           antiBox.type = 'peaking';
-          antiBox.frequency.value = 360;
+          antiBox.frequency.value = 380;
           antiBox.Q.value = 1.0;
-          antiBox.gain.value = -1.6;
+          antiBox.gain.value = -2.0;
 
           const dictionClarity = ctx.createBiquadFilter();
           dictionClarity.type = 'peaking';
-          dictionClarity.frequency.value = 2900;
-          dictionClarity.Q.value = 0.8;
-          dictionClarity.gain.value = 1.6;
+          dictionClarity.frequency.value = 3200;
+          dictionClarity.Q.value = 0.75;
+          dictionClarity.gain.value = 2.2;
 
           const velvetTop = ctx.createBiquadFilter();
           velvetTop.type = 'lowpass';
-          velvetTop.frequency.value = 7400;
-          velvetTop.Q.value = 0.6;
+          velvetTop.frequency.value = 9200;
+          velvetTop.Q.value = 0.55;
 
           source.connect(subCut);
           subCut.connect(chestWarmth);
@@ -1227,16 +1246,30 @@ async function playChunksMultiEngine(
       // Engine 1: Web Audio API (plays reliably even after async fetch on strict Android/iOS!)
       const ctxResult = await playViaAudioContext(ab, lang, myToken, notifyStart);
       if (ctxResult === 'aborted' || myToken !== activeSpeechToken) return;
-      if (ctxResult === 'ok') continue;
+      if (ctxResult === 'ok') {
+        if (i + 1 < chunks.length && typeof window !== 'undefined') {
+          const gapMs = /[।.?!]$/.test(chunks[i].trim()) ? 130 : 60;
+          await new Promise<void>((r) => window.setTimeout(r, gapMs));
+          if (myToken !== activeSpeechToken) return;
+        }
+        continue;
+      }
 
-      // Engine 2: HTMLAudioElement Blob with preservesPitch=true
+      // Engine 2: HTMLAudioElement Blob fallback
       revokeActiveObjectUrl();
       const objUrl = URL.createObjectURL(new Blob([ab], { type: 'audio/mpeg' }));
       activeObjectUrl = objUrl;
       const elResult = await playViaHtmlAudioUrl(objUrl, lang, myToken, notifyStart);
       revokeActiveObjectUrl();
       if (elResult === 'aborted' || myToken !== activeSpeechToken) return;
-      if (elResult === 'ok') continue;
+      if (elResult === 'ok') {
+        if (i + 1 < chunks.length && typeof window !== 'undefined') {
+          const gapMs = /[।.?!]$/.test(chunks[i].trim()) ? 130 : 60;
+          await new Promise<void>((r) => window.setTimeout(r, gapMs));
+          if (myToken !== activeSpeechToken) return;
+        }
+        continue;
+      }
     }
 
     // Fallback to device Web Speech API when server TTS cannot play
@@ -1289,7 +1322,7 @@ export function speakAssistantText(
     return false;
   }
 
-  const chunks = splitTextIntoSpeechChunks(cleanText, 115);
+  const chunks = splitTextIntoSpeechChunks(cleanText, 140);
   if (chunks.length === 0) {
     callbacks.onEnd?.();
     return false;

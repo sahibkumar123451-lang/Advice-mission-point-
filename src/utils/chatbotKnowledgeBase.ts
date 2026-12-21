@@ -71,13 +71,13 @@ export const OUT_OF_DOMAIN_RESPONSE_EN =
   'I am sorry, I do not have confirmed information about that topic right now. For coaching details, please check with Surendra Sir.';
 
 export const UNKNOWN_QUERY_RESPONSE_HI =
-  '🙏 मैं मुख्य रूप से Advice Coaching Classes और सामान्य ज्ञान के लिए बना हूँ। अभी मेरे पास इसकी पक्की जानकारी नहीं है और मैं गलत अंदाज़ा नहीं लगाऊँगा—कोचिंग से जुड़ी जानकारी के लिए कृपया सुरेंद्र सर से संपर्क करें।';
+  'माफ़ कीजिएगा, अभी मेरे पास इस सवाल की पक्की जानकारी नहीं है, और मैं गलत अंदाज़ा नहीं लगाऊँगा। मैं मुख्य रूप से Advice Coaching Classes, पढ़ाई और सामान्य ज्ञान के लिए बना हूँ—कोचिंग से जुड़ी जानकारी के लिए आप सुरेंद्र सर से संपर्क कर सकते हैं।';
 
 export const UNKNOWN_QUERY_RESPONSE_EN =
-  '🙏 I am mainly built for Advice Coaching Classes and verified general knowledge. I do not have confirmed details on this topic right now and prefer not to guess—for coaching help please contact Surendra Sir.';
+  'I am sorry, I do not know the exact answer to that right now, and I prefer not to guess. I am mainly built for Advice Coaching Classes, studies, and verified general knowledge — for official coaching details, please check with Surendra Sir.';
 
 export const CLARIFICATION_RESPONSE_HI =
-  'आपका सवाल थोड़ा साफ़ नहीं हो पाया। थोड़ा और आसान या पूरा लिख दीजिए, मैं सही जवाब देने में मदद करूँगा।';
+  'लगता है आपका सवाल पूरा समझ नहीं आया। थोड़ा और साफ़ लिख दीजिए, मैं तुरंत मदद करूँगा।';
 
 export const CLARIFICATION_RESPONSE_EN =
   'I did not quite catch that. Could you share a little more detail so I can help properly?';
