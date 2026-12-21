@@ -15,9 +15,6 @@ import {
   getDocs,
   initializeFirestore,
   limit,
-  onSnapshot,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   query,
   serverTimestamp,
   setDoc,
@@ -90,14 +87,10 @@ const app = initializeApp(firebaseConfig);
 const isBrowserRuntime = typeof window !== 'undefined';
 const firestoreSettings: FirestoreSettings = isBrowserRuntime
   ? {
-      experimentalForceLongPolling: true,
-      ...(typeof indexedDB !== 'undefined'
-        ? {
-            localCache: persistentLocalCache({
-              tabManager: persistentMultipleTabManager(),
-            }),
-          }
-        : {}),
+      experimentalAutoDetectLongPolling: true,
+      experimentalLongPollingOptions: {
+        timeoutSeconds: 20,
+      },
     }
   : {};
 
@@ -107,6 +100,165 @@ export const db = initializeFirestore(
   firebaseConfig.firestoreDatabaseId,
 );
 export const auth = getAuth(app);
+
+const FIRESTORE_REST_DOCS_BASE = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}/documents`;
+
+type FirestoreRestValue = {
+  nullValue?: null;
+  booleanValue?: boolean;
+  integerValue?: string | number;
+  doubleValue?: number;
+  stringValue?: string;
+  timestampValue?: string;
+  referenceValue?: string;
+  bytesValue?: string;
+  arrayValue?: { values?: FirestoreRestValue[] };
+  mapValue?: { fields?: Record<string, FirestoreRestValue> };
+  geoPointValue?: { latitude?: number; longitude?: number };
+};
+
+interface FirestoreRestDocResponse {
+  name?: string;
+  fields?: Record<string, FirestoreRestValue>;
+}
+
+interface FirestoreRestFieldFilter {
+  field: { fieldPath: string };
+  op: 'EQUAL' | 'GREATER_THAN_OR_EQUAL' | 'GREATER_THAN' | 'LESS_THAN' | 'LESS_THAN_OR_EQUAL';
+  value: FirestoreRestValue;
+}
+
+function decodeFirestoreRestValue(val: FirestoreRestValue | undefined): unknown {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('nullValue' in val) return null;
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('stringValue' in val) return String(val.stringValue);
+  if ('timestampValue' in val) return String(val.timestampValue);
+  if ('referenceValue' in val) return String(val.referenceValue);
+  if ('bytesValue' in val) return String(val.bytesValue);
+  if ('arrayValue' in val) {
+    return Array.isArray(val.arrayValue?.values)
+      ? val.arrayValue.values.map((item) => decodeFirestoreRestValue(item))
+      : [];
+  }
+  if ('mapValue' in val) {
+    return decodeFirestoreRestFields(val.mapValue?.fields);
+  }
+  if ('geoPointValue' in val && val.geoPointValue) {
+    return {
+      latitude: Number(val.geoPointValue.latitude || 0),
+      longitude: Number(val.geoPointValue.longitude || 0),
+    };
+  }
+  return undefined;
+}
+
+function decodeFirestoreRestFields(
+  fields: Record<string, FirestoreRestValue> | undefined,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!fields || typeof fields !== 'object') return out;
+  for (const [key, value] of Object.entries(fields)) {
+    const decoded = decodeFirestoreRestValue(value);
+    if (decoded !== undefined) {
+      out[key] = decoded;
+    }
+  }
+  return out;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+async function firestoreRestGetDoc(
+  collectionPath: string,
+  docId: string,
+  timeoutMs = 8000,
+): Promise<{ ok: boolean; exists: boolean; data: Record<string, unknown> }> {
+  const url = `${FIRESTORE_REST_DOCS_BASE}/${encodeURIComponent(collectionPath)}/${encodeURIComponent(docId)}`;
+  const res = await fetchWithTimeout(
+    url,
+    { method: 'GET', headers: { Accept: 'application/json' }, cache: 'no-cache' },
+    timeoutMs,
+  );
+  if (res.status === 404) {
+    return { ok: true, exists: false, data: {} };
+  }
+  if (!res.ok) {
+    return { ok: false, exists: false, data: {} };
+  }
+  const json = (await res.json()) as FirestoreRestDocResponse;
+  return {
+    ok: true,
+    exists: Boolean(json?.fields),
+    data: decodeFirestoreRestFields(json?.fields),
+  };
+}
+
+async function firestoreRestRunQuery(
+  collectionId: string,
+  filters: FirestoreRestFieldFilter[],
+  maxDocs: number,
+  timeoutMs = 12000,
+): Promise<{ ok: boolean; docs: Array<{ id: string; data: Record<string, unknown> }> }> {
+  const where =
+    filters.length === 1
+      ? { fieldFilter: filters[0] }
+      : {
+          compositeFilter: {
+            op: 'AND',
+            filters: filters.map((fieldFilter) => ({ fieldFilter })),
+          },
+        };
+  const res = await fetchWithTimeout(
+    `${FIRESTORE_REST_DOCS_BASE}:runQuery`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId }],
+          where,
+          limit: maxDocs,
+        },
+      }),
+    },
+    timeoutMs,
+  );
+  if (!res.ok) {
+    return { ok: false, docs: [] };
+  }
+  const rows = (await res.json()) as Array<{ document?: FirestoreRestDocResponse }>;
+  if (!Array.isArray(rows)) {
+    return { ok: false, docs: [] };
+  }
+  const docs: Array<{ id: string; data: Record<string, unknown> }> = [];
+  for (const row of rows) {
+    const docNode = row?.document;
+    if (!docNode?.name) continue;
+    const parts = docNode.name.split('/');
+    const docId = parts[parts.length - 1] || '';
+    if (!docId) continue;
+    docs.push({ id: docId, data: decodeFirestoreRestFields(docNode.fields) });
+  }
+  return { ok: true, docs };
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -168,16 +320,16 @@ async function testConnection() {
     return;
   }
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      // Gracefully operate with cached/offline snapshot data until reconnected
-    }
+    await firestoreRestGetDoc('test', 'connection', 5000);
+  } catch {
+    // Gracefully operate with cached/offline snapshot data until reconnected
   }
 }
 
 if (typeof window !== 'undefined') {
-  void testConnection();
+  window.setTimeout(() => {
+    void testConnection();
+  }, 1500);
 }
 
 function createAdminAuthNonceId(): string {
@@ -470,23 +622,19 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
   }
 
   try {
-    const [coachingSnap, socialSnap, teacherSnap, appConfigSnap] = await retryWithExponentialBackoff(
-      () =>
-        Promise.all([
-          getDoc(doc(db, 'coachingConfig', 'main')),
-          getDoc(doc(db, 'socialLinksConfig', 'main')),
-          getDoc(doc(db, 'teacherConfig', 'main')),
-          getDoc(doc(db, 'appConfig', 'main')),
-        ]),
-      { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 },
-    );
+    const [coachingRes, socialRes, teacherRes, appConfigRes] = await Promise.all([
+      firestoreRestGetDoc('coachingConfig', 'main'),
+      firestoreRestGetDoc('socialLinksConfig', 'main'),
+      firestoreRestGetDoc('teacherConfig', 'main'),
+      firestoreRestGetDoc('appConfig', 'main'),
+    ]);
 
-    if (coachingSnap.exists()) {
-      result.coaching = mapCoachingDoc(coachingSnap.data());
+    if (coachingRes.ok && coachingRes.exists) {
+      result.coaching = mapCoachingDoc(coachingRes.data);
     }
 
-    if (socialSnap.exists()) {
-      const data = socialSnap.data();
+    if (socialRes.ok && socialRes.exists) {
+      const data = socialRes.data;
       result.socialLinks = {
         whatsapp: String(data.whatsapp || ''),
         instagram: String(data.instagram || ''),
@@ -495,101 +643,77 @@ export async function loadPublicSiteFromFirestore(): Promise<Partial<SiteData>> 
       };
     }
 
-    if (teacherSnap.exists()) {
-      result.teacher = mapTeacherDoc(teacherSnap.data());
+    if (teacherRes.ok && teacherRes.exists) {
+      result.teacher = mapTeacherDoc(teacherRes.data);
     }
 
-    if (appConfigSnap.exists()) {
-      result.appConfig = mapAppConfigDoc(appConfigSnap.data());
+    if (appConfigRes.ok && appConfigRes.exists) {
+      result.appConfig = mapAppConfigDoc(appConfigRes.data);
     }
   } catch (error) {
     if (isQuotaOrOfflineError(error)) {
       return result;
     }
-    handleFirestoreError(error, OperationType.GET, 'coachingConfig/main');
   }
 
   try {
-    const galQuery = query(
-      collection(db, 'galleryItems'),
-      where('published', '==', true),
-      limit(150),
+    const galRes = await firestoreRestRunQuery(
+      'galleryItems',
+      [{ field: { fieldPath: 'published' }, op: 'EQUAL', value: { booleanValue: true } }],
+      150,
     );
-    const galSnap = await retryWithExponentialBackoff(
-      () => getDocs(galQuery),
-      { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 },
-    );
-    if (!galSnap.empty) {
-      result.gallery = galSnap.docs
-        .map((d) => mapGalleryDoc(d.id, d.data()))
+    if (galRes.ok && galRes.docs.length > 0) {
+      result.gallery = galRes.docs
+        .map((d) => mapGalleryDoc(d.id, d.data))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
-  } catch (error) {
-    if (isQuotaOrOfflineError(error)) {
-      return result;
-    }
-    handleFirestoreError(error, OperationType.LIST, 'galleryItems');
+  } catch {
+    // Keep offline/cached gallery data on transient network failure
   }
 
   try {
-    const hubQuery = query(
-      collection(db, 'learningHubItems'),
-      where('published', '==', true),
-      limit(150),
+    const hubRes = await firestoreRestRunQuery(
+      'learningHubItems',
+      [{ field: { fieldPath: 'published' }, op: 'EQUAL', value: { booleanValue: true } }],
+      150,
     );
-    const hubSnap = await retryWithExponentialBackoff(
-      () => getDocs(hubQuery),
-      { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 },
-    );
-    if (!hubSnap.empty) {
-      result.learningHub = hubSnap.docs
-        .map((d) => mapLearningDoc(d.id, d.data()))
+    if (hubRes.ok && hubRes.docs.length > 0) {
+      result.learningHub = hubRes.docs
+        .map((d) => mapLearningDoc(d.id, d.data))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     }
-  } catch (error) {
-    if (isQuotaOrOfflineError(error)) {
-      return result;
-    }
-    handleFirestoreError(error, OperationType.LIST, 'learningHubItems');
+  } catch {
+    // Keep offline/cached learning hub data on transient network failure
   }
 
   try {
-    const updQuery = query(
-      collection(db, 'dailyUpdates'),
-      where('published', '==', true),
-      limit(100),
+    const updRes = await firestoreRestRunQuery(
+      'dailyUpdates',
+      [{ field: { fieldPath: 'published' }, op: 'EQUAL', value: { booleanValue: true } }],
+      100,
     );
-    const updSnap = await retryWithExponentialBackoff(
-      () => getDocs(updQuery),
-      { maxRetries: 2, baseDelayMs: 450, maxDelayMs: 1800 },
-    );
-    if (!updSnap.empty) {
+    if (updRes.ok && updRes.docs.length > 0) {
       result.dailyUpdates = sortDailyUpdatesByDate(
-        updSnap.docs.map((d) => mapDailyUpdateDoc(d.id, d.data())),
+        updRes.docs.map((d) => mapDailyUpdateDoc(d.id, d.data)),
       );
     }
-  } catch (error) {
-    if (isQuotaOrOfflineError(error)) {
-      return result;
-    }
-    handleFirestoreError(error, OperationType.LIST, 'dailyUpdates');
+  } catch {
+    // Keep offline/cached daily updates on transient network failure
   }
 
   try {
-    const pubFbQuery = query(
-      collection(db, 'feedbackRatings'),
-      where('schemaVersion', '==', 2),
-      where('rating', '>=', 1),
-      where('approvedForPublic', '==', true),
-      limit(80),
+    const pubFbRes = await firestoreRestRunQuery(
+      'feedbackRatings',
+      [
+        { field: { fieldPath: 'schemaVersion' }, op: 'EQUAL', value: { integerValue: '2' } },
+        { field: { fieldPath: 'rating' }, op: 'GREATER_THAN_OR_EQUAL', value: { integerValue: '1' } },
+        { field: { fieldPath: 'approvedForPublic' }, op: 'EQUAL', value: { booleanValue: true } },
+      ],
+      80,
     );
-    const pubFbSnap = await retryWithExponentialBackoff(
-      () => getDocs(pubFbQuery),
-      { maxRetries: 1, baseDelayMs: 400, maxDelayMs: 1400 },
-    );
-    if (!pubFbSnap.empty) {
-      result.publicFeedbacks = pubFbSnap.docs
-        .map((d) => mapFeedbackDoc(d.id, d.data()))
+    if (pubFbRes.ok && pubFbRes.docs.length > 0) {
+      result.publicFeedbacks = pubFbRes.docs
+        .map((d) => mapFeedbackDoc(d.id, d.data))
         .filter((f) => f.approvedForPublic === true)
         .map(
           (f): PublicFeedbackItem => ({
@@ -615,180 +739,78 @@ export function subscribeToPublicSiteFromFirestore(
   onCloudChange: (partial: Partial<SiteData>) => void,
   onError?: (err: Error) => void,
 ): () => void {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  if (typeof window === 'undefined') {
     return () => {};
   }
-  const currentCloud: Partial<SiteData> = {};
-  let hasSeenCloudGallery = false;
-  let hasSeenCloudHub = false;
-  let hasSeenCloudUpdates = false;
-  let hasSeenCloudPublicFeedbacks = false;
 
-  const emitIfPopulated = () => {
-    if (
-      currentCloud.coaching ||
-      currentCloud.socialLinks ||
-      currentCloud.teacher ||
-      currentCloud.appConfig ||
-      currentCloud.gallery !== undefined ||
-      currentCloud.learningHub !== undefined ||
-      currentCloud.dailyUpdates !== undefined ||
-      currentCloud.publicFeedbacks !== undefined
-    ) {
-      onCloudChange({ ...currentCloud });
-    }
-  };
+  let disposed = false;
+  let inFlight = false;
+  let lastSyncAt = Date.now();
+  const MIN_REFRESH_INTERVAL_MS = 90_000;
+  const BACKGROUND_POLL_INTERVAL_MS = 300_000;
 
-  const reportError = (err: unknown, op: OperationType, path: string) => {
-    if (isQuotaOrOfflineError(err)) {
-      return;
-    }
+  const hasData = (cloud: Partial<SiteData>): boolean =>
+    Boolean(
+      cloud.coaching ||
+        cloud.socialLinks ||
+        cloud.teacher ||
+        cloud.appConfig ||
+        cloud.gallery !== undefined ||
+        cloud.learningHub !== undefined ||
+        cloud.dailyUpdates !== undefined ||
+        cloud.publicFeedbacks !== undefined,
+    );
+
+  const runSync = async (force = false) => {
+    if (disposed || inFlight) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && !force) return;
+    const now = Date.now();
+    if (!force && now - lastSyncAt < MIN_REFRESH_INTERVAL_MS) return;
+
+    inFlight = true;
+    lastSyncAt = now;
     try {
-      handleFirestoreError(err, op, path);
-    } catch (wrapped) {
-      if (onError && wrapped instanceof Error) {
-        onError(wrapped);
+      const cloud = await loadPublicSiteFromFirestore();
+      if (!disposed && hasData(cloud)) {
+        onCloudChange(cloud);
       }
+    } catch (err) {
+      if (!disposed && !isQuotaOrOfflineError(err) && onError && err instanceof Error) {
+        onError(err);
+      }
+    } finally {
+      inFlight = false;
     }
   };
 
-  const unsubCoaching = onSnapshot(
-    doc(db, 'coachingConfig', 'main'),
-    (snap) => {
-      if (snap.exists()) {
-        currentCloud.coaching = mapCoachingDoc(snap.data());
-        emitIfPopulated();
-      }
-    },
-    (error) => reportError(error, OperationType.GET, 'coachingConfig/main'),
-  );
+  const handleFocus = () => {
+    void runSync(false);
+  };
 
-  const unsubSocial = onSnapshot(
-    doc(db, 'socialLinksConfig', 'main'),
-    (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        currentCloud.socialLinks = {
-          whatsapp: String(data.whatsapp || ''),
-          instagram: String(data.instagram || ''),
-          facebook: String(data.facebook || ''),
-          youtube: String(data.youtube || ''),
-        };
-        emitIfPopulated();
-      }
-    },
-    (error) => reportError(error, OperationType.GET, 'socialLinksConfig/main'),
-  );
+  const handleVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      void runSync(false);
+    }
+  };
 
-  const unsubTeacher = onSnapshot(
-    doc(db, 'teacherConfig', 'main'),
-    (snap) => {
-      if (snap.exists()) {
-        currentCloud.teacher = mapTeacherDoc(snap.data());
-        emitIfPopulated();
-      }
-    },
-    (error) => reportError(error, OperationType.GET, 'teacherConfig/main'),
-  );
+  const handleOnline = () => {
+    void runSync(true);
+  };
 
-  const unsubGallery = onSnapshot(
-    query(collection(db, 'galleryItems'), where('published', '==', true), limit(150)),
-    (snap) => {
-      if (!snap.empty || hasSeenCloudGallery) {
-        hasSeenCloudGallery = true;
-        currentCloud.gallery = snap.docs
-          .map((d) => mapGalleryDoc(d.id, d.data()))
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        emitIfPopulated();
-      }
-    },
-    (error) => reportError(error, OperationType.LIST, 'galleryItems'),
-  );
-
-  const unsubHub = onSnapshot(
-    query(collection(db, 'learningHubItems'), where('published', '==', true), limit(150)),
-    (snap) => {
-      if (!snap.empty || hasSeenCloudHub) {
-        hasSeenCloudHub = true;
-        currentCloud.learningHub = snap.docs
-          .map((d) => mapLearningDoc(d.id, d.data()))
-          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-        emitIfPopulated();
-      }
-    },
-    (error) => reportError(error, OperationType.LIST, 'learningHubItems'),
-  );
-
-  const unsubUpdates = onSnapshot(
-    query(collection(db, 'dailyUpdates'), where('published', '==', true), limit(100)),
-    (snap) => {
-      if (!snap.empty || hasSeenCloudUpdates) {
-        hasSeenCloudUpdates = true;
-        currentCloud.dailyUpdates = sortDailyUpdatesByDate(
-          snap.docs.map((d) => mapDailyUpdateDoc(d.id, d.data())),
-        );
-        emitIfPopulated();
-      }
-    },
-    (error) => reportError(error, OperationType.LIST, 'dailyUpdates'),
-  );
-
-  const unsubPublicFeedbacks = onSnapshot(
-    query(
-      collection(db, 'feedbackRatings'),
-      where('schemaVersion', '==', 2),
-      where('rating', '>=', 1),
-      where('approvedForPublic', '==', true),
-      limit(80),
-    ),
-    (snap) => {
-      if (!snap.empty || hasSeenCloudPublicFeedbacks) {
-        hasSeenCloudPublicFeedbacks = true;
-        currentCloud.publicFeedbacks = snap.docs
-          .map((d) => mapFeedbackDoc(d.id, d.data()))
-          .filter((f) => f.approvedForPublic === true)
-          .map(
-            (f): PublicFeedbackItem => ({
-              id: f.id,
-              fullName: f.fullName,
-              rating: f.rating,
-              suggestions: f.suggestions,
-              feedback: f.feedback,
-              approvedForPublic: true,
-              createdAt: f.createdAt,
-            }),
-          )
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        emitIfPopulated();
-      }
-    },
-    () => {
-      // Ignore quietly if unpopulated
-    },
-  );
-
-  const unsubAppConfig = onSnapshot(
-    doc(db, 'appConfig', 'main'),
-    (snap) => {
-      if (snap.exists()) {
-        currentCloud.appConfig = mapAppConfigDoc(snap.data());
-        emitIfPopulated();
-      }
-    },
-    () => {
-      // Ignore quietly if appConfig/main is not created yet
-    },
-  );
+  window.addEventListener('focus', handleFocus);
+  window.addEventListener('online', handleOnline);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  const pollTimer = window.setInterval(() => {
+    void runSync(false);
+  }, BACKGROUND_POLL_INTERVAL_MS);
 
   return () => {
-    unsubCoaching();
-    unsubSocial();
-    unsubTeacher();
-    unsubAppConfig();
-    unsubGallery();
-    unsubHub();
-    unsubUpdates();
-    unsubPublicFeedbacks();
+    disposed = true;
+    window.removeEventListener('focus', handleFocus);
+    window.removeEventListener('online', handleOnline);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    window.clearInterval(pollTimer);
   };
 }
 
@@ -1651,28 +1673,22 @@ export async function loadAssistantLearnedFactsFromCloud(): Promise<CloudAssista
     return [];
   }
   try {
-    const snap = await retryWithExponentialBackoff(
-      () =>
-        getDocs(
-          query(
-            collection(db, 'assistantLearnedFacts'),
-            where('schemaVersion', '==', 1),
-            where('active', '==', true),
-            limit(120),
-          ),
-        ),
-      { maxRetries: 1, baseDelayMs: 350, maxDelayMs: 1000 },
+    const restRes = await firestoreRestRunQuery(
+      'assistantLearnedFacts',
+      [
+        { field: { fieldPath: 'schemaVersion' }, op: 'EQUAL', value: { integerValue: '1' } },
+        { field: { fieldPath: 'active' }, op: 'EQUAL', value: { booleanValue: true } },
+      ],
+      120,
+      8000,
     );
-    return snap.docs
+    if (!restRes.ok) {
+      return [];
+    }
+    return restRes.docs
       .map((d) => {
-        const data = d.data();
-        const ts = data.createdAt;
-        const createdIso =
-          ts && typeof ts.toDate === 'function'
-            ? (ts.toDate() as Date).toISOString()
-            : typeof ts === 'string'
-              ? ts
-              : new Date().toISOString();
+        const data = d.data;
+        const createdIso = toIsoString(data.createdAt);
         return {
           id: String(data.id || d.id),
           factText: String(data.factText || '').trim(),
@@ -1795,6 +1811,31 @@ export async function loadAiKnowledgeBaseFromCloud(
   const useDelta = Number.isFinite(parsedSinceMs) && parsedSinceMs > 0;
 
   try {
+    const firstBatchLimit = Math.min(PAGE_SIZE, targetMax);
+    const restFilters: FirestoreRestFieldFilter[] = [
+      { field: { fieldPath: 'schemaVersion' }, op: 'EQUAL', value: { integerValue: '1' } },
+      { field: { fieldPath: 'active' }, op: 'EQUAL', value: { booleanValue: true } },
+    ];
+    if (useDelta) {
+      restFilters.push({
+        field: { fieldPath: 'updatedAt' },
+        op: 'GREATER_THAN',
+        value: { timestampValue: new Date(parsedSinceMs).toISOString() },
+      });
+    }
+    const restFirstPage = await firestoreRestRunQuery(
+      'aiKnowledgeBase',
+      restFilters,
+      firstBatchLimit,
+      10000,
+    );
+    if (restFirstPage.ok && restFirstPage.docs.length < firstBatchLimit) {
+      return restFirstPage.docs
+        .map((d) => mapAiKnowledgeDoc(d.id, d.data))
+        .filter((item) => item.answerText.length >= 2)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    }
+
     while (collected.length < targetMax) {
       const batchLimit = Math.min(PAGE_SIZE, targetMax - collected.length);
       const q: Query<DocumentData> = useDelta
