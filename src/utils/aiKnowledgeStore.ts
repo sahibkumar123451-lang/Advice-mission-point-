@@ -1276,7 +1276,8 @@ export function parseSmartTextDataset(
 ): CloudAiKnowledgeItem[] {
   const hasQaStructure =
     /(?:^|\n)\s*(?:\d+\s*[.):\-]\s*)?(?:प्रश्न|सवाल|q\d*|question)\s*[:：\-–.]/im.test(rawText) ||
-    /(?:^|\n)[^\n]{3,}\s*(?:=>|->)\s*[^\n]{2,}/m.test(rawText);
+    /(?:^|\n)[^\n]{3,}\s*(?:=>|->)\s*[^\n]{2,}/m.test(rawText) ||
+    /(?:^|\n)[^=\n]{2,}\s*=\s*[^=\n]{2,}/m.test(rawText);
 
   if (hasQaStructure) {
     const parsed = parseDirectBulkText(rawText, sourceName, defaultCategory, contentType);

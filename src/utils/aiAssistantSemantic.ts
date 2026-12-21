@@ -441,11 +441,24 @@ async function processAssistantQueryInternal(
     };
   }
 
-  // 1. Check `advice.ai.save` command (supports saving previous taught message OR inline fact!)
+  // 1. Check teaching / save command — STRICTLY ADMIN ONLY ("कोई दूसरा यूज़र न सिखा पाए")
   const saveCmd = parseSaveCommand(trimmed);
   if (saveCmd.isSaveCommand) {
+    if (!options.isAdmin) {
+      return {
+        text:
+          baseLang === 'en'
+            ? 'Sorry, only the Admin can teach or train new information to this AI. Open "Train AI Model" with the Admin Password to add new Q&A.'
+            : 'माफ़ कीजिए, केवल Admin ही इस AI को नई जानकारी सिखा सकते हैं। कोई भी अन्य यूज़र AI को ट्रेन नहीं कर सकता—सिखाने के लिए "Train AI Model" में Admin Password डालें।',
+        responseLanguage: baseLang,
+        kind: 'save_prompt',
+        suggestedActions: [],
+        pendingFactToSave: undefined,
+      };
+    }
+
     const candidateFact =
-      saveCmd.inlineFact.length >= 6
+      saveCmd.inlineFact.length >= 4
         ? saveCmd.inlineFact
         : options.context?.pendingFactToSave?.trim() ||
           [...(options.context?.recentTurns || [])]
@@ -453,12 +466,12 @@ async function processAssistantQueryInternal(
             .find((t) => t.role === 'user' && isTeachableFactStatement(t.text))?.text ||
           '';
 
-    if (!candidateFact || candidateFact.length < 4) {
+    if (!candidateFact || candidateFact.length < 2) {
       return {
         text:
           baseLang === 'en'
-            ? 'Please tell me the information first, and then write advice.ai.save so I can remember it for everyone.'
-            : 'जी, पहले मुझे वह जानकारी बता दीजिए जिसे आप याद करवाना चाहते हैं, फिर लिख दीजिए: advice.ai.save — मैं उसे तुरंत अपने मन में सेव कर लूँगा।',
+            ? 'Please share the fact first and write advice.ai.save, or add "question = answer" entries inside Train AI Model.'
+            : 'जी, पहले वह जानकारी लिखिए जिसे आप सिखाना चाहते हैं और फिर advice.ai.save लिखिए, या "Train AI Model" में जाकर "सवाल = जवाब" पेस्ट कर दीजिए।',
         responseLanguage: baseLang,
         kind: 'save_prompt',
         suggestedActions: [],
@@ -469,13 +482,10 @@ async function processAssistantQueryInternal(
       ? buildQaLearnedFactRecord(saveCmd.questionHint, candidateFact)
       : buildLearnedFactRecord(candidateFact);
     return {
-      text: options.isAdmin
-        ? baseLang === 'en'
-          ? `Got it! I have saved this permanently for everyone: "${record.factText}". ✨`
-          : `मैंने यह बात अच्छी तरह समझकर स्थायी रूप से सेव कर ली है: "${record.factText}"। अब कोई भी इस बारे में पूछेगा, तो मैं समझकर सही जवाब दे दूँगा। ✨`
-        : baseLang === 'en'
-          ? `Saved on your phone right now: "${record.factText}". I have also sent an approval request to the Admin—once the Admin confirms it, everyone else will see it too. ✅`
-          : `मैंने यह बात अभी आपके फ़ोन में याद रख ली है: "${record.factText}"। साथ ही Admin को Approval Request भेज दी गई है—Admin के Confirm करते ही यह सभी छात्रों के फ़ोन में भी दिखने लगेगा। ✅`,
+      text:
+        baseLang === 'en'
+          ? `Got it! Saved permanently for everyone: "${record.factText}". ✨`
+          : `मैंने यह बात अच्छी तरह समझकर स्थायी रूप से सेव कर ली है: "${record.factText}"। अब कोई भी इस बारे में पूछेगा, तो मैं समझकर सही जवाब दे दूँगा। ✨`,
       responseLanguage: baseLang,
       kind: 'save_confirmed',
       suggestedActions: [],
@@ -657,15 +667,13 @@ async function processAssistantQueryInternal(
     };
   }
 
-  // 8. Check if user is sharing a NEW teachable fact (e.g., "सुरेंद्र सर के पापा का नाम ... है")
-  //    Wait: don't intercept coaching questions or normal greetings—only genuine declarative statements!
-  if (isTeachableFactStatement(effectiveQuery)) {
-    // Check if it closely contradicts/duplicates nothing crucial; offer kindly to save via advice.ai.save
+  // 8. Only Admin can teach new declarative statements directly in chat
+  if (options.isAdmin && isTeachableFactStatement(effectiveQuery)) {
     return {
       text:
         activeLang === 'en'
-          ? `Thank you for sharing that! If you would like me to remember this for everyone, simply write advice.ai.save in your next message.`
-          : `जी, बहुत अच्छी जानकारी साझा की आपने! अगर आप चाहते हैं कि मैं यह बात हमेशा के लिए याद रखूँ ताकि आगे कोई भी पूछे तो बता सकूँ, तो बस अगले संदेश में लिख दीजिए: advice.ai.save`,
+          ? `Thank you! To save this permanently for everyone, write advice.ai.save in your next message.`
+          : `जी, बहुत अच्छी जानकारी है! अगर आप इसे सभी छात्रों के लिए हमेशा के लिए सेव करना चाहते हैं, तो अगले संदेश में advice.ai.save लिख दीजिए।`,
       responseLanguage: activeLang,
       kind: 'save_prompt',
       suggestedActions: [],

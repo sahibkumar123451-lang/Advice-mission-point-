@@ -31,6 +31,7 @@ import {
 } from './aiKnowledgeStore';
 import { createEmptySession, deriveSessionTitle } from './assistantSessions';
 import {
+  getHumanProsody,
   prepareTextForSpeech,
   rankVoicesForLang,
   splitTextIntoSpeechChunks,
@@ -151,7 +152,7 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     assert.ok(sum.text.includes('42'));
   });
 
-  it('supports self-learning via advice.ai.save (including voice variants) and cross-script recall', async () => {
+  it('restricts advice.ai.save teaching strictly to Admin and recalls cross-script answers', async () => {
     // Parse exact & voice-typed variants
     assert.equal(parseSaveCommand('advice.ai.save').isSaveCommand, true);
     assert.equal(parseSaveCommand('advice.ay dot sev').isSaveCommand, true);
@@ -162,16 +163,26 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     assert.equal(inlineCmd.isSaveCommand, true);
     assert.equal(inlineCmd.inlineFact, 'सुरेंद्र सर का घर रामौली में है');
 
-    // Step 1: User shares a fact -> assistant invites saving with advice.ai.save
+    // Non-admin user MUST NOT be able to teach or persist facts
+    const nonAdminInline = await processAssistantQuery(
+      'सुरेंद्र सर का घर रामौली में है advice.ai.save',
+      { siteData: DEFAULT_SITE_DATA, isAdmin: false },
+    );
+    assert.equal(nonAdminInline.factToPersist, undefined);
+    assert.ok(nonAdminInline.text.includes('Admin'));
+
+    // Step 1: Admin shares a fact -> assistant invites saving with advice.ai.save
     const taught = await processAssistantQuery('सुरेंद्र सर के पापा का नाम श्री रामजी है', {
       siteData: DEFAULT_SITE_DATA,
+      isAdmin: true,
     });
     assert.equal(taught.pendingFactToSave, 'सुरेंद्र सर के पापा का नाम श्री रामजी है');
     assert.ok(taught.text.includes('advice.ai.save'));
 
-    // Step 2: User confirms with advice.ai.save -> assistant persists record
+    // Step 2: Admin confirms with advice.ai.save -> assistant persists record
     const saved = await processAssistantQuery('advice.ai.save', {
       siteData: DEFAULT_SITE_DATA,
+      isAdmin: true,
       context: {
         responseLanguage: 'hi',
         pendingFactToSave: taught.pendingFactToSave,
@@ -186,6 +197,7 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
 
     const recalled = await processAssistantQuery('Surendra Sir ke pita ka naam kya hai?', {
       siteData: DEFAULT_SITE_DATA,
+      isAdmin: false,
       context: {
         responseLanguage: 'hi',
         learnedFacts: [stored],
@@ -229,12 +241,12 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     assert.equal(fees.topicId, 'fees_and_admission');
     assert.ok(fees.text.includes('दर्ज नहीं है'));
 
-    // Unsupported facility gently invites checking with Surendra Sir or teaching
+    // Unsupported facility gently invites checking with Surendra Sir without student teaching prompt
     const pool = await processAssistantQuery('क्या कोचिंग में हॉस्टल या बस सेवा है?', {
       siteData: DEFAULT_SITE_DATA,
     });
     assert.equal(pool.kind, 'unknown');
-    assert.ok(pool.text.includes('सुरेंद्र सर') && pool.text.includes('advice.ai.save'));
+    assert.ok(pool.text.includes('सुरेंद्र सर'));
   });
 
   it('answers developer Hariom Kumar details accurately and handles follow-up context', async () => {
@@ -385,6 +397,7 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     }
 
     const saved = await processAssistantQuery('advice.ai.save', {
+      isAdmin: true,
       context: { responseLanguage: 'hi', pendingFactToSave: 'रविवार को टेस्ट सुबह 7 बजे है' },
     });
     assert.ok(!/प्यार|प्यारा|प्यारी|प्यारे|मीठी|दिल खुश/.test(saved.text));
@@ -567,9 +580,10 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     assert.ok(age.text.includes(expectedAge));
   });
 
-  it('understands natural teaching commands, resolves follow-up pronouns, and answers other users in rephrased words', async () => {
+  it('allows natural Admin teaching commands, resolves follow-up pronouns, and answers other users in rephrased words', async () => {
     const directTeach = await processAssistantQuery(
       'अगर कोई पूछे रविवार को क्या होगा तो बताना सुबह 7 बजे साप्ताहिक टेस्ट होगा',
+      { isAdmin: true },
     );
     assert.equal(directTeach.kind, 'save_confirmed');
     assert.ok(directTeach.factToPersist);
@@ -585,9 +599,10 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     assert.equal(otherUserAsk.kind, 'learned_memory');
     assert.ok(otherUserAsk.text.includes('सुबह 7 बजे साप्ताहिक टेस्ट होगा'));
 
-    // Also test direct "याद रखो कि ..." teaching phrasing + cross-user match
+    // Also test direct "याद रखो कि ..." Admin teaching phrasing + cross-user match
     const rememberCmd = await processAssistantQuery(
       'याद रखो कि कोचिंग की लाइब्रेरी दोपहर 2 बजे खुलती है',
+      { isAdmin: true },
     );
     assert.equal(rememberCmd.kind, 'save_confirmed');
     assert.ok(rememberCmd.factToPersist);
@@ -638,7 +653,7 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     assert.equal(ranked[0]?.name, 'Microsoft Swara Online (Natural)');
   });
 
-  it('prefers natural Indian boy voices over female/robotic voices for crisp speech', () => {
+  it('prefers natural male Indian voices and tunes adult male prosody pitch cleanly', () => {
     const hiVoices = [
       { name: 'eSpeak Hindi', lang: 'hi-IN', localService: true },
       { name: 'Microsoft Swara Online (Natural)', lang: 'hi-IN', localService: false },
@@ -653,6 +668,11 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     ] as unknown as SpeechSynthesisVoice[];
     const rankedEn = rankVoicesForLang(enVoices, 'en', false);
     assert.equal(rankedEn[0]?.name, 'Microsoft Prabhat Online (Natural)');
+
+    const prosodyMale = getHumanProsody('नमस्ते, मैं आपकी मदद के लिए हूँ।', 0, 'hi', rankedHi[0]);
+    const prosodyFemaleFallback = getHumanProsody('नमस्ते, मैं आपकी मदद के लिए हूँ।', 0, 'hi', hiVoices[1]);
+    assert.ok(prosodyMale.pitch <= 0.87 && prosodyMale.pitch >= 0.78);
+    assert.ok(prosodyFemaleFallback.pitch <= 0.76 && prosodyFemaleFallback.pitch >= 0.68);
   });
 
   it('synthesizes shorthand trained Q=A pairs cleanly without echoing raw questions and handles broad GK & student isolation', async () => {
@@ -694,19 +714,21 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     assert.equal(randomUnrelated.kind, 'unknown');
     assert.ok(randomUnrelated.text.includes('Advice Coaching Classes'));
 
-    // Student advice.ai.save explicitly notes local phone save + Admin approval request
+    // Non-admin user MUST NOT be able to teach or save new facts
     const studentSave = await processAssistantQuery(
       'अगर कोई पूछे खेल दिवस कब है तो बताना 29 अगस्त',
       { isAdmin: false },
     );
-    assert.equal(studentSave.kind, 'save_confirmed');
-    assert.ok(studentSave.text.includes('आपके फ़ोन') && studentSave.text.includes('Approval Request'));
+    assert.equal(studentSave.factToPersist, undefined);
+    assert.equal(studentSave.pendingFactToSave, undefined);
+    assert.ok(studentSave.text.includes('Admin'));
 
     const adminSave = await processAssistantQuery(
       'अगर कोई पूछे खेल दिवस कब है तो बताना 29 अगस्त',
       { isAdmin: true },
     );
     assert.equal(adminSave.kind, 'save_confirmed');
+    assert.ok(adminSave.factToPersist);
     assert.ok(adminSave.text.includes('स्थायी रूप से सेव'));
   });
 });

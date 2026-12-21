@@ -536,28 +536,39 @@ export function isSpeechSupported(): boolean {
   return Boolean(getAudioContextCtor()) || isHtmlAudioAvailable() || isBrowserSpeechAvailable();
 }
 
+const KNOWN_MALE_VOICE_RE =
+  /(madhur|prabhat|hemant|ravi|ankit|amit|arjun|rohan|raj|vikram|mark|david|george|daniel|ryan|guy|arthur|oliver|male|boy|man|mard|purush)/i;
+
 /**
- * Shape subtle human pitch & conversational cadence per clause so replies sound warm & alive.
+ * Shape subtle human pitch & conversational cadence per clause so replies sound like a calm,
+ * mature adult man ("mard jaisa") — warm, clear, and naturally authoritative.
  */
-function getHumanProsody(
+export function getHumanProsody(
   chunkText: string,
   chunkIdx: number,
   lang: AssistantLang,
+  voice?: SpeechSynthesisVoice | null,
 ): { rate: number; pitch: number } {
   const t = chunkText.trim();
   const isQuestion = /[?？]$/.test(t) || /^(?:क्या|कैसे|कौन|कब|कहाँ|क्यों)\s/u.test(t);
   const isExclaim = /[!！]$/.test(t);
+  const isKnownMale = voice ? KNOWN_MALE_VOICE_RE.test(voice.name || '') : false;
+
+  // Native male voices (e.g., Madhur/Prabhat/Hemant) need only subtle deepening;
+  // default/female OS voices (e.g., Google हिन्दी) drop further into a natural man's baritone.
+  const basePitch = isKnownMale ? 0.84 : 0.72;
+  const pitchOffset = isQuestion ? 0.025 : isExclaim ? 0.015 : chunkIdx % 2 === 0 ? 0.0 : -0.01;
 
   if (lang === 'en') {
     return {
-      rate: isQuestion ? 1.04 : 1.06,
-      pitch: isQuestion ? 0.95 : isExclaim ? 0.94 : chunkIdx % 2 === 0 ? 0.92 : 0.91,
+      rate: isQuestion ? 0.99 : 1.01,
+      pitch: Number((basePitch + pitchOffset).toFixed(3)),
     };
   }
 
   return {
-    rate: isQuestion ? 1.05 : isExclaim ? 1.08 : 1.07,
-    pitch: isQuestion ? 0.95 : isExclaim ? 0.94 : chunkIdx % 2 === 0 ? 0.92 : 0.91,
+    rate: isQuestion ? 1.0 : isExclaim ? 1.02 : 1.01,
+    pitch: Number((basePitch + pitchOffset).toFixed(3)),
   };
 }
 
@@ -662,7 +673,7 @@ function speakViaWebSpeechFallback(
 
     const attempt = attempts[attemptIndex] || { voice: null, forceLang: false };
     const chunkText = chunks[chunkIndex];
-    const prosody = getHumanProsody(chunkText, chunkIndex, lang);
+    const prosody = getHumanProsody(chunkText, chunkIndex, lang, attempt.voice);
     const utterance = new SpeechSynthesisUtterance(chunkText);
     if (attempt.voice) {
       utterance.voice = attempt.voice;
@@ -842,19 +853,20 @@ async function fetchTtsArrayBuffer(
 }
 
 /**
- * Enable browser pitch preservation so faster playback stays natural instead of high-pitched.
+ * Shift server TTS fallback slightly deeper (disabling pitch preservation) so it sounds like
+ * an adult man's voice rather than a bright female voice.
  */
 function applyNaturalPlaybackRate(audio: HTMLAudioElement, lang: AssistantLang): void {
-  const rate = lang === 'hi' ? 1.12 : 1.08;
+  const rate = lang === 'hi' ? 0.87 : 0.88;
   const el = audio as HTMLAudioElement & {
     preservesPitch?: boolean;
     mozPreservesPitch?: boolean;
     webkitPreservesPitch?: boolean;
   };
   try {
-    el.preservesPitch = true;
-    el.mozPreservesPitch = true;
-    el.webkitPreservesPitch = true;
+    el.preservesPitch = false;
+    el.mozPreservesPitch = false;
+    el.webkitPreservesPitch = false;
   } catch {
     // ignore
   }
@@ -864,6 +876,7 @@ function applyNaturalPlaybackRate(audio: HTMLAudioElement, lang: AssistantLang):
 
 /**
  * Play MP3 ArrayBuffer through the unlocked Web Audio API AudioContext.
+ * Applies a calm adult-male playback rate and warm chest resonance filter.
  * Returns 'ok', 'error', or 'aborted'.
  */
 async function playViaAudioContext(
@@ -890,9 +903,22 @@ async function playViaAudioContext(
       }
       const source = ctx.createBufferSource();
       source.buffer = decoded;
-      // Crisp natural playback speed
-      source.playbackRate.value = lang === 'hi' ? 1.07 : 1.05;
-      source.connect(ctx.destination);
+      // Slightly deeper playback rate shifts female server TTS naturally into an adult male baritone
+      source.playbackRate.value = lang === 'hi' ? 0.87 : 0.88;
+      try {
+        if (typeof ctx.createBiquadFilter === 'function') {
+          const warmth = ctx.createBiquadFilter();
+          warmth.type = 'lowshelf';
+          warmth.frequency.value = 210;
+          warmth.gain.value = 3.2;
+          source.connect(warmth);
+          warmth.connect(ctx.destination);
+        } else {
+          source.connect(ctx.destination);
+        }
+      } catch {
+        source.connect(ctx.destination);
+      }
       activeBufferSource = source;
       source.onended = () => {
         if (activeBufferSource === source) {

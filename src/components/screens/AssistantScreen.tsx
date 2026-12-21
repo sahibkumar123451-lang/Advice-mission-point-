@@ -55,7 +55,6 @@ import {
   loadAssistantLearnedFactsFromCloud,
   queryAiKnowledgeCloudByTokens,
   saveAiKnowledgeItemToCloud,
-  submitAiLearningCandidateToCloud,
 } from '../../utils/firebaseClient';
 import {
   buildKnowledgeItem,
@@ -68,12 +67,6 @@ import {
   saveCachedAiKnowledgeBulk,
   type CloudAiKnowledgeItem,
 } from '../../utils/aiKnowledgeStore';
-import {
-  buildSafeLearningCandidate,
-  loadAiLearningConsent,
-  saveAiLearningConsent,
-  upsertLocalLearningQueueItem,
-} from '../../utils/aiLearningQueue';
 import {
   appendUniqueMessage,
   createClientMessageId,
@@ -251,7 +244,6 @@ export function AssistantScreen({
     () => initialRef.current!.activeSession.responseLang || loadSavedResponseLang(),
   );
   const [autoSpeak, setAutoSpeak] = useState<boolean>(() => loadSavedAutoSpeak());
-  const [learningConsent, setLearningConsent] = useState<boolean>(() => loadAiLearningConsent());
   const [inputQuery, setInputQuery] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -508,14 +500,6 @@ export function AssistantScreen({
     setIsListening(false);
   }, []);
 
-  const handleToggleLearningConsent = useCallback(() => {
-    setLearningConsent((prev) => {
-      const next = !prev;
-      saveAiLearningConsent(next);
-      return next;
-    });
-  }, []);
-
   const handleMicToggle = useCallback(() => {
     if (isListening) {
       handleStopMic();
@@ -668,43 +652,27 @@ export function AssistantScreen({
       queryText: string,
       fact: NonNullable<Awaited<ReturnType<typeof processAssistantQuery>>['factToPersist']>,
     ) => {
-      // 1. Always store locally on this device immediately
+      // Strictly Admin-only: non-admin users must NEVER teach or modify AI knowledge
+      if (!effectiveAdminProofHash) return;
+
       const updatedFacts = addLocalLearnedFact(fact);
       setLearnedFacts(updatedFacts);
 
-      // 2. If Admin is unlocked, ALSO publish straight to shared Cloud Knowledge Base so every user gets it instantly
-      if (effectiveAdminProofHash) {
-        const cloudItem = buildKnowledgeItem({
-          questionText: fact.questionHint || queryText,
-          answerText: fact.factText,
-          category: 'Trained Memory',
-          keywordsText: fact.keywordsText,
-          sourceName: 'Chat Teaching',
-          contentType: 'qa',
-        });
-        setKnowledgeBase((prev) => {
-          const merged = mergeKnowledgeLists([cloudItem], prev);
-          buildKnowledgeSearchIndex(merged);
-          return merged;
-        });
-        void saveCachedAiKnowledgeBulk([cloudItem]);
-        void saveAiKnowledgeItemToCloud(cloudItem, effectiveAdminProofHash, true);
-        return;
-      }
-
-      // 3. For students/visitors who explicitly invoked save/remember, submit sanitized anonymized candidate for everyone
-      const sanitized = buildSafeLearningCandidate({
+      const cloudItem = buildKnowledgeItem({
         questionText: fact.questionHint || queryText,
         answerText: fact.factText,
-        learningType: 'general_fact',
-        consentGranted: true,
+        category: 'Trained Memory',
+        keywordsText: fact.keywordsText,
+        sourceName: 'Chat Teaching (Admin)',
+        contentType: 'qa',
       });
-      if (sanitized.accepted) {
-        const { isNew, entry } = upsertLocalLearningQueueItem(sanitized.item);
-        if (isNew) {
-          void submitAiLearningCandidateToCloud(entry);
-        }
-      }
+      setKnowledgeBase((prev) => {
+        const merged = mergeKnowledgeLists([cloudItem], prev);
+        buildKnowledgeSearchIndex(merged);
+        return merged;
+      });
+      void saveCachedAiKnowledgeBulk([cloudItem]);
+      void saveAiKnowledgeItemToCloud(cloudItem, effectiveAdminProofHash, true);
     },
     [effectiveAdminProofHash],
   );
@@ -714,45 +682,12 @@ export function AssistantScreen({
       queryText: string,
       result: Awaited<ReturnType<typeof processAssistantQuery>>,
     ) => {
+      if (!effectiveAdminProofHash) return;
       if (result.factToPersist) {
         persistConfirmedTeachingAcrossUsers(queryText, result.factToPersist);
-        return;
-      }
-
-      if (!learningConsent) return;
-
-      if (result.kind === 'unknown') {
-        const sanitized = buildSafeLearningCandidate({
-          questionText: queryText,
-          answerText: '',
-          learningType: 'unanswered_question',
-          consentGranted: true,
-        });
-        if (sanitized.accepted) {
-          const { isNew, entry } = upsertLocalLearningQueueItem(sanitized.item);
-          if (isNew) {
-            void submitAiLearningCandidateToCloud(entry);
-          }
-        }
-        return;
-      }
-
-      if (result.kind !== 'save_confirmed' && queryText.length >= 10) {
-        const sanitized = buildSafeLearningCandidate({
-          questionText: queryText,
-          answerText: '',
-          learningType: 'language_pattern',
-          consentGranted: true,
-        });
-        if (sanitized.accepted) {
-          const { isNew, entry } = upsertLocalLearningQueueItem(sanitized.item);
-          if (isNew) {
-            void submitAiLearningCandidateToCloud(entry);
-          }
-        }
       }
     },
-    [learningConsent, persistConfirmedTeachingAcrossUsers],
+    [effectiveAdminProofHash, persistConfirmedTeachingAcrossUsers],
   );
 
   const sendMessage = useCallback(
@@ -1358,32 +1293,6 @@ export function AssistantScreen({
                 </div>
               )}
 
-              {/* Opt-in Automatic AI Learning Consent Toggle */}
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] px-3.5 py-3">
-                <div>
-                  <p className="text-xs font-medium text-[var(--acc-text)]">
-                    {isHindi ? 'AI सुधार में योगदान (वैकल्पिक)' : 'Help improve AI (Opt-in)'}
-                  </p>
-                  <p className="text-[11px] text-[var(--acc-muted)] leading-snug">
-                    {isHindi
-                      ? 'निजी जानकारी हटाकर केवल सामान्य सवाल एडमिन समीक्षा हेतु भेजे जाते हैं।'
-                      : 'Shares only anonymized general patterns for Admin review—never private info.'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleToggleLearningConsent}
-                  aria-pressed={learningConsent}
-                  className={`px-3 h-8 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0 ${
-                    learningConsent
-                      ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
-                      : 'bg-[var(--acc-secondary)] text-[var(--acc-muted)] border border-[var(--acc-border)]'
-                  }`}
-                >
-                  {learningConsent ? (isHindi ? 'चालू' : 'On') : isHindi ? 'बंद' : 'Off'}
-                </button>
-              </div>
-
               {/* Password-Protected Train AI Model Entry */}
               <div className="pt-2 border-t border-[var(--acc-border)]">
                 <button
@@ -1547,51 +1456,51 @@ export function AssistantScreen({
                 </div>
               ))}
 
-              {/* Learned Facts Memory Viewer */}
-              <div className="space-y-2 pt-2 border-t border-[var(--acc-border)]">
-                <p className="px-2 text-[11px] font-medium text-[var(--acc-muted)] uppercase tracking-wider">
-                  {isHindi
-                    ? `याद की गई बातें (${learnedFacts.length})`
-                    : `Saved Facts (${learnedFacts.length})`}
-                </p>
-                <p className="px-2 text-[11px] text-[var(--acc-muted)] leading-relaxed">
-                  {isHindi ? (
-                    <>
-                      कोई जानकारी लिखने के बाद{' '}
-                      <span className="text-sky-300 font-medium">advice.ai.save</span> लिखें—मैं उसे याद रखूँगा।
-                    </>
-                  ) : (
-                    <>
-                      After sharing a fact, write{' '}
-                      <span className="text-sky-300 font-medium">advice.ai.save</span> to save it.
-                    </>
-                  )}
-                </p>
-                {learnedFacts.length > 0 && (
-                  <div className="space-y-1.5 px-1">
-                    {learnedFacts.slice(0, 10).map((fact) => (
-                      <div
-                        key={fact.id}
-                        className="flex items-start gap-2 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] px-2.5 py-2 text-xs text-[var(--acc-text)]"
-                      >
-                        <span className="flex-1 leading-snug break-words">{fact.factText}</span>
-                        <button
-                          type="button"
-                          onClick={() => setLearnedFacts(removeLocalLearnedFact(fact.id))}
-                          aria-label={
-                            isHindi
-                              ? 'इस जानकारी को इस फ़ोन से हटाएँ'
-                              : 'Remove this fact from this device'
-                          }
-                          className="text-[var(--acc-muted)] hover:text-rose-400 p-0.5 cursor-pointer shrink-0"
+              {/* Admin-Only Learned Facts Memory Viewer */}
+              {Boolean(effectiveAdminProofHash) && (
+                <div className="space-y-2 pt-2 border-t border-[var(--acc-border)]">
+                  <p className="px-2 text-[11px] font-medium text-[var(--acc-muted)] uppercase tracking-wider">
+                    {isHindi
+                      ? `एडमिन चैट मेमोरी (${learnedFacts.length})`
+                      : `Admin Chat Memory (${learnedFacts.length})`}
+                  </p>
+                  <p className="px-2 text-[11px] text-[var(--acc-muted)] leading-relaxed">
+                    {isHindi ? (
+                      <>
+                        केवल Admin: चैट में <span className="text-sky-300 font-medium">advice.ai.save</span> से सिखाई गई बातें या ऊपर Train AI Model से बल्क Q&A जोड़ें।
+                      </>
+                    ) : (
+                      <>
+                        Admin only: Facts taught with <span className="text-sky-300 font-medium">advice.ai.save</span> appear here.
+                      </>
+                    )}
+                  </p>
+                  {learnedFacts.length > 0 && (
+                    <div className="space-y-1.5 px-1">
+                      {learnedFacts.slice(0, 10).map((fact) => (
+                        <div
+                          key={fact.id}
+                          className="flex items-start gap-2 rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] px-2.5 py-2 text-xs text-[var(--acc-text)]"
                         >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                          <span className="flex-1 leading-snug break-words">{fact.factText}</span>
+                          <button
+                            type="button"
+                            onClick={() => setLearnedFacts(removeLocalLearnedFact(fact.id))}
+                            aria-label={
+                              isHindi
+                                ? 'इस जानकारी को हटाएँ'
+                                : 'Remove this fact'
+                            }
+                            className="text-[var(--acc-muted)] hover:text-rose-400 p-0.5 cursor-pointer shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="p-3 border-t border-[var(--acc-border)] shrink-0 space-y-2">
@@ -1636,8 +1545,8 @@ export function AssistantScreen({
 
                 <p className="text-sm text-[var(--acc-muted)] leading-relaxed">
                   {responseLang === 'en'
-                    ? 'Ask anything—coaching, study topics, general knowledge, or teach me with advice.ai.save.'
-                    : 'कोचिंग, पढ़ाई, सामान्य ज्ञान या वेबसाइट की किसी भी सुविधा के बारे में बेझिझक पूछें। नई बात सिखाने के लिए advice.ai.save लिखें।'}
+                    ? 'Ask anything—coaching, classes, study topics, or verified general knowledge.'
+                    : 'कोचिंग, पढ़ाई, सामान्य ज्ञान, गणित या वेबसाइट की किसी भी सुविधा के बारे में बेझिझक पूछें।'}
                 </p>
               </div>
 

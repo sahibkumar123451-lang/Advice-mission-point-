@@ -72,7 +72,6 @@ import {
 import {
   DEFAULT_ADMIN_IDLE_TIMEOUT_MS,
   formatLockoutCountdown,
-  loginAdminWithGoogle,
   loginAdminWithPasscode,
   logoutAdminBackendSession,
 } from '../utils/adminSessionClient';
@@ -170,7 +169,6 @@ export function AdminPanel({
   const [adminProofHash, setAdminProofHash] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
-  const [googleLoggingIn, setGoogleLoggingIn] = useState(false);
   const [lockedUntilMs, setLockedUntilMs] = useState<number>(0);
   const [lockSecondsLeft, setLockSecondsLeft] = useState<number>(0);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<number>(0);
@@ -791,27 +789,6 @@ export function AdminPanel({
       setAuthError('Unable to verify admin passcode right now.');
     } finally {
       setLoggingIn(false);
-    }
-  }
-
-  async function handleGoogleAdminLogin() {
-    if (lockSecondsLeft > 0 || googleLoggingIn) return;
-    setAuthError(null);
-    setGoogleLoggingIn(true);
-    try {
-      const res = await loginAdminWithGoogle();
-      if (res.ok && res.proofHash) {
-        applyUnlockedAdminSession(res.proofHash, res.expiresAt);
-        return;
-      }
-      if (res.rateLimited && res.lockedUntil) {
-        setLockedUntilMs(res.lockedUntil);
-      }
-      setAuthError(res.error || 'Google Admin sign-in failed.');
-    } catch {
-      setAuthError('Google Admin sign-in unavailable right now.');
-    } finally {
-      setGoogleLoggingIn(false);
     }
   }
 
@@ -2014,20 +1991,6 @@ export function AdminPanel({
                   {loggingIn ? 'Verifying Passcode...' : 'Unlock Admin Panel'}
                 </button>
               </form>
-
-              <div className="pt-2 border-t border-zinc-800/80 text-center">
-                <button
-                  type="button"
-                  disabled={googleLoggingIn || lockSecondsLeft > 0}
-                  onClick={() => void handleGoogleAdminLogin()}
-                  className="text-xs font-medium text-slate-400 hover:text-sky-300 disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-1.5 py-1.5"
-                >
-                  <Shield className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-                  <span>
-                    {googleLoggingIn ? 'Connecting Google Account...' : 'First-time setup or recovery via Google Admin'}
-                  </span>
-                </button>
-              </div>
             </div>
           ) : (() => {
             const currentSection = resolveMainSection(activeTab);

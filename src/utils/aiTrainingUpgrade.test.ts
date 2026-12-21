@@ -82,6 +82,12 @@ describe('Custom Chatbot AI Training & Pure-JS Search Production Upgrade', () =>
     assert.equal(items.length, 2);
     assert.equal(items[0].answerText, 'पटना।');
     assert.equal(items[1].answerText, 'बिहार राज्य में है।');
+
+    const eqTxt = `What is your favourite colour = Red\nभारत की राजधानी क्या है? = नई दिल्ली`;
+    const eqItems = parseSmartTextDataset(eqTxt, 'qa_pairs.txt', 'General Knowledge');
+    assert.equal(eqItems.length, 2);
+    assert.equal(eqItems[0].questionText, 'What is your favourite colour');
+    assert.equal(eqItems[0].answerText, 'Red');
   });
 
   it('understands paraphrased, abbreviated, reverse-entity, typo & multi-record questions via BM25 + TF-IDF', async () => {

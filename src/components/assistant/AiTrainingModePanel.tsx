@@ -62,7 +62,6 @@ import {
 } from '../../utils/aiKnowledgeImportJob';
 import {
   formatLockoutCountdown,
-  loginAdminWithGoogle,
   loginAdminWithPasscode,
 } from '../../utils/adminSessionClient';
 import {
@@ -71,12 +70,10 @@ import {
   batchUpdateCategoryAiKnowledgeToCloud,
   deleteAiKnowledgeItemFromCloud,
   deleteAiLearningQueueItemFromCloud,
-  getSignedInAdminQueueEmail,
   loadAiKnowledgeBaseFromCloud,
   loadAiLearningQueueFromCloud,
   queryAiKnowledgeCloudByTokens,
   saveAiKnowledgeItemToCloud,
-  signInAdminWithGoogleForQueue,
   updateAiLearningQueueItemInCloud,
 } from '../../utils/firebaseClient';
 import {
@@ -139,14 +136,11 @@ function makeChatId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-const SAMPLE_QA_PASTE = `प्रश्न: भारत के प्रधानमंत्री कौन हैं?
-उत्तर: नरेंद्र मोदी।
-
-प्रश्न: भारत की राजधानी क्या है?
-उत्तर: नई दिल्ली।
-
-प्रश्न: बिहार की राजधानी क्या है?
-उत्तर: पटना।`;
+const SAMPLE_QA_PASTE = `What is your favourite colour = Red
+What is your favourite flower = Rose
+भारत के प्रधानमंत्री कौन हैं? = नरेंद्र मोदी
+भारत की राजधानी क्या है? = नई दिल्ली
+बिहार की राजधानी क्या है? = पटना`;
 
 export function AiTrainingModePanel({
   isHindi,
@@ -170,14 +164,15 @@ export function AiTrainingModePanel({
   const [composerMode, setComposerMode] = useState<ComposerMode>('train');
   const [composerText, setComposerText] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Coaching');
+  const [showGuide, setShowGuide] = useState<boolean>(true);
   const [chatMessages, setChatMessages] = useState<TrainingChatMessage[]>(() => [
     {
       id: 'welcome_train',
       role: 'assistant',
       createdAt: new Date().toISOString(),
       text: isHindi
-        ? 'AI प्रशिक्षण चैट तैयार है।\n\n• यहाँ एक साथ हजारों "प्रश्न: ... / उत्तर: ..." पेस्ट करें या नीचे + बटन से JSON, JSONL, CSV, TXT, PDF या DOCX फ़ाइल अपलोड करें।\n• नया डेटा हमेशा पुराने डेटा में जुड़ेगा और डुप्लिकेट अपने आप हट जाएंगे।\n• उत्तर जाँचने के लिए नीचे "AI जाँचें" मोड चुनें।'
-        : 'AI Training Chat is ready.\n\n• Paste thousands of "प्रश्न: ... / उत्तर: ..." or "Q: ... / A: ..." pairs here, or attach JSON, JSONL, CSV, TXT, PDF, or DOCX files.\n• New entries safely append to existing knowledge with automatic duplicate skipping.\n• Switch to "Test AI" below anytime to test questions live.',
+        ? 'AI प्रशिक्षण चैट तैयार है (केवल Admin के लिए)।\n\nआप नीचे "सवाल = जवाब" (question = answer) लिखकर एक साथ हजारों या लाखों जानकारियाँ सिखा सकते हैं, और नीचे + बटन से TXT, JSON, JSONL, CSV, PDF या DOCX फ़ाइल भी अपलोड कर सकते हैं।'
+        : 'AI Training Chat is ready (Admin Only).\n\nPaste thousands of "question = answer" lines or attach TXT, JSON, JSONL, CSV, PDF, or DOCX files via + below. Duplicates are skipped automatically and old knowledge stays safe.',
     },
   ]);
 
@@ -215,11 +210,6 @@ export function AiTrainingModePanel({
   const [queueItems, setQueueItems] = useState<AiLearningQueueItem[]>(() => loadLocalLearningQueue());
   const [queueFilter, setQueueFilter] = useState<LearningQueueStatus>('pending');
   const [queueLoading, setQueueLoading] = useState(false);
-  const [queueNeedsGoogle, setQueueNeedsGoogle] = useState(() => !getSignedInAdminQueueEmail());
-  const [queueAdminEmail, setQueueAdminEmail] = useState<string | null>(() =>
-    getSignedInAdminQueueEmail(),
-  );
-  const [googleSigningIn, setGoogleSigningIn] = useState(false);
   const [queueBusyId, setQueueBusyId] = useState<string | null>(null);
   const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
   const [editQText, setEditQText] = useState('');
@@ -259,8 +249,6 @@ export function AiTrainingModePanel({
     try {
       const local = loadLocalLearningQueue();
       const cloudRes = await loadAiLearningQueueFromCloud(150);
-      setQueueNeedsGoogle(cloudRes.requiresGoogleAuth);
-      setQueueAdminEmail(getSignedInAdminQueueEmail());
       setQueueItems(mergeLearningQueueLists(cloudRes.items, local));
     } finally {
       setQueueLoading(false);
@@ -294,7 +282,7 @@ export function AiTrainingModePanel({
     return () => window.clearInterval(timer);
   }, [lockUntil]);
 
-  // Auth Handlers (Backend-enforced passcode + Google Admin)
+  // Auth Handler (Password-only unlock — no Google account required)
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = passcode.trim();
@@ -326,29 +314,6 @@ export function AiTrainingModePanel({
       setAuthError(isHindi ? 'अभी कोड सत्यापित नहीं हो सका।' : 'Could not verify code right now.');
     } finally {
       setAuthLoading(false);
-    }
-  };
-
-  const handleGoogleAdminUnlock = async () => {
-    if (authLoading || googleSigningIn) return;
-    setGoogleSigningIn(true);
-    setAuthError('');
-    try {
-      const res = await loginAdminWithGoogle();
-      if (res.ok && res.proofHash) {
-        setQueueAdminEmail(res.email || getSignedInAdminQueueEmail());
-        setQueueNeedsGoogle(false);
-        onAdminAuthenticated(res.proofHash);
-      } else {
-        if (res.rateLimited && (res.lockedUntil || res.retryAfterSeconds)) {
-          setLockUntil(res.lockedUntil || Date.now() + (res.retryAfterSeconds || 900) * 1000);
-        }
-        setAuthError(
-          res.error || (isHindi ? 'Google एडमिन साइन-इन असफल रहा।' : 'Google Admin verification failed.'),
-        );
-      }
-    } finally {
-      setGoogleSigningIn(false);
     }
   };
 
@@ -530,6 +495,7 @@ export function AiTrainingModePanel({
     const looksLikeQaBulk =
       /(?:प्रश्न|सवाल|q\d*|question)\s*[:：\-–.]/i.test(raw) ||
       /(?:उत्तर|जवाब|a\d*|ans|answer)\s*[:：\-–.]/i.test(raw) ||
+      /^[^=\n]{2,}\s*=\s*[^=\n]{2,}/m.test(raw) ||
       /(?:=>|->)/.test(raw) ||
       raw.includes('\n');
 
@@ -1022,28 +988,6 @@ export function AiTrainingModePanel({
   };
 
   // Learning Queue actions
-  const handleGoogleSignInForQueue = async () => {
-    if (googleSigningIn) return;
-    setGoogleSigningIn(true);
-    setDrawerNotice(null);
-    try {
-      const res = await signInAdminWithGoogleForQueue();
-      if (!res.ok) {
-        setDrawerNotice({ type: 'err', text: res.error || 'Google sign-in failed.' });
-        return;
-      }
-      setQueueAdminEmail(res.email || null);
-      setQueueNeedsGoogle(false);
-      await refreshQueue();
-      setDrawerNotice({
-        type: 'ok',
-        text: isHindi ? 'क्लाउड लर्निंग क्यू सिंक हो गया।' : 'Synced Cloud Learning Queue.',
-      });
-    } finally {
-      setGoogleSigningIn(false);
-    }
-  };
-
   const startEditQueueItem = (item: AiLearningQueueItem) => {
     setEditingQueueId(item.id);
     setEditQText(item.candidateQuestion);
@@ -1251,18 +1195,6 @@ export function AiTrainingModePanel({
                   <span>{isHindi ? 'खोलें' : 'Unlock'}</span>
                 </button>
               </div>
-
-              <div className="text-center pt-1">
-                <button
-                  type="button"
-                  disabled={googleSigningIn}
-                  onClick={() => void handleGoogleAdminUnlock()}
-                  className="text-[11px] font-medium text-[var(--acc-muted)] hover:text-emerald-300 disabled:opacity-45 inline-flex items-center justify-center gap-1 py-1 cursor-pointer"
-                >
-                  {googleSigningIn ? <Loader2 className="w-3 h-3 animate-spin" /> : <ShieldCheck className="w-3 h-3" />}
-                  <span>{isHindi ? 'या Google Admin से खोलें (रिकवरी)' : 'Or recover via Google Admin'}</span>
-                </button>
-              </div>
             </div>
           </form>
         </main>
@@ -1421,27 +1353,81 @@ export function AiTrainingModePanel({
                     <p className="text-[11px] text-sky-300/85 font-medium">{msg.meta}</p>
                   )}
 
-                  {/* Quick Sample Fill on Welcome Card */}
+                  {/* Quick Sample Fill + How-to-Train Guide on Welcome Card */}
                   {msg.id === 'welcome_train' && (
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setComposerMode('train');
-                          setComposerText(SAMPLE_QA_PASTE);
-                        }}
-                        className="min-h-[40px] px-3 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] text-xs font-medium text-sky-300 cursor-pointer"
-                      >
-                        {isHindi ? 'उदाहरण Q&A भरें (प्रश्न/उत्तर)' : 'Insert Sample Q&A Format'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="min-h-[40px] px-3 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] text-xs font-medium text-emerald-300 flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{isHindi ? 'फ़ाइल अपलोड करें (JSON/CSV/TXT/PDF/DOCX)' : 'Upload File'}</span>
-                      </button>
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setComposerMode('train');
+                            setComposerText(SAMPLE_QA_PASTE);
+                          }}
+                          className="min-h-[40px] px-3 rounded-xl border border-sky-400/35 bg-sky-500/12 hover:bg-sky-500/20 text-xs font-medium text-sky-200 cursor-pointer"
+                        >
+                          {isHindi ? 'उदाहरण भरें (question = answer)' : 'Insert Sample (question = answer)'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="min-h-[40px] px-3 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] text-xs font-medium text-emerald-300 flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{isHindi ? 'फ़ाइल अपलोड करें (TXT/CSV/JSON/PDF/DOCX)' : 'Upload Bulk File'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowGuide((g) => !g)}
+                          className="min-h-[40px] px-3 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)] hover:bg-[var(--acc-secondary)] text-xs font-medium text-[var(--acc-muted)] hover:text-[var(--acc-text)] cursor-pointer"
+                        >
+                          {showGuide
+                            ? isHindi
+                              ? 'गाइड छुपाएँ'
+                              : 'Hide Guide'
+                            : isHindi
+                              ? 'कैसे सिखाएँ? (Guide)'
+                              : 'How to Train?'}
+                        </button>
+                      </div>
+
+                      {showGuide && (
+                        <div className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)]/90 p-3.5 text-xs space-y-2 leading-relaxed">
+                          <p className="font-semibold text-sky-200">
+                            {isHindi
+                              ? 'AI को एक बार में बहुत सारा डेटा सिखाने का सबसे आसान तरीका:'
+                              : 'How to train thousands of Q&A pairs at once:'}
+                          </p>
+                          <ol className="list-decimal list-inside space-y-1 text-[var(--acc-muted)]">
+                            <li>
+                              {isHindi ? (
+                                <>
+                                  हर लाइन में <span className="text-[var(--acc-text)] font-semibold">सवाल = जवाब</span>{' '}
+                                  (या <span className="text-[var(--acc-text)] font-semibold">question = answer</span>) लिखकर नीचे बॉक्स में पेस्ट करें।
+                                </>
+                              ) : (
+                                <>
+                                  Write one pair per line as <span className="text-[var(--acc-text)] font-semibold">question = answer</span> and paste below.
+                                </>
+                              )}
+                            </li>
+                            <li>
+                              {isHindi
+                                ? 'हज़ारों–लाखों लाइन एक साथ पेस्ट करने के बाद Send दबाएँ → प्रिव्यू में "Firebase में सेव करें" चुनें।'
+                                : 'Press Send to preview new entries, then click Save to Firebase to store permanently.'}
+                            </li>
+                            <li>
+                              {isHindi
+                                ? 'बड़ी फ़ाइल (TXT, CSV, JSON, PDF, DOCX) सीधे + आइकन से अपलोड करें; डुप्लिकेट अपने आप हट जाएंगे।'
+                                : 'For huge files, attach TXT, CSV, JSON, PDF, or DOCX using +; duplicates are skipped automatically.'}
+                            </li>
+                          </ol>
+                          <pre className="rounded-xl bg-[var(--acc-bg)] border border-[var(--acc-border)] px-3 py-2 text-[11px] text-emerald-200 overflow-x-auto whitespace-pre-wrap">
+{`What is your favourite colour = Red
+भारत के प्रधानमंत्री कौन हैं? = नरेंद्र मोदी
+कोचिंग कहाँ स्थित है? = रामौली, दरभंगा, बिहार`}
+                          </pre>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1688,8 +1674,8 @@ export function AiTrainingModePanel({
                     ? 'कोई भी सवाल पूछकर AI का उत्तर जाँचें (जैसे: भारत के PM कौन हैं?)...'
                     : 'Ask any paraphrased, Hindi, or English test question...'
                   : isHindi
-                    ? 'हज़ारों "प्रश्न: ... \nउत्तर: ..." यहाँ पेस्ट करें (या + दबाकर फ़ाइल अपलोड करें)...'
-                    : 'Paste thousands of "प्रश्न: ...\nउत्तर: ..." or "Q: ...\nA: ..." lines here...'
+                    ? 'हज़ारों "सवाल = जवाब" (question = answer) एक साथ यहाँ पेस्ट करें, या + दबाकर फ़ाइल चुनें...'
+                    : 'Paste thousands of "question = answer" lines here, or tap + to attach a file...'
               }
               className="flex-1 bg-transparent text-sm leading-6 text-[var(--acc-text)] placeholder:text-[var(--acc-muted)] max-h-40 resize-y py-1.5 focus:outline-none disabled:opacity-50"
             />
@@ -2070,35 +2056,21 @@ export function AiTrainingModePanel({
                 </div>
               )}
 
-              {queueNeedsGoogle ? (
-                <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-amber-200">
-                    {isHindi
-                      ? 'सभी छात्रों के सुझाव क्लाउड से सिंक करने के लिए Google Admin से साइन-इन करें।'
-                      : 'Sign in with Authorized Google Admin to sync student suggestions from Cloud.'}
-                  </p>
-                  <button
-                    type="button"
-                    disabled={googleSigningIn}
-                    onClick={() => void handleGoogleSignInForQueue()}
-                    className="h-9 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold cursor-pointer"
-                  >
-                    {googleSigningIn ? 'Signing in...' : 'Google Admin Sign-In'}
-                  </button>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between text-xs text-emerald-300">
-                  <span>Signed in: {queueAdminEmail}</span>
-                  <button
-                    type="button"
-                    disabled={queueLoading}
-                    onClick={() => void refreshQueue()}
-                    className="px-2.5 py-1 rounded-lg border border-[var(--acc-border)] text-[var(--acc-text)] cursor-pointer"
-                  >
-                    {queueLoading ? 'Syncing...' : isHindi ? 'रिफ्रेश' : 'Refresh'}
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center justify-between text-xs text-[var(--acc-muted)]">
+                <span>
+                  {isHindi
+                    ? 'Admin Password से अनलॉक — केवल स्वीकृत Admin प्रविष्टियाँ'
+                    : 'Unlocked with Admin Password'}
+                </span>
+                <button
+                  type="button"
+                  disabled={queueLoading}
+                  onClick={() => void refreshQueue()}
+                  className="px-2.5 py-1 rounded-lg border border-[var(--acc-border)] text-[var(--acc-text)] cursor-pointer"
+                >
+                  {queueLoading ? 'Syncing...' : isHindi ? 'रिफ्रेश' : 'Refresh'}
+                </button>
+              </div>
 
               <div className="flex gap-1.5">
                 {(['pending', 'approved', 'rejected'] as LearningQueueStatus[]).map((st) => (
