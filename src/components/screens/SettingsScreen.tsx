@@ -186,7 +186,7 @@ export function SettingsScreen({
       setPermFeedback(
         isHindi
           ? 'इस डिवाइस/ब्राउज़र पर कैमरा एक्सेस उपलब्ध नहीं है।'
-          : 'Camera access API is not supported in this browser.',
+          : 'Camera access is not supported in this browser.',
       );
       return;
     }

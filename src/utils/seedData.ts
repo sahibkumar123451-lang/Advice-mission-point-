@@ -27,7 +27,7 @@ export const APP_UPDATE_HISTORY: AppUpdateEntry[] = [
       'Sped up Admin Panel & AI Training single-passcode unlock in installed PWA and shared tabs with instant error clearing.',
       'Rebuilt Studio Male DSP with monotone phase continuity and consonant guard for crisp, natural non-robotic male human speech.',
       'Expanded Web architecture (APIs, Frontend/Backend, SEO, Cookies, Hosting, Git), Space, Banking/GST, Awards, Rivers & Daily Science knowledge.',
-      'Upgraded query normalization and live Wikipedia/DuckDuckGo fallback so questions in Hindi, English, Hinglish, shorthand, or regional phrasing work seamlessly.',
+      'Upgraded query normalization and live web knowledge lookup so questions in Hindi, English, Hinglish, shorthand, or regional phrasing work seamlessly.',
     ],
   },
   {
@@ -40,7 +40,7 @@ export const APP_UPDATE_HISTORY: AppUpdateEntry[] = [
       'एडमिन पैनल और AI ट्रेनिंग अनलॉक (मोबाइल व धीमे नेटवर्क पर भरोसेमंद सत्यापन) को पूरी तरह ठीक किया गया।',
       'AI की आवाज़ को अब स्वाभाविक व स्पष्ट वयस्क पुरुष (Adult Male) स्वर में बेहतर बनाया गया।',
       'इतिहास, भूगोल, विज्ञान (भौतिक/रसायन/जीव), संविधान, गणित सूत्र, कंप्यूटर और बिहार GK की विशाल ऑफ़लाइन जानकारी जोड़ी गई।',
-      'ऐप व लाइव वेब पर सवाल समझने और विकिपीडिया/ट्रेनिंग डेटा से सही उत्तर देने की क्षमता बढ़ाई गई।',
+      'ऐप व लाइव वेब पर सवाल समझने और सामान्य ज्ञान/ट्रेनिंग डेटा से सही उत्तर देने की क्षमता बढ़ाई गई।',
       'सेटिंग्स में स्पष्ट Update Number व प्रत्येक अपडेट के बदलावों की सूची (Update History) जोड़ी गई।',
     ],
     changesEn: [
