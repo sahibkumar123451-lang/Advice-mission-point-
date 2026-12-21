@@ -408,26 +408,26 @@ export function rankVoicesForLang(
       else if (vl.startsWith('hi')) score += 80;
       if (score === 0) return 0;
 
+      const isFemaleHindi =
+        /(hi-in-x-hia|hi-in-x-hif|hi-in-x-cfn|swara|lekha|kiyara|neerja|kalpana|heera|veena|priya|ananya|shruti|kavya|meera|divya|female|woman|girl|google\s*हिन्दी|google\s*hindi)/i.test(
+          vn,
+        );
       const isMaleHindi =
         /(hi-in-x-hi[de]|madhur|prabhat|hemant|ravi|ankit|amit|arjun|rohan|raj|vikram|sagar|aditya|aarav|kabir|kunal|dev|neil|male|boy|man|mard|purush)/i.test(
           vn,
         );
-      const isFemaleHindi =
-        /(hi-in-x-hia|hi-in-x-hif|hi-in-x-cfn|swara|lekha|kiyara|neerja|kalpana|heera|veena|priya|ananya|shruti|female|woman|girl)/i.test(
-          vn,
-        );
 
-      if (vn.includes('google') && (vn.includes('hindi') || vn.includes('हिन्दी'))) score += 35;
-      if (vn.includes('natural') || vn.includes('neural') || vn.includes('wavenet')) score += 34;
-      if (vn.includes('madhur') || vn.includes('prabhat') || vn.includes('hemant') || /hi-in-x-hi[de]/.test(vn)) {
-        score += 40;
+      if (vn.includes('google') && (vn.includes('hindi') || vn.includes('हिन्दी'))) score += 55;
+      if (vn.includes('natural') || vn.includes('neural') || vn.includes('wavenet')) score += 40;
+      if (vn.includes('swara') || vn.includes('neerja') || vn.includes('lekha') || /hi-in-x-hi[af]/.test(vn)) {
+        score += 45;
       }
-      if (isMaleHindi) score += 85;
-      if (isFemaleHindi) score -= 45;
+      if (isFemaleHindi) score += 85;
+      if (isMaleHindi && !isFemaleHindi) score -= 50;
       if (vn.includes('hindi') || vn.includes('हिन्दी')) score += 25;
       if (vn.includes('microsoft') && vl.startsWith('hi')) score += 20;
-      if (isRoboticVoice(vn)) score -= 60;
-      if (preferOffline && v.localService) score += 45;
+      if (isRoboticVoice(vn)) score -= 65;
+      if (preferOffline && v.localService) score += 200;
       return Math.max(score, 1);
     };
 
@@ -448,23 +448,23 @@ export function rankVoicesForLang(
     else if (vl.startsWith('en')) score += 60;
     if (score === 0) return 0;
 
+    const isFemaleEng =
+      /(en-in-x-ena|en-in-x-enc|en-in-x-ahp|neerja|heera|zira|susan|hazel|aria|jenny|sonia|libby|samantha|victoria|karen|moira|tessa|female|woman|girl)/i.test(
+        vn,
+      );
     const isMaleEng =
       /(en-in-x-en[de]|en-gb-x-gbd|en-gb-x-rjs|en-us-x-iom|en-us-x-tpd|prabhat|ravi|hemant|rishi|neil|mark|david|george|daniel|ryan|guy|arthur|oliver|male|boy|man)/i.test(
         vn,
       );
-    const isFemaleEng =
-      /(en-in-x-ena|en-in-x-enc|en-in-x-ahp|neerja|heera|zira|susan|hazel|aria|jenny|sonia|libby|samantha|victoria|female|woman|girl)/i.test(
-        vn,
-      );
 
-    if (vn.includes('google') && vl.startsWith('en')) score += 20;
-    if (vn.includes('natural') || vn.includes('neural') || vn.includes('prabhat') || /en-in-x-en[de]/.test(vn)) {
-      score += 32;
+    if (vn.includes('google') && vl.startsWith('en')) score += 45;
+    if (vn.includes('natural') || vn.includes('neural') || vn.includes('wavenet') || vn.includes('neerja') || /en-in-x-en[ac]/.test(vn)) {
+      score += 38;
     }
-    if (isMaleEng) score += 80;
-    if (isFemaleEng) score -= 40;
-    if (isRoboticVoice(vn)) score -= 55;
-    if (preferOffline && v.localService) score += 40;
+    if (isFemaleEng) score += 80;
+    if (isMaleEng && !isFemaleEng) score -= 45;
+    if (isRoboticVoice(vn)) score -= 60;
+    if (preferOffline && v.localService) score += 50;
     return Math.max(score, 1);
   };
 
@@ -554,9 +554,24 @@ export function isSpeechSupported(): boolean {
 const KNOWN_MALE_VOICE_RE =
   /(hi-in-x-hi[de]|en-in-x-en[de]|en-gb-x-gbd|en-gb-x-rjs|en-us-x-iom|en-us-x-tpd|madhur|prabhat|hemant|ravi|rishi|neil|ankit|amit|arjun|rohan|raj|vikram|sagar|aditya|aarav|kabir|kunal|dev|mark|david|george|daniel|ryan|guy|arthur|oliver|male|boy|man|mard|purush)/i;
 
+const KNOWN_FEMALE_VOICE_RE =
+  /(hi-in-x-hia|hi-in-x-hif|hi-in-x-cfn|en-in-x-ena|en-in-x-enc|en-in-x-ahp|swara|lekha|kiyara|neerja|kalpana|heera|veena|priya|ananya|shruti|kavya|meera|divya|zira|susan|hazel|aria|jenny|sonia|libby|samantha|victoria|karen|moira|tessa|female|woman|girl|google\s*हिन्दी|google\s*hindi)/i;
+
 /**
- * Shape energetic, friendly, expressive Indian male prosody so speech flows like a real,
- * warm, confident mentor rather than flat or slow synthetic delivery.
+ * Compute natural Google-like pause & breath durations between spoken phrases.
+ */
+export function getNaturalPauseMs(chunkText: string): number {
+  const t = chunkText.trim();
+  if (/(?:\.\.\.|…)$/.test(t)) return 310;
+  if (/[?？!！]$/.test(t)) return 260;
+  if (/[।.]$/.test(t)) return 220;
+  if (/[,;:—–]$/.test(t)) return 115;
+  return 120;
+}
+
+/**
+ * Shape a sweet, clear, warm, expressive Google-like female prosody contour
+ * with natural emotion for questions, greetings, and cheerful statements.
  */
 export function getHumanProsody(
   chunkText: string,
@@ -567,28 +582,32 @@ export function getHumanProsody(
   const t = chunkText.trim();
   const isQuestion = /[?？]$/.test(t) || /^(?:क्या|कैसे|कौन|कब|कहाँ|क्यों)\s/u.test(t);
   const isExclaim = /[!！]$/.test(t);
-  const isGreeting = /^(?:नमस्ते|प्रणाम|सुप्रभात|अरे|वाह|धन्यवाद|hello|hi|hey|namaste|good morning)/i.test(t);
-  const isKnownMale = voice ? KNOWN_MALE_VOICE_RE.test(voice.name || '') : false;
+  const isGreeting = /^(?:नमस्ते|प्रणाम|सुप्रभात|अरे|वाह|धन्यवाद|बहुत\s*अच्छा|बिल्कुल|hello|hi|hey|namaste|good morning|great|awesome|wonderful)/i.test(t);
+  const vn = voice?.name || '';
+  const isKnownFemale = vn ? KNOWN_FEMALE_VOICE_RE.test(vn) : false;
+  const isKnownMale = vn ? KNOWN_MALE_VOICE_RE.test(vn) && !isKnownFemale : false;
 
-  // Confident, approachable Indian male voice register.
-  const basePitch = isKnownMale ? 0.95 : 0.78;
+  // Sweet, clear, smiling female register (like Google Assistant).
+  const basePitch = isKnownFemale ? 1.03 : isKnownMale ? 1.15 : 1.06;
   const pitchOffset = isQuestion
-    ? 0.025
-    : isExclaim || isGreeting
-      ? 0.015
-      : chunkIdx % 2 === 0
-        ? 0.0
-        : -0.015;
+    ? 0.055
+    : isExclaim
+      ? 0.045
+      : isGreeting
+        ? 0.035
+        : chunkIdx % 2 === 0
+          ? 0.0
+          : -0.015;
 
   if (lang === 'en') {
-    const rate = isQuestion ? 1.03 : isExclaim || isGreeting ? 1.06 : 1.04;
+    const rate = isQuestion ? 0.97 : isExclaim ? 1.01 : isGreeting ? 0.98 : 0.99;
     return {
       rate,
       pitch: Number((basePitch + pitchOffset).toFixed(3)),
     };
   }
 
-  const rate = isQuestion ? 1.03 : isExclaim || isGreeting ? 1.06 : 1.05;
+  const rate = isQuestion ? 0.96 : isExclaim ? 1.01 : isGreeting ? 0.98 : 0.99;
   return {
     rate,
     pitch: Number((basePitch + pitchOffset).toFixed(3)),
@@ -775,8 +794,8 @@ function speakViaWebSpeechFallback(
       const endedChunk = chunks[chunkIndex] || '';
       chunkIndex += 1;
       if (chunkIndex < chunks.length) {
-        // Natural conversational breath pause between full sentences vs mid-sentence clauses
-        const pauseMs = /[।.?!]$/.test(endedChunk.trim()) ? 110 : 50;
+        // Expressive Google-like breath pause between sentences, questions, exclamations & clauses
+        const pauseMs = getNaturalPauseMs(endedChunk);
         pendingStartTimer = window.setTimeout(() => {
           pendingStartTimer = null;
           speakCurrentChunk();
@@ -880,17 +899,17 @@ async function fetchTtsArrayBuffer(
 /**
  * Fallback playback rate on legacy browsers without Web Audio API decodeAudioData.
  */
-function applyNaturalPlaybackRate(audio: HTMLAudioElement, lang: AssistantLang): void {
-  const rate = lang === 'hi' ? 0.9 : 0.91;
+function applyNaturalPlaybackRate(audio: HTMLAudioElement, _lang: AssistantLang): void {
+  const rate = 1.0;
   const el = audio as HTMLAudioElement & {
     preservesPitch?: boolean;
     mozPreservesPitch?: boolean;
     webkitPreservesPitch?: boolean;
   };
   try {
-    el.preservesPitch = false;
-    el.mozPreservesPitch = false;
-    el.webkitPreservesPitch = false;
+    el.preservesPitch = true;
+    el.mozPreservesPitch = true;
+    el.webkitPreservesPitch = true;
   } catch {
     // ignore
   }
@@ -1030,13 +1049,13 @@ export function timeCompressForMalePitch(
 }
 
 /**
- * Play MP3 ArrayBuffer through the unlocked Web Audio API AudioContext
- * using clean pitch-synchronous WSOLA + Warm Human Male Vocal EQ (clear, natural, zero robotic buzz).
+ * Play native Google female MP3 ArrayBuffer through the unlocked Web Audio API AudioContext
+ * with a clean, sweet, silky Studio Female Vocal EQ (zero pitch-shifting artifacts).
  * Returns 'ok', 'error', or 'aborted'.
  */
 async function playViaAudioContext(
   ab: ArrayBuffer,
-  lang: AssistantLang,
+  _lang: AssistantLang,
   myToken: number,
   onStarted: () => void,
 ): Promise<'ok' | 'error' | 'aborted'> {
@@ -1051,69 +1070,48 @@ async function playViaAudioContext(
     const decoded = await ctx.decodeAudioData(ab.slice(0));
     if (myToken !== activeSpeechToken) return 'aborted';
 
-    // Clear, friendly, energetic Indian male voice (~150 Hz @ 1.06x lively conversational speed)
-    const pitchRate = lang === 'hi' ? 0.795 : 0.81;
-    const targetSpeed = 1.06;
-    const compressRatio = pitchRate / targetSpeed;
-
-    const monoIn = new Float32Array(decoded.length);
-    if (decoded.numberOfChannels <= 1) {
-      monoIn.set(decoded.getChannelData(0));
-    } else {
-      const ch0 = decoded.getChannelData(0);
-      const ch1 = decoded.getChannelData(1);
-      for (let i = 0; i < decoded.length; i += 1) {
-        monoIn[i] = 0.5 * (ch0[i] + ch1[i]);
-      }
-    }
-
-    const stretched = timeCompressForMalePitch(monoIn, decoded.sampleRate, compressRatio);
-    const playBuf = ctx.createBuffer(1, stretched.length, decoded.sampleRate);
-    playBuf.getChannelData(0).set(stretched);
-
     return await new Promise<'ok' | 'error' | 'aborted'>((resolve) => {
       if (myToken !== activeSpeechToken) {
         resolve('aborted');
         return;
       }
       const source = ctx.createBufferSource();
-      source.buffer = playBuf;
-      source.playbackRate.value = pitchRate;
+      source.buffer = decoded;
+      source.playbackRate.value = 1.0;
       try {
         if (typeof ctx.createBiquadFilter === 'function') {
           const subCut = ctx.createBiquadFilter();
           subCut.type = 'highpass';
-          subCut.frequency.value = 85;
+          subCut.frequency.value = 110;
           subCut.Q.value = 0.7;
 
-          const chestWarmth = ctx.createBiquadFilter();
-          chestWarmth.type = 'lowshelf';
-          chestWarmth.frequency.value = 155;
-          chestWarmth.gain.value = 1.8;
+          const sweetWarmth = ctx.createBiquadFilter();
+          sweetWarmth.type = 'lowshelf';
+          sweetWarmth.frequency.value = 260;
+          sweetWarmth.gain.value = 1.0;
 
-          const antiBox = ctx.createBiquadFilter();
-          antiBox.type = 'peaking';
-          antiBox.frequency.value = 380;
-          antiBox.Q.value = 1.0;
-          antiBox.gain.value = -2.0;
+          const vocalClarity = ctx.createBiquadFilter();
+          vocalClarity.type = 'peaking';
+          vocalClarity.frequency.value = 3000;
+          vocalClarity.Q.value = 0.85;
+          vocalClarity.gain.value = 1.6;
 
-          const dictionClarity = ctx.createBiquadFilter();
-          dictionClarity.type = 'peaking';
-          dictionClarity.frequency.value = 3200;
-          dictionClarity.Q.value = 0.75;
-          dictionClarity.gain.value = 2.2;
+          const silkyAir = ctx.createBiquadFilter();
+          silkyAir.type = 'highshelf';
+          silkyAir.frequency.value = 6500;
+          silkyAir.gain.value = 0.8;
 
-          const velvetTop = ctx.createBiquadFilter();
-          velvetTop.type = 'lowpass';
-          velvetTop.frequency.value = 9200;
-          velvetTop.Q.value = 0.55;
+          const smoothTop = ctx.createBiquadFilter();
+          smoothTop.type = 'lowpass';
+          smoothTop.frequency.value = 11500;
+          smoothTop.Q.value = 0.55;
 
           source.connect(subCut);
-          subCut.connect(chestWarmth);
-          chestWarmth.connect(antiBox);
-          antiBox.connect(dictionClarity);
-          dictionClarity.connect(velvetTop);
-          velvetTop.connect(ctx.destination);
+          subCut.connect(sweetWarmth);
+          sweetWarmth.connect(vocalClarity);
+          vocalClarity.connect(silkyAir);
+          silkyAir.connect(smoothTop);
+          smoothTop.connect(ctx.destination);
         } else {
           source.connect(ctx.destination);
         }
@@ -1243,12 +1241,12 @@ async function playChunksMultiEngine(
       nextBufferPromise =
         i + 1 < chunks.length ? fetchTtsArrayBuffer(lang, chunks[i + 1], controller.signal) : null;
 
-      // Engine 1: Web Audio API (plays reliably even after async fetch on strict Android/iOS!)
+      // Engine 1: Web Audio API (native Google female voice with gentle silky EQ)
       const ctxResult = await playViaAudioContext(ab, lang, myToken, notifyStart);
       if (ctxResult === 'aborted' || myToken !== activeSpeechToken) return;
       if (ctxResult === 'ok') {
         if (i + 1 < chunks.length && typeof window !== 'undefined') {
-          const gapMs = /[।.?!]$/.test(chunks[i].trim()) ? 130 : 60;
+          const gapMs = getNaturalPauseMs(chunks[i]);
           await new Promise<void>((r) => window.setTimeout(r, gapMs));
           if (myToken !== activeSpeechToken) return;
         }
@@ -1264,7 +1262,7 @@ async function playChunksMultiEngine(
       if (elResult === 'aborted' || myToken !== activeSpeechToken) return;
       if (elResult === 'ok') {
         if (i + 1 < chunks.length && typeof window !== 'undefined') {
-          const gapMs = /[।.?!]$/.test(chunks[i].trim()) ? 130 : 60;
+          const gapMs = getNaturalPauseMs(chunks[i]);
           await new Promise<void>((r) => window.setTimeout(r, gapMs));
           if (myToken !== activeSpeechToken) return;
         }
@@ -1334,21 +1332,19 @@ export function speakAssistantText(
   const isOnline = typeof navigator === 'undefined' || navigator.onLine;
   const serverAllowed = isOnline && Date.now() >= serverTtsDisabledUntil;
 
-  // Prefer native neural male Web Speech voices immediately when genuinely present on the device.
-  // Otherwise (e.g. Android/Chrome default female Google हिन्दी), use Studio Male WSOLA DSP over /api/tts!
-  if (isBrowserSpeechAvailable()) {
-    bindVoiceListener();
-    const allVoices = refreshCachedVoices();
-    const matchingVoices = rankVoicesForLang(allVoices, lang, !isOnline);
-    const hasVerifiedMaleVoice =
-      matchingVoices.length > 0 && KNOWN_MALE_VOICE_RE.test(matchingVoices[0].name || '');
-
-    if (hasVerifiedMaleVoice || !serverAllowed) {
-      speakViaWebSpeechFallback(chunks, lang, myToken, callbacks, serverAllowed);
-      return true;
-    }
+  // Prefer native Google female MP3 voice (/api/tts) when online for sweet, clear,
+  // consistent Google-like emotions, pauses, and pronunciation on every device.
+  // Fall back seamlessly to ranked female device Web Speech voices when offline or unavailable.
+  if (serverAllowed) {
+    void playChunksMultiEngine(chunks, lang, myToken, callbacks, isBrowserSpeechAvailable());
+    return true;
   }
 
-  void playChunksMultiEngine(chunks, lang, myToken, callbacks, isBrowserSpeechAvailable());
-  return true;
+  if (isBrowserSpeechAvailable()) {
+    speakViaWebSpeechFallback(chunks, lang, myToken, callbacks, false);
+    return true;
+  }
+
+  callbacks.onError?.('unsupported');
+  return false;
 }

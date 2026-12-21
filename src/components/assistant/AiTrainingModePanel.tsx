@@ -189,8 +189,8 @@ export function AiTrainingModePanel({
       role: 'assistant',
       createdAt: new Date().toISOString(),
       text: isHindi
-        ? 'AI प्रशिक्षण चैट तैयार है (केवल Admin के लिए)।\n\nआप नीचे "सवाल = जवाब" (question = answer) लिखकर एक साथ हजारों या लाखों जानकारियाँ सिखा सकते हैं, और नीचे + बटन से TXT, JSON, JSONL, CSV, PDF या DOCX फ़ाइल भी अपलोड कर सकते हैं।'
-        : 'AI Training Chat is ready (Admin Only).\n\nPaste thousands of "question = answer" lines or attach TXT, JSON, JSONL, CSV, PDF, or DOCX files via + below. Duplicates are skipped automatically and old knowledge stays safe.',
+        ? 'AI ट्रेनिंग स्टूडियो अनलॉक हो गया है (Admin Mode)।\n\nयहाँ से आप नीचे "सवाल = जवाब" (question = answer) पेस्ट करके या + बटन से TXT, JSON, JSONL, CSV, PDF या DOCX फ़ाइल अपलोड करके AI को नई जानकारी सिखा सकते हैं। ऊपर दिए गए टैब से Queue, Records और Test AI खोलें।'
+        : 'AI Training Studio is unlocked (Admin Mode).\n\nPaste "question = answer" lines below or attach TXT, JSON, JSONL, CSV, PDF, or DOCX files via +. Use the tabs above for Queue, Records, and Test AI.',
     },
   ]);
 
@@ -1303,27 +1303,91 @@ export function AiTrainingModePanel({
     );
   }
 
-  // ==================== CHATGPT-STYLE AUTHENTICATED TRAINING INTERFACE ====================
+  // ==================== AUTHENTICATED ADMIN AI TRAINING STUDIO ====================
   return (
     <div className="fixed inset-0 z-50 bg-[var(--acc-bg)] text-[var(--acc-text)] flex flex-col overflow-hidden">
-      {/* Compact Sticky Top Bar */}
-      <header className="shrink-0 h-14 px-3 sm:px-5 border-b border-[var(--acc-border)] bg-[var(--acc-card)]/90 backdrop-blur-md flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-300 shrink-0">
-            <Sparkles className="w-4 h-4" />
-          </span>
-          <div className="min-w-0">
-            <h1 className="font-display text-sm font-semibold truncate">
-              Train AI Model
-            </h1>
-            <p className="text-[11px] text-[var(--acc-muted)] truncate tabular-nums">
-              {indexStats.docCount} {isHindi ? 'रिकॉर्ड' : 'records'} • {indexStats.vocabSize}{' '}
-              {isHindi ? 'इंडेक्स शब्द' : 'indexed terms'}
-            </p>
+      {/* Clear Unlocked Studio Top Bar */}
+      <header className="shrink-0 px-3 sm:px-5 pt-2.5 pb-2 border-b border-emerald-400/25 bg-gradient-to-r from-[#0A1F38] via-[#0D1E36] to-[#11203B] space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-emerald-500/18 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
+              <ShieldCheck className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h1 className="font-display text-sm font-semibold truncate">
+                  {isHindi ? 'AI ट्रेनिंग स्टूडियो' : 'AI Training Studio'}
+                </h1>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300">
+                  {isHindi ? 'अनलॉक' : 'Unlocked'}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--acc-muted)] truncate tabular-nums">
+                {indexStats.docCount} {isHindi ? 'रिकॉर्ड' : 'records'} • {indexStats.vocabSize}{' '}
+                {isHindi ? 'इंडेक्स शब्द' : 'indexed terms'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onLockTrainingMode && (
+              <button
+                type="button"
+                onClick={onLockTrainingMode}
+                title={isHindi ? 'ट्रेनिंग मोड लॉक करें' : 'Lock Training Mode'}
+                aria-label={isHindi ? 'ट्रेनिंग मोड लॉक करें' : 'Lock Training Mode'}
+                className="min-h-[38px] px-2.5 rounded-xl border border-amber-400/35 text-amber-200 hover:bg-amber-500/15 text-xs font-medium flex items-center gap-1 cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>{isHindi ? 'लॉक' : 'Lock'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onExit}
+              className="min-h-[38px] px-2.5 rounded-xl border border-[var(--acc-border)] bg-[var(--acc-card)]/70 hover:bg-[var(--acc-secondary)]/80 text-xs font-medium flex items-center gap-1 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>{isHindi ? 'चैट' : 'Chat'}</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Always-Visible Mobile-Friendly Admin Studio Tabs */}
+        <div className="grid grid-cols-4 gap-1.5 text-[11px] sm:text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveDrawer('none');
+              setComposerMode('train');
+            }}
+            className={`min-h-[36px] px-2 rounded-xl border font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+              activeDrawer === 'none' && composerMode === 'train'
+                ? 'bg-sky-500/25 border-sky-400/50 text-sky-100'
+                : 'border-[var(--acc-border)] bg-[var(--acc-card)]/60 text-[var(--acc-muted)] hover:text-[var(--acc-text)]'
+            }`}
+          >
+            <Upload className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{isHindi ? 'डेटा सिखाएँ' : 'Train'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveDrawer('none');
+              setComposerMode('test');
+            }}
+            className={`min-h-[36px] px-2 rounded-xl border font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+              activeDrawer === 'none' && composerMode === 'test'
+                ? 'bg-indigo-500/25 border-indigo-400/50 text-indigo-100'
+                : 'border-[var(--acc-border)] bg-[var(--acc-card)]/60 text-[var(--acc-muted)] hover:text-[var(--acc-text)]'
+            }`}
+          >
+            <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{isHindi ? 'जाँचें' : 'Test AI'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -1331,16 +1395,16 @@ export function AiTrainingModePanel({
               setActiveDrawer((d) => (d === 'queue' ? 'none' : 'queue'));
             }}
             aria-label={isHindi ? 'लर्निंग क्यू देखें' : 'Learning Queue'}
-            className={`min-h-[44px] px-2.5 sm:px-3 rounded-xl border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[36px] px-2 rounded-xl border font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors ${
               activeDrawer === 'queue'
-                ? 'bg-sky-500/20 border-sky-400/40 text-sky-200'
-                : 'border-[var(--acc-border)] hover:bg-[var(--acc-secondary)]/70'
+                ? 'bg-amber-500/20 border-amber-400/45 text-amber-100'
+                : 'border-[var(--acc-border)] bg-[var(--acc-card)]/60 text-[var(--acc-muted)] hover:text-[var(--acc-text)]'
             }`}
           >
-            <Inbox className="w-4 h-4" />
-            <span className="hidden sm:inline">{isHindi ? 'लर्निंग क्यू' : 'Queue'}</span>
+            <Inbox className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{isHindi ? 'क्यू' : 'Queue'}</span>
             {pendingQueueCount > 0 && (
-              <span className="text-[11px] font-semibold text-amber-300 tabular-nums">
+              <span className="text-[10px] font-bold text-amber-300 tabular-nums">
                 ({pendingQueueCount})
               </span>
             )}
@@ -1353,36 +1417,14 @@ export function AiTrainingModePanel({
               setActiveDrawer((d) => (d === 'manage' ? 'none' : 'manage'));
             }}
             aria-label={isHindi ? 'डेटाबेस रिकॉर्ड प्रबंधित करें' : 'Manage Database Records'}
-            className={`min-h-[44px] px-2.5 sm:px-3 rounded-xl border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+            className={`min-h-[36px] px-2 rounded-xl border font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors ${
               activeDrawer === 'manage'
-                ? 'bg-sky-500/20 border-sky-400/40 text-sky-200'
-                : 'border-[var(--acc-border)] hover:bg-[var(--acc-secondary)]/70'
+                ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-100'
+                : 'border-[var(--acc-border)] bg-[var(--acc-card)]/60 text-[var(--acc-muted)] hover:text-[var(--acc-text)]'
             }`}
           >
-            <Database className="w-4 h-4" />
-            <span className="hidden sm:inline">{isHindi ? 'रिकॉर्ड्स / बैकअप' : 'Records'}</span>
-          </button>
-
-          {onLockTrainingMode && (
-            <button
-              type="button"
-              onClick={onLockTrainingMode}
-              title={isHindi ? 'ट्रेनिंग मोड लॉक करें' : 'Lock Training Mode'}
-              aria-label={isHindi ? 'ट्रेनिंग मोड लॉक करें' : 'Lock Training Mode'}
-              className="min-h-[44px] px-2.5 sm:px-3 rounded-xl border border-amber-400/35 text-amber-200 hover:bg-amber-500/15 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-            >
-              <Lock className="w-4 h-4" />
-              <span className="hidden sm:inline">{isHindi ? 'लॉक' : 'Lock'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onExit}
-            className="min-h-[44px] px-2.5 sm:px-3 rounded-xl border border-[var(--acc-border)] hover:bg-[var(--acc-secondary)]/70 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-            <span className="hidden sm:inline">{isHindi ? 'चैट पर लौटें' : 'Exit'}</span>
+            <Database className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{isHindi ? 'रिकॉर्ड्स' : 'Records'}</span>
           </button>
         </div>
       </header>

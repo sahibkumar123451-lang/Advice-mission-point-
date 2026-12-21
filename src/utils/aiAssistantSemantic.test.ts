@@ -32,10 +32,10 @@ import {
 import { createEmptySession, deriveSessionTitle } from './assistantSessions';
 import {
   getHumanProsody,
+  getNaturalPauseMs,
   prepareTextForSpeech,
   rankVoicesForLang,
   splitTextIntoSpeechChunks,
-  timeCompressForMalePitch,
 } from './assistantVoice';
 import { DEFAULT_SITE_DATA } from './seedData';
 
@@ -654,54 +654,41 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     assert.equal(ranked[0]?.name, 'Microsoft Swara Online (Natural)');
   });
 
-  it('prefers natural male Indian voices and tunes adult male prosody pitch cleanly', () => {
+  it('prefers sweet natural female Google/Indian voices with expressive prosody and natural pauses', () => {
     const hiVoices = [
       { name: 'eSpeak Hindi', lang: 'hi-IN', localService: true },
-      { name: 'Microsoft Swara Online (Natural)', lang: 'hi-IN', localService: false },
       { name: 'Microsoft Madhur Online (Natural)', lang: 'hi-IN', localService: false },
+      { name: 'Microsoft Swara Online (Natural)', lang: 'hi-IN', localService: false },
     ] as unknown as SpeechSynthesisVoice[];
     const rankedHi = rankVoicesForLang(hiVoices, 'hi', false);
-    assert.equal(rankedHi[0]?.name, 'Microsoft Madhur Online (Natural)');
+    assert.equal(rankedHi[0]?.name, 'Microsoft Swara Online (Natural)');
 
     const enVoices = [
-      { name: 'Microsoft Neerja Online (Natural)', lang: 'en-IN', localService: false },
       { name: 'Microsoft Prabhat Online (Natural)', lang: 'en-IN', localService: false },
+      { name: 'Microsoft Neerja Online (Natural)', lang: 'en-IN', localService: false },
     ] as unknown as SpeechSynthesisVoice[];
     const rankedEn = rankVoicesForLang(enVoices, 'en', false);
-    assert.equal(rankedEn[0]?.name, 'Microsoft Prabhat Online (Natural)');
+    assert.equal(rankedEn[0]?.name, 'Microsoft Neerja Online (Natural)');
 
     const androidHiVoices = [
-      { name: 'Google हिन्दी', lang: 'hi-IN', localService: true },
-      { name: 'hi-in-x-hia-local', lang: 'hi-IN', localService: true },
       { name: 'hi-in-x-hid-local', lang: 'hi-IN', localService: true },
+      { name: 'hi-in-x-hia-local', lang: 'hi-IN', localService: true },
+      { name: 'Google हिन्दी', lang: 'hi-IN', localService: true },
     ] as unknown as SpeechSynthesisVoice[];
     const rankedAndroidHi = rankVoicesForLang(androidHiVoices, 'hi', false);
-    assert.equal(rankedAndroidHi[0]?.name, 'hi-in-x-hid-local');
+    assert.equal(rankedAndroidHi[0]?.name, 'Google हिन्दी');
 
-    const prosodyMale = getHumanProsody('नमस्ते, मैं आपकी मदद के लिए हूँ।', 0, 'hi', rankedHi[0]);
-    const prosodyFemaleFallback = getHumanProsody('नमस्ते, मैं आपकी मदद के लिए हूँ।', 0, 'hi', hiVoices[1]);
-    assert.ok(prosodyMale.pitch <= 0.98 && prosodyMale.pitch >= 0.91, `Male pitch: ${prosodyMale.pitch}`);
-    assert.ok(prosodyFemaleFallback.pitch <= 0.80 && prosodyFemaleFallback.pitch >= 0.73, `Fallback pitch: ${prosodyFemaleFallback.pitch}`);
+    const neutralFemale = getHumanProsody('नमस्ते, मैं आपकी मदद के लिए हूँ।', 0, 'hi', rankedHi[0]);
+    const questionFemale = getHumanProsody('क्या आप इसे फिर से समझना चाहेंगे?', 1, 'hi', rankedHi[0]);
+    const exclaimFemale = getHumanProsody('वाह, बहुत बढ़िया!', 0, 'hi', rankedHi[0]);
+    assert.ok(neutralFemale.pitch >= 1.0 && neutralFemale.pitch <= 1.12, `Female neutral pitch: ${neutralFemale.pitch}`);
+    assert.ok(questionFemale.pitch > neutralFemale.pitch, 'Question pitch should rise naturally');
+    assert.ok(exclaimFemale.rate > questionFemale.rate, 'Exclamation rate should sound livelier');
 
-    // Verify monotone transient-guarded WSOLA time-compression used by Natural Studio Male DSP at 0.795 / 1.06 (0.75) ratio
-    const sampleRate = 24000;
-    const toneLen = 4800; // 200ms
-    const sine = new Float32Array(toneLen);
-    for (let i = 0; i < toneLen; i += 1) {
-      sine[i] = 0.6 * Math.sin((2 * Math.PI * 190 * i) / sampleRate);
-    }
-    const compressed = timeCompressForMalePitch(sine, sampleRate, 0.795 / 1.06);
-    assert.ok(compressed.length > 3450 && compressed.length < 3750, `WSOLA length: ${compressed.length}`);
-    let maxAmp = 0;
-    let energy = 0;
-    for (let i = 0; i < compressed.length; i += 1) {
-      assert.ok(Number.isFinite(compressed[i]), 'WSOLA sample must be finite');
-      const a = Math.abs(compressed[i]);
-      if (a > maxAmp) maxAmp = a;
-      energy += compressed[i] * compressed[i];
-    }
-    assert.ok(maxAmp > 0.3 && maxAmp <= 0.99, `WSOLA peak amplitude: ${maxAmp}`);
-    assert.ok(energy > 50, `WSOLA retained signal energy: ${energy}`);
+    assert.ok(getNaturalPauseMs('क्या आप तैयार हैं?') >= 240);
+    assert.ok(getNaturalPauseMs('ठीक है।') >= 200);
+    assert.ok(getNaturalPauseMs('अरे हाँ,') >= 100 && getNaturalPauseMs('अरे हाँ,') < 200);
+    assert.ok(getNaturalPauseMs('सोचिए…') >= 290);
   });
 
   it('synthesizes shorthand trained Q=A pairs cleanly without echoing raw questions and handles broad GK & student isolation', async () => {

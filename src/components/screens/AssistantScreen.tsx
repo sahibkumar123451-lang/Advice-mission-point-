@@ -285,12 +285,16 @@ export function AssistantScreen({
 
   // Lock training panel only when an active parent admin session explicitly signs out
   useEffect(() => {
-    if (prevAdminUnlockedRef.current && !isAdminUnlocked && !adminProofHash) {
-      setTrainingPanelProofHash(null);
+    if (
+      prevAdminUnlockedRef.current &&
+      !isAdminUnlocked &&
+      !adminProofHash &&
+      !trainingPanelProofHash
+    ) {
       setTrainingModeOpen(false);
     }
     prevAdminUnlockedRef.current = isAdminUnlocked;
-  }, [adminProofHash, isAdminUnlocked]);
+  }, [adminProofHash, isAdminUnlocked, trainingPanelProofHash]);
 
   const effectiveAdminProofHash = trainingPanelProofHash || adminProofHash || null;
 
@@ -1043,6 +1047,7 @@ export function AssistantScreen({
   const handleAdminAuthenticated = useCallback(
     (proofHash: string) => {
       setTrainingPanelProofHash(proofHash);
+      setTrainingModeOpen(true);
       onAdminSessionChange?.(true, proofHash);
     },
     [onAdminSessionChange],
