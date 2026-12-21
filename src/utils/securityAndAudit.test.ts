@@ -13,6 +13,7 @@ import {
   verifyAdminSessionToken,
   verifyClaimedAdminPasscodeLogin,
 } from '../server/adminAuth.ts';
+import { loginAdminWithPasscode } from './adminSessionClient.ts';
 import {
   buildKnowledgeItem,
   buildKnowledgeSearchIndex,
@@ -86,18 +87,18 @@ test('adminAuth rejects unset ADMIN_PASSCODE with 503 and zero hardcoded fallbac
 test('adminAuth normalizes NFC/whitespace and verifies scrypt claimed passcodes safely', async () => {
   resetAdminRateLimitsForTests();
   const prevPass = process.env.ADMIN_PASSCODE;
-  process.env.ADMIN_PASSCODE = '  hariomyadav@000  ';
+  process.env.ADMIN_PASSCODE = '  hariomkumar@000  ';
 
   try {
     const envOk = await authenticateAdminLogin({
       clientKey: '198.51.100.21',
       isHttps: false,
-      passcode: 'hariomyadav@000',
+      passcode: 'hariomkumar@000',
     });
     assert.equal(envOk.status, 200);
     assert.equal(envOk.ok, true);
 
-    const record = hashAdminPasscodeScrypt('hariomyadav@000');
+    const record = hashAdminPasscodeScrypt('hariomkumar@000');
     assert.ok(record.salt.length === 32);
     assert.ok(record.hash.length === 64);
 
@@ -113,7 +114,7 @@ test('adminAuth normalizes NFC/whitespace and verifies scrypt claimed passcodes 
     const okClaim = verifyClaimedAdminPasscodeLogin({
       clientKey: '198.51.100.22',
       isHttps: true,
-      passcode: ' hariomyadav@000 ',
+      passcode: ' hariomkumar@000 ',
       record,
     });
     assert.equal(okClaim.status, 200);
@@ -124,6 +125,57 @@ test('adminAuth normalizes NFC/whitespace and verifies scrypt claimed passcodes 
     if (prevPass === undefined) delete process.env.ADMIN_PASSCODE;
     else process.env.ADMIN_PASSCODE = prevPass;
   }
+});
+
+test('loginAdminWithPasscode checks Cloud Firestore fallback on 503 PASSCODE_NOT_CONFIGURED even when canClaimBootstrap is true', async () => {
+  let cloudChecked = false;
+  let claimedPasscode = '';
+
+  const cloudMatchRes = await loginAdminWithPasscode('hariomkumar@000', {
+    postBackendLogin: async () => ({
+      kind: 'json',
+      status: 503,
+      body: {
+        ok: false,
+        code: 'PASSCODE_NOT_CONFIGURED',
+        canClaimBootstrap: true,
+      },
+    }),
+    verifyCloudPasscode: async (clean) => {
+      cloudChecked = true;
+      return { ok: true, proofHash: `cloud-proof-${clean}` };
+    },
+    claimServerBootstrap: async (clean) => {
+      claimedPasscode = clean;
+      return { ok: true, proofHash: `claimed-proof-${clean}` };
+    },
+  });
+
+  assert.equal(cloudChecked, true);
+  assert.equal(cloudMatchRes.ok, true);
+  assert.equal(cloudMatchRes.proofHash, 'cloud-proof-hariomkumar@000');
+  assert.equal(claimedPasscode, 'hariomkumar@000');
+
+  const cloudMissRes = await loginAdminWithPasscode('hariomkumar@000', {
+    postBackendLogin: async () => ({
+      kind: 'json',
+      status: 503,
+      body: {
+        ok: false,
+        code: 'PASSCODE_NOT_CONFIGURED',
+        canClaimBootstrap: true,
+      },
+    }),
+    verifyCloudPasscode: async () => ({
+      ok: false,
+      error: 'Incorrect admin passcode. Please try again.',
+    }),
+    claimServerBootstrap: async () => ({ ok: true }),
+  });
+
+  assert.equal(cloudMissRes.ok, false);
+  assert.equal(cloudMissRes.notConfigured, true);
+  assert.equal(cloudMissRes.canClaimBootstrap, true);
 });
 
 test('adminAuth enforces brute-force lockout after 5 failures, timing-safe login, HMAC cookie, and idle/max TTL expiry', async () => {

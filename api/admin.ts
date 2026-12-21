@@ -59,6 +59,16 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   const action = actionRaw.replace(/^\/+|\/+$/g, '').toLowerCase();
   const isHttps = isRequestHttps(req);
 
+  if (action === 'status' && req.method === 'GET') {
+    const passcodeConfigured = Boolean(process.env.ADMIN_PASSCODE?.normalize('NFC').trim());
+    res.status(200).json({
+      ok: true,
+      passcodeConfigured,
+      canClaimBootstrap: false,
+    });
+    return;
+  }
+
   if (action === 'login' && req.method === 'POST') {
     const body = await readJsonBody(req);
     const result = await authenticateAdminLogin({

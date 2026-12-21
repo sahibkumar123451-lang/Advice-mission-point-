@@ -46,28 +46,37 @@ async function startServer() {
 
   const CLAIMED_PASSCODE_DIR = path.resolve(process.cwd(), '.acc-data');
   const CLAIMED_PASSCODE_FILE = path.join(CLAIMED_PASSCODE_DIR, 'admin-passcode.json');
+  let inMemoryClaimedPasscode: ClaimedPasscodeRecord | null = null;
 
   const loadClaimedPasscodeRecord = (): ClaimedPasscodeRecord | null => {
     try {
-      if (!fs.existsSync(CLAIMED_PASSCODE_FILE)) return null;
-      const raw = fs.readFileSync(CLAIMED_PASSCODE_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<ClaimedPasscodeRecord>;
-      if (typeof parsed.salt === 'string' && typeof parsed.hash === 'string' && parsed.hash.length === 64) {
-        return {
-          salt: parsed.salt,
-          hash: parsed.hash,
-          createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString(),
-        };
+      if (fs.existsSync(CLAIMED_PASSCODE_FILE)) {
+        const raw = fs.readFileSync(CLAIMED_PASSCODE_FILE, 'utf8');
+        const parsed = JSON.parse(raw) as Partial<ClaimedPasscodeRecord>;
+        if (typeof parsed.salt === 'string' && typeof parsed.hash === 'string' && parsed.hash.length === 64) {
+          const rec: ClaimedPasscodeRecord = {
+            salt: parsed.salt,
+            hash: parsed.hash,
+            createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString(),
+          };
+          inMemoryClaimedPasscode = rec;
+          return rec;
+        }
       }
-      return null;
     } catch {
-      return null;
+      // Fall through to in-memory record on restricted filesystems
     }
+    return inMemoryClaimedPasscode;
   };
 
   const saveClaimedPasscodeRecord = (record: ClaimedPasscodeRecord): void => {
-    fs.mkdirSync(CLAIMED_PASSCODE_DIR, { recursive: true });
-    fs.writeFileSync(CLAIMED_PASSCODE_FILE, JSON.stringify(record, null, 2), { mode: 0o600 });
+    inMemoryClaimedPasscode = record;
+    try {
+      fs.mkdirSync(CLAIMED_PASSCODE_DIR, { recursive: true });
+      fs.writeFileSync(CLAIMED_PASSCODE_FILE, JSON.stringify(record, null, 2), { mode: 0o600 });
+    } catch {
+      // Keep in-memory claimed record when disk is read-only
+    }
   };
 
   const hasEnvPasscode = (): boolean => Boolean(process.env.ADMIN_PASSCODE?.normalize('NFC').trim());

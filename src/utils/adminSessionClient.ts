@@ -229,7 +229,16 @@ async function postBackendPasscodeLogin(
   }
 }
 
-export async function loginAdminWithPasscode(passcode: string): Promise<AdminAuthResponse> {
+export interface PasscodeLoginDeps {
+  postBackendLogin?: typeof postBackendPasscodeLogin;
+  verifyCloudPasscode?: typeof verifyAdminPasscodeInCloud;
+  claimServerBootstrap?: typeof claimAdminPasscodeOnServer;
+}
+
+export async function loginAdminWithPasscode(
+  passcode: string,
+  deps?: PasscodeLoginDeps,
+): Promise<AdminAuthResponse> {
   const clean = (passcode || '').normalize('NFC').trim();
   if (!clean) {
     return { ok: false, error: 'Please enter the admin passcode.' };
@@ -248,6 +257,10 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
     };
   }
 
+  const postFn = deps?.postBackendLogin ?? postBackendPasscodeLogin;
+  const verifyCloudFn = deps?.verifyCloudPasscode ?? verifyAdminPasscodeInCloud;
+  const claimFn = deps?.claimServerBootstrap ?? claimAdminPasscodeOnServer;
+
   // 1. Primary path: verify passcode on trusted backend `/api/admin/login` (fast 4s timeout, single retry on 502/504)
   let shouldFallbackToCloud = false;
   let backendNotConfigured = false;
@@ -255,9 +268,9 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
   let backendNetworkTimedOut = false;
   let backendErrorText = '';
 
-  let attempt = await postBackendPasscodeLogin(clean, 4000);
+  let attempt = await postFn(clean, 4000);
   if (attempt.kind === 'unavailable' || attempt.status === 502 || attempt.status === 504) {
-    attempt = await postBackendPasscodeLogin(clean, 3500);
+    attempt = await postFn(clean, 3500);
   }
 
   if (attempt.kind === 'json' && attempt.body) {
@@ -293,7 +306,9 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
     if (status === 503 || body.code === 'PASSCODE_NOT_CONFIGURED') {
       backendNotConfigured = true;
       backendCanClaim = Boolean(body.canClaimBootstrap);
-      shouldFallbackToCloud = !backendCanClaim;
+      // Always try Cloud Firestore verification even if backend reports bootstrap-claimable,
+      // so existing Cloud passcodes work seamlessly across Shared App & fresh containers.
+      shouldFallbackToCloud = true;
     } else if (status === 404 || status === 405 || status === 502 || status === 504) {
       backendNetworkTimedOut = true;
       shouldFallbackToCloud = true;
@@ -307,15 +322,20 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
     shouldFallbackToCloud = true;
   }
 
-  // 2. Fallback to Cloud Firestore check when backend is offline/unavailable or non-bootstrap 503
+  // 2. Fallback to Cloud Firestore check when backend is offline/unavailable or unconfigured (503)
   let cloudRes: { ok: boolean; proofHash?: string; error?: string } | null = null;
   if (shouldFallbackToCloud) {
-    cloudRes = await verifyAdminPasscodeInCloud(clean);
+    cloudRes = await verifyCloudFn(clean);
     if (cloudRes.ok && cloudRes.proofHash) {
       clientFailedCount = 0;
       clientLockedUntil = 0;
       const expiresAt = Date.now() + DEFAULT_ADMIN_MAX_TTL_MS;
       saveAdminTabSession(cloudRes.proofHash, expiresAt);
+      if (backendNotConfigured && backendCanClaim) {
+        void claimFn(clean).catch(() => {
+          // Non-fatal background sync of server cookie when Cloud already verified
+        });
+      }
       return {
         ok: true,
         proofHash: cloudRes.proofHash,
@@ -326,22 +346,26 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
     }
   }
 
+  const cloudErr = cloudRes?.error || '';
+  const isCloudNetworkErr =
+    cloudErr.toLowerCase().includes('internet') ||
+    cloudErr.toLowerCase().includes('cloud firestore') ||
+    cloudErr.toLowerCase().includes('unable to verify passcode right now');
+
   if (backendNotConfigured) {
     return {
       ok: false,
       notConfigured: true,
       canClaimBootstrap: backendCanClaim,
-      error:
-        'Server ADMIN_PASSCODE is not configured on this host yet, and cloud passcode did not match.',
+      error: isCloudNetworkErr
+        ? 'Could not reach Cloud Firestore to verify admin passcode. Please check your internet connection and try again.'
+        : 'Passcode did not match Cloud security config (or server ADMIN_PASSCODE is not configured on this host yet).',
     };
   }
 
-  const cloudErr = cloudRes?.error || '';
   const isNetworkErr =
     (backendNetworkTimedOut && !cloudErr) ||
-    cloudErr.toLowerCase().includes('internet') ||
-    cloudErr.toLowerCase().includes('cloud firestore') ||
-    cloudErr.toLowerCase().includes('unable to verify passcode right now');
+    isCloudNetworkErr;
 
   const errText = isNetworkErr
     ? 'Network is slow or server could not be reached. Please check your internet connection and try again.'

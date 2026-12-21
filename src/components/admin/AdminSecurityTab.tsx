@@ -10,7 +10,11 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import { changeAdminPasscodeInCloud } from '../../utils/firebaseClient';
+import {
+  ADMIN_GOOGLE_PROOF_SENTINEL,
+  changeAdminPasscodeInCloud,
+  signInAdminWithGoogleForQueue,
+} from '../../utils/firebaseClient';
 
 interface AdminSecurityTabProps {
   cloudBusy: boolean;
@@ -40,6 +44,7 @@ export function AdminSecurityTab({
   const [showNew, setShowNew] = useState(false);
   const [showConf, setShowConf] = useState(false);
   const [updatingPasscode, setUpdatingPasscode] = useState(false);
+  const [syncingWithGoogle, setSyncingWithGoogle] = useState(false);
 
   async function handleUpdateAdminPasscode(e: FormEvent) {
     e.preventDefault();
@@ -77,6 +82,45 @@ export function AdminSecurityTab({
     }
   }
 
+  async function handleSyncCloudPasscodeWithGoogle() {
+    const targetPasscode = newPasscode.trim() || currentPasscode.trim();
+    if (targetPasscode.length < 6) {
+      onErrorMessage(
+        'Enter your desired passcode (at least 6 characters, e.g. hariomkumar@000) in the New Passcode box first, then click Sync to Cloud.',
+      );
+      return;
+    }
+    if (newPasscode.trim() && confirmPasscode.trim() && newPasscode !== confirmPasscode) {
+      onErrorMessage('New passcode and confirm passcode do not match.');
+      return;
+    }
+
+    setSyncingWithGoogle(true);
+    try {
+      const googleRes = await signInAdminWithGoogleForQueue();
+      if (!googleRes.ok) {
+        onErrorMessage(googleRes.error || 'Google Admin verification failed.');
+        return;
+      }
+      const res = await changeAdminPasscodeInCloud(ADMIN_GOOGLE_PROOF_SENTINEL, targetPasscode);
+      if (!res.ok || !res.newProofHash) {
+        onErrorMessage(res.error || 'Could not initialize passcode in Cloud Firestore.');
+        return;
+      }
+      onPasscodeChanged(res.newProofHash);
+      setCurrentPasscode('');
+      setNewPasscode('');
+      setConfirmPasscode('');
+      onStatusMessage(
+        'Cloud Passcode synced! Now your Admin Passcode will work across mobile, Shared App, and Cloud saves without Google login.',
+      );
+    } catch {
+      onErrorMessage('Unable to sync Cloud Passcode right now.');
+    } finally {
+      setSyncingWithGoogle(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       {/* Admin Passcode Management */}
@@ -87,10 +131,10 @@ export function AdminSecurityTab({
         <div>
           <h3 className="text-base font-bold text-white flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-sky-400" />
-            <span>Change Admin Passcode</span>
+            <span>Change / Sync Admin Passcode</span>
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Protected with SHA-256 verification inside Cloud Firestore Security Rules. Changes take effect immediately for Admin Panel &amp; Train AI Model.
+            Protected with SHA-256 verification inside Cloud Firestore Security Rules. Changes take effect immediately for Admin Panel &amp; Train AI Model across all devices.
           </p>
         </div>
 
@@ -189,13 +233,23 @@ export function AdminSecurityTab({
             <span>Lock Admin Panel</span>
           </button>
 
-          <button
-            type="submit"
-            disabled={updatingPasscode}
-            className="px-4 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-50 rounded-lg cursor-pointer"
-          >
-            {updatingPasscode ? 'Updating...' : 'Save New Admin Passcode'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={syncingWithGoogle || updatingPasscode}
+              onClick={() => void handleSyncCloudPasscodeWithGoogle()}
+              className="px-3.5 py-2 text-xs font-semibold text-emerald-300 bg-emerald-500/15 border border-emerald-500/35 hover:bg-emerald-500/25 disabled:opacity-50 rounded-lg cursor-pointer"
+            >
+              {syncingWithGoogle ? 'Syncing Cloud...' : 'Initialize / Sync Cloud Passcode'}
+            </button>
+            <button
+              type="submit"
+              disabled={updatingPasscode || syncingWithGoogle}
+              className="px-4 py-2 text-xs font-bold text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-50 rounded-lg cursor-pointer"
+            >
+              {updatingPasscode ? 'Updating...' : 'Save New Admin Passcode'}
+            </button>
+          </div>
         </div>
       </form>
 

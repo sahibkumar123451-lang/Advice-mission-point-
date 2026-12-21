@@ -69,15 +69,18 @@ import {
   loginAdminWithPasscode,
 } from '../../utils/adminSessionClient';
 import {
+  ADMIN_GOOGLE_PROOF_SENTINEL,
   approveLearningCandidateToKnowledgeCloud,
   batchDeleteAiKnowledgeToCloud,
   batchUpdateCategoryAiKnowledgeToCloud,
+  changeAdminPasscodeInCloud,
   deleteAiKnowledgeItemFromCloud,
   deleteAiLearningQueueItemFromCloud,
   loadAiKnowledgeBaseFromCloud,
   loadAiLearningQueueFromCloud,
   queryAiKnowledgeCloudByTokens,
   saveAiKnowledgeItemToCloud,
+  signInAdminWithGoogleForQueue,
   updateAiLearningQueueItemInCloud,
 } from '../../utils/firebaseClient';
 import {
@@ -161,6 +164,7 @@ export function AiTrainingModePanel({
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
   const [canClaimServerBootstrap, setCanClaimServerBootstrap] = useState(false);
+  const [needsCloudInitRecovery, setNeedsCloudInitRecovery] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [lockUntil, setLockUntil] = useState<number | null>(null);
@@ -303,38 +307,33 @@ export function AiTrainingModePanel({
     if (!clean || authLoading || lockSecondsLeft > 0) return;
     setAuthLoading(true);
     setAuthError('');
+    setNeedsCloudInitRecovery(false);
     try {
-      if (canClaimServerBootstrap) {
-        const claimed = await claimAdminPasscodeOnServer(clean);
-        if (claimed.ok && claimed.proofHash) {
-          setCanClaimServerBootstrap(false);
-          setPasscode('');
-          setLockUntil(null);
-          onAdminAuthenticated(claimed.proofHash);
-          return;
-        }
-        setAuthError(claimed.error || (isHindi ? 'पासवर्ड सेव नहीं हो सका।' : 'Could not set admin password.'));
-        return;
-      }
-
       const res = await loginAdminWithPasscode(clean);
       if (res.ok && res.proofHash) {
+        setCanClaimServerBootstrap(false);
+        setNeedsCloudInitRecovery(false);
         setPasscode('');
         setLockUntil(null);
         onAdminAuthenticated(res.proofHash);
       } else {
         if (res.notConfigured) {
-          const shouldClaim = res.canClaimBootstrap || (await checkAdminBackendStatus()).canClaimBootstrap;
+          const shouldClaim =
+            canClaimServerBootstrap ||
+            res.canClaimBootstrap ||
+            (await checkAdminBackendStatus()).canClaimBootstrap;
           if (shouldClaim) {
             const claimed = await claimAdminPasscodeOnServer(clean);
             if (claimed.ok && claimed.proofHash) {
               setCanClaimServerBootstrap(false);
+              setNeedsCloudInitRecovery(false);
               setPasscode('');
               setLockUntil(null);
               onAdminAuthenticated(claimed.proofHash);
               return;
             }
           }
+          setNeedsCloudInitRecovery(true);
         }
         if (res.rateLimited && (res.lockedUntil || res.retryAfterSeconds)) {
           setLockUntil(res.lockedUntil || Date.now() + (res.retryAfterSeconds || 900) * 1000);
@@ -352,6 +351,40 @@ export function AiTrainingModePanel({
       }
     } catch {
       setAuthError(isHindi ? 'अभी कोड सत्यापित नहीं हो सका।' : 'Could not verify code right now.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleOneTimeCloudPasscodeSync = async () => {
+    const clean = passcode.normalize('NFC').trim();
+    if (clean.length < 6 || authLoading) {
+      setAuthError(
+        isHindi
+          ? 'कृपया ऊपर कम से कम 6 अक्षरों का एडमिन पासवर्ड लिखें।'
+          : 'Please enter your Admin Password (at least 6 characters) above first.',
+      );
+      return;
+    }
+    setAuthLoading(true);
+    setAuthError('');
+    try {
+      const googleRes = await signInAdminWithGoogleForQueue();
+      if (!googleRes.ok) {
+        setAuthError(googleRes.error || 'Google Admin verification failed.');
+        return;
+      }
+      const synced = await changeAdminPasscodeInCloud(ADMIN_GOOGLE_PROOF_SENTINEL, clean);
+      if (!synced.ok || !synced.newProofHash) {
+        setAuthError(synced.error || 'Could not save passcode to Cloud Firestore.');
+        return;
+      }
+      setNeedsCloudInitRecovery(false);
+      setPasscode('');
+      setLockUntil(null);
+      onAdminAuthenticated(synced.newProofHash);
+    } catch {
+      setAuthError(isHindi ? 'क्लाउड पासवर्ड सेट नहीं हो सका।' : 'Unable to save Cloud passcode right now.');
     } finally {
       setAuthLoading(false);
     }
@@ -1251,6 +1284,18 @@ export function AiTrainingModePanel({
                   <span>{isHindi ? 'खोलें' : 'Unlock'}</span>
                 </button>
               </div>
+              {needsCloudInitRecovery && (
+                <button
+                  type="button"
+                  disabled={authLoading || !passcode.trim()}
+                  onClick={() => void handleOneTimeCloudPasscodeSync()}
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-emerald-500/15 border border-emerald-500/35 hover:bg-emerald-500/25 disabled:opacity-45 text-emerald-300 text-xs font-semibold cursor-pointer"
+                >
+                  {isHindi
+                    ? 'एक बार का सेटअप: यह पासवर्ड क्लाउड में सेव करें'
+                    : 'One-Time Setup: Save This Password to Cloud'}
+                </button>
+              )}
             </div>
           </form>
         </main>

@@ -78,6 +78,8 @@ import {
   logoutAdminBackendSession,
 } from '../utils/adminSessionClient';
 import {
+  ADMIN_GOOGLE_PROOF_SENTINEL,
+  changeAdminPasscodeInCloud,
   deleteDailyUpdateFromCloud,
   deleteFeedbackFromCloud,
   deleteGalleryItemFromCloud,
@@ -91,6 +93,7 @@ import {
   saveGalleryItemToCloud,
   saveLearningResourceToCloud,
   saveTeacherToCloud,
+  signInAdminWithGoogleForQueue,
   syncSiteDataToCloudNonDestructive,
   updateFeedbackApprovalInCloud,
 } from '../utils/firebaseClient';
@@ -174,6 +177,7 @@ export function AdminPanel({
   const [authError, setAuthError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
   const [canClaimServerBootstrap, setCanClaimServerBootstrap] = useState(false);
+  const [needsCloudInitRecovery, setNeedsCloudInitRecovery] = useState(false);
   const [lockedUntilMs, setLockedUntilMs] = useState<number>(0);
   const [lockSecondsLeft, setLockSecondsLeft] = useState<number>(0);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<number>(0);
@@ -795,6 +799,7 @@ export function AdminPanel({
     e.preventDefault();
     if (lockSecondsLeft > 0) return;
     setAuthError(null);
+    setNeedsCloudInitRecovery(false);
     const clean = passcode.normalize('NFC').trim();
     if (!clean) {
       setAuthError('Please enter the admin passcode.');
@@ -802,28 +807,23 @@ export function AdminPanel({
     }
     setLoggingIn(true);
     try {
-      if (canClaimServerBootstrap) {
-        const claimed = await claimAdminPasscodeOnServer(clean);
-        if (claimed.ok && claimed.proofHash) {
-          setCanClaimServerBootstrap(false);
-          applyUnlockedAdminSession(claimed.proofHash, claimed.expiresAt);
-          return;
-        }
-        setAuthError(claimed.error || 'Could not configure admin password.');
-        return;
-      }
-
       const res = await loginAdminWithPasscode(clean);
       if (res.ok && res.proofHash) {
+        setCanClaimServerBootstrap(false);
+        setNeedsCloudInitRecovery(false);
         applyUnlockedAdminSession(res.proofHash, res.expiresAt);
         return;
       }
       if (res.notConfigured) {
-        const shouldClaim = res.canClaimBootstrap || (await checkAdminBackendStatus()).canClaimBootstrap;
+        const shouldClaim =
+          canClaimServerBootstrap ||
+          res.canClaimBootstrap ||
+          (await checkAdminBackendStatus()).canClaimBootstrap;
         if (shouldClaim) {
           const claimed = await claimAdminPasscodeOnServer(clean);
           if (claimed.ok && claimed.proofHash) {
             setCanClaimServerBootstrap(false);
+            setNeedsCloudInitRecovery(false);
             applyUnlockedAdminSession(claimed.proofHash, claimed.expiresAt);
             return;
           }
@@ -832,6 +832,7 @@ export function AdminPanel({
             return;
           }
         }
+        setNeedsCloudInitRecovery(true);
       }
       if (res.rateLimited && res.lockedUntil) {
         setLockedUntilMs(res.lockedUntil);
@@ -839,6 +840,34 @@ export function AdminPanel({
       setAuthError(res.error || 'Incorrect admin passcode.');
     } catch {
       setAuthError('Unable to verify admin passcode right now.');
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
+  async function handleOneTimeCloudPasscodeSync() {
+    const clean = passcode.normalize('NFC').trim();
+    if (clean.length < 6) {
+      setAuthError('Please enter your Admin Password (at least 6 characters) above first.');
+      return;
+    }
+    setLoggingIn(true);
+    setAuthError(null);
+    try {
+      const googleRes = await signInAdminWithGoogleForQueue();
+      if (!googleRes.ok) {
+        setAuthError(googleRes.error || 'Google Admin verification failed.');
+        return;
+      }
+      const synced = await changeAdminPasscodeInCloud(ADMIN_GOOGLE_PROOF_SENTINEL, clean);
+      if (!synced.ok || !synced.newProofHash) {
+        setAuthError(synced.error || 'Could not save passcode to Cloud Firestore.');
+        return;
+      }
+      setNeedsCloudInitRecovery(false);
+      applyUnlockedAdminSession(synced.newProofHash);
+    } catch {
+      setAuthError('Unable to initialize Cloud passcode right now.');
     } finally {
       setLoggingIn(false);
     }
@@ -2048,6 +2077,17 @@ export function AdminPanel({
                 >
                   {loggingIn ? 'Unlocking Admin Panel...' : 'Unlock Admin Panel'}
                 </button>
+
+                {needsCloudInitRecovery && (
+                  <button
+                    type="button"
+                    disabled={loggingIn || !passcode.trim()}
+                    onClick={() => void handleOneTimeCloudPasscodeSync()}
+                    className="w-full py-2 px-3 text-xs font-semibold text-emerald-300 bg-emerald-500/15 border border-emerald-500/35 hover:bg-emerald-500/25 disabled:opacity-50 rounded-lg cursor-pointer"
+                  >
+                    One-Time Setup: Save This Password to Cloud
+                  </button>
+                )}
               </form>
             </div>
           ) : (() => {
