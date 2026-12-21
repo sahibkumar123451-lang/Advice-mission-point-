@@ -932,7 +932,7 @@ export function formatFirebaseAdminError(error: unknown): FormattedFirebaseAdmin
   ) {
     return {
       message: 'Admin passcode verification failed or session needs re-unlocking.',
-      hint: 'Please verify your Admin Passcode and retry. Your unsaved edits remain safely preserved locally and can be exported as a JSON backup.',
+      hint: 'Please verify your Admin Passcode, or sync your Cloud Passcode inside Admin → Security and retry. Your unsaved edits remain safely preserved locally and can be exported as a JSON backup.',
       isNetworkError: false,
       isRetryable: true,
     };

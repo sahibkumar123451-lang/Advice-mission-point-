@@ -150,6 +150,7 @@ const SECTION_DEFAULT_TAB: Record<AdminMainSection, AdminTab> = {
 interface AdminPanelProps {
   isOpen: boolean;
   initialTab?: AdminTab;
+  sharedAdminProofHash?: string | null;
   onClose: () => void;
   onSiteUpdated: () => Promise<void>;
   onAdminSessionChange?: (unlocked: boolean, proofHash?: string | null) => void;
@@ -162,13 +163,14 @@ const LABEL_CLASS = 'block text-xs font-semibold text-slate-300 mb-1';
 export function AdminPanel({
   isOpen,
   initialTab,
+  sharedAdminProofHash,
   onClose,
   onSiteUpdated,
   onAdminSessionChange,
 }: AdminPanelProps) {
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
-  const [adminProofHash, setAdminProofHash] = useState<string | null>(null);
+  const [adminProofHash, setAdminProofHash] = useState<string | null>(() => sharedAdminProofHash || null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
   const [canClaimServerBootstrap, setCanClaimServerBootstrap] = useState(false);
@@ -281,9 +283,23 @@ export function AdminPanel({
   const [inlineHubPdfName, setInlineHubPdfName] = useState('');
   const [inlineHubPublished, setInlineHubPublished] = useState(true);
 
+  const mountedRef = useRef(false);
   useEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
     onAdminSessionChange?.(Boolean(adminProofHash), adminProofHash);
   }, [adminProofHash, onAdminSessionChange]);
+
+  useEffect(() => {
+    if (sharedAdminProofHash && sharedAdminProofHash !== adminProofHash) {
+      applyUnlockedAdminSession(sharedAdminProofHash);
+    } else if (sharedAdminProofHash === null && adminProofHash) {
+      setAdminProofHash(null);
+      setAdminData(null);
+    }
+  }, [sharedAdminProofHash]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -304,12 +320,14 @@ export function AdminPanel({
     }
     setStatusMessage(null);
     clearErrorBanner();
-    if (!adminProofHash) {
+    if (!adminProofHash && !sharedAdminProofHash) {
       void checkAdminBackendStatus().then((st) => {
         setCanClaimServerBootstrap(st.canClaimBootstrap);
       });
+    } else if (adminProofHash && !adminData) {
+      applyUnlockedAdminSession(adminProofHash);
     }
-  }, [isOpen, initialTab, adminProofHash]);
+  }, [isOpen, initialTab, adminProofHash, sharedAdminProofHash]);
 
   useEffect(() => {
     if (!isOpen || !adminProofHash || activeTab !== 'feedback') return;
@@ -801,12 +819,16 @@ export function AdminPanel({
         return;
       }
       if (res.notConfigured) {
-        const st = await checkAdminBackendStatus();
-        if (st.canClaimBootstrap) {
+        const shouldClaim = res.canClaimBootstrap || (await checkAdminBackendStatus()).canClaimBootstrap;
+        if (shouldClaim) {
           const claimed = await claimAdminPasscodeOnServer(clean);
           if (claimed.ok && claimed.proofHash) {
             setCanClaimServerBootstrap(false);
             applyUnlockedAdminSession(claimed.proofHash, claimed.expiresAt);
+            return;
+          }
+          if (claimed.error) {
+            setAuthError(claimed.error);
             return;
           }
         }
@@ -1965,13 +1987,9 @@ export function AdminPanel({
                   <Lock className="w-6 h-6" aria-hidden="true" />
                 </div>
                 <div className="text-center space-y-1">
-                  <h3 className="text-xl font-bold text-white">
-                    {canClaimServerBootstrap ? 'Activate Admin Password' : 'Admin Panel Unlock'}
-                  </h3>
+                  <h3 className="text-xl font-bold text-white">Admin Panel Unlock</h3>
                   <p className="text-xs sm:text-sm text-slate-400">
-                    {canClaimServerBootstrap
-                      ? 'First-time setup on this server: enter your Admin Password (min 6 characters) to activate & unlock Admin Workspace.'
-                      : 'Enter your Admin Password to open the Admin Workspace.'}
+                    Enter your Admin Password to open the Admin Workspace.
                   </p>
                 </div>
 
@@ -1993,7 +2011,10 @@ export function AdminPanel({
                       autoFocus
                       disabled={lockSecondsLeft > 0}
                       value={passcode}
-                      onChange={(e) => setPasscode(e.target.value)}
+                      onChange={(e) => {
+                        setPasscode(e.target.value);
+                        if (authError) setAuthError(null);
+                      }}
                       placeholder="Enter admin passcode"
                       className={`${INPUT_CLASS} pr-10 py-2.5 disabled:opacity-50`}
                     />
@@ -2025,11 +2046,7 @@ export function AdminPanel({
                   disabled={loggingIn || lockSecondsLeft > 0 || !passcode.trim()}
                   className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-50 rounded-lg cursor-pointer"
                 >
-                  {loggingIn
-                    ? 'Verifying Passcode...'
-                    : canClaimServerBootstrap
-                      ? 'Save & Unlock Admin Panel'
-                      : 'Unlock Admin Panel'}
+                  {loggingIn ? 'Unlocking Admin Panel...' : 'Unlock Admin Panel'}
                 </button>
               </form>
             </div>

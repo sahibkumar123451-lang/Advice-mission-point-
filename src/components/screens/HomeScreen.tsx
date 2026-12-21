@@ -110,13 +110,13 @@ export function HomeScreen({
           </section>
         )}
 
-        {/* Compact, Animated, Mobile-Friendly Professional Banner with Moving Light Strip */}
+        {/* Compact Coaching Overview Banner */}
         <motion.div
           animate={{ y: [0, -3, 0] }}
           transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
-          className="acc-card-beam rounded-2xl shadow-lg"
+          className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] shadow-lg"
         >
-        <div className="relative rounded-[14.5px] overflow-hidden bg-[var(--acc-card)] p-4 sm:p-5 space-y-3.5">
+        <div className="relative rounded-2xl overflow-hidden bg-[var(--acc-card)] p-4 sm:p-5 space-y-3.5">
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(56,189,248,0.14),transparent_70%)] pointer-events-none" />
 
           {/* Banner Header: Logo + Title */}
@@ -301,9 +301,9 @@ export function HomeScreen({
               {uniquePhotos.map((photo) => (
                 <div
                   key={photo.id || photo.mediaUrl}
-                  className="acc-card-beam rounded-3xl shadow-lg aspect-[4/3]"
+                  className="rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] overflow-hidden shadow-lg aspect-[4/3]"
                 >
-                  <div className="w-full h-full rounded-[22.5px] overflow-hidden bg-[var(--acc-card)]">
+                  <div className="w-full h-full overflow-hidden bg-[var(--acc-card)]">
                     <ResilientImage
                       src={photo.mediaUrl}
                       alt="Coaching Photo"

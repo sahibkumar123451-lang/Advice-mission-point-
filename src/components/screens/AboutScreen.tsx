@@ -138,7 +138,7 @@ export function AboutScreen({ siteData, onBack }: AboutScreenProps) {
           </span>
         </div>
 
-        {/* 1. INITIAL SCREEN: CLICKABLE MENU CARDS WITH MOVING LIGHT STRIP */}
+        {/* 1. INITIAL SCREEN: CLICKABLE MENU CARDS */}
         {activeSection === null && (
           <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5">
             {cardsList.map((card) => {
@@ -148,9 +148,9 @@ export function AboutScreen({ siteData, onBack }: AboutScreenProps) {
                   key={card.id || 'card'}
                   type="button"
                   onClick={() => setActiveSection(card.id)}
-                  className="acc-card-beam rounded-2xl text-left transition-transform active:scale-[0.99] cursor-pointer shadow-lg group"
+                  className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] overflow-hidden text-left transition-transform active:scale-[0.99] cursor-pointer shadow-lg group"
                 >
-                  <div className="h-full rounded-[14.5px] bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] p-5 sm:p-6 flex flex-col justify-between gap-4 transition-colors">
+                  <div className="h-full bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] p-5 sm:p-6 flex flex-col justify-between gap-4 transition-colors">
                     <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${card.color} border border-[var(--acc-border)] flex items-center justify-center group-hover:scale-110 transition-transform`}>
                       <Icon className="w-6 h-6" />
                     </div>

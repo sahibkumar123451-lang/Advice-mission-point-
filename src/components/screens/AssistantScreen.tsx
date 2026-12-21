@@ -543,6 +543,7 @@ export function AssistantScreen({
 
   const startSpeakingMessage = useCallback(
     (msg: Pick<AssistantMessage, 'id' | 'text' | 'lang'>) => {
+      primeSpeechEngine();
       showNotice('');
       setSpeakingId(msg.id);
       const started = speakAssistantText(msg.text, msg.lang, {

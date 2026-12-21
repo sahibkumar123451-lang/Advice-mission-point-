@@ -35,6 +35,7 @@ import {
   prepareTextForSpeech,
   rankVoicesForLang,
   splitTextIntoSpeechChunks,
+  timeCompressForMalePitch,
 } from './assistantVoice';
 import { DEFAULT_SITE_DATA } from './seedData';
 
@@ -680,7 +681,27 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     const prosodyMale = getHumanProsody('नमस्ते, मैं आपकी मदद के लिए हूँ।', 0, 'hi', rankedHi[0]);
     const prosodyFemaleFallback = getHumanProsody('नमस्ते, मैं आपकी मदद के लिए हूँ।', 0, 'hi', hiVoices[1]);
     assert.ok(prosodyMale.pitch <= 0.98 && prosodyMale.pitch >= 0.91, `Male pitch: ${prosodyMale.pitch}`);
-    assert.ok(prosodyFemaleFallback.pitch <= 0.91 && prosodyFemaleFallback.pitch >= 0.84, `Fallback pitch: ${prosodyFemaleFallback.pitch}`);
+    assert.ok(prosodyFemaleFallback.pitch <= 0.80 && prosodyFemaleFallback.pitch >= 0.73, `Fallback pitch: ${prosodyFemaleFallback.pitch}`);
+
+    // Verify monotone transient-guarded WSOLA time-compression used by Natural Studio Male DSP at 0.785 / 1.01 ratio
+    const sampleRate = 24000;
+    const toneLen = 4800; // 200ms
+    const sine = new Float32Array(toneLen);
+    for (let i = 0; i < toneLen; i += 1) {
+      sine[i] = 0.6 * Math.sin((2 * Math.PI * 190 * i) / sampleRate);
+    }
+    const compressed = timeCompressForMalePitch(sine, sampleRate, 0.785 / 1.01);
+    assert.ok(compressed.length > 3600 && compressed.length < 3950, `WSOLA length: ${compressed.length}`);
+    let maxAmp = 0;
+    let energy = 0;
+    for (let i = 0; i < compressed.length; i += 1) {
+      assert.ok(Number.isFinite(compressed[i]), 'WSOLA sample must be finite');
+      const a = Math.abs(compressed[i]);
+      if (a > maxAmp) maxAmp = a;
+      energy += compressed[i] * compressed[i];
+    }
+    assert.ok(maxAmp > 0.3 && maxAmp <= 0.99, `WSOLA peak amplitude: ${maxAmp}`);
+    assert.ok(energy > 50, `WSOLA retained signal energy: ${energy}`);
   });
 
   it('synthesizes shorthand trained Q=A pairs cleanly without echoing raw questions and handles broad GK & student isolation', async () => {
@@ -727,7 +748,7 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
 
     // Update tracker & version query
     const updateQuery = await processAssistantQuery('यह कौन सा अपडेट है और क्या नया अपडेट हुआ है?');
-    assert.ok(updateQuery.text.includes('12') && updateQuery.text.includes('2.6.0'), `Got: ${updateQuery.text}`);
+    assert.ok(updateQuery.text.includes('13') && updateQuery.text.includes('2.7.0'), `Got: ${updateQuery.text}`);
 
     // Random unrelated gibberish must NOT falsely trigger coaching answers
     const randomUnrelated = await processAssistantQuery('क्वांटम थ्रस्टर हाइपरड्राइव कैलिब्रेशन कोड एक्सवाईजेड');
@@ -750,6 +771,39 @@ describe('Advice Coaching Classes Warm Pure-Hindi Assistant', () => {
     assert.equal(adminSave.kind, 'save_confirmed');
     assert.ok(adminSave.factToPersist);
     assert.ok(adminSave.text.includes('स्थायी रूप से सेव'));
+  });
+
+  it('understands deep Web/world knowledge and universal SMS, Hinglish, and regional phrasings seamlessly', async () => {
+    const apiRes = await processAssistantQuery('frontend backend api kya hai');
+    assert.ok(/एपीआई|API|फ़्रंटएंड|फ्रंटएंड|बैकएंड/.test(apiRes.text), `Got: ${apiRes.text}`);
+
+    const seoRes = await processAssistantQuery('cookies cache seo kya hota hai');
+    assert.ok(/कुकीज़|कैश|एसईओ|SEO/.test(seoRes.text), `Got: ${seoRes.text}`);
+
+    const spaceRes = await processAssistantQuery('black hole aur light year kya hota hai');
+    assert.ok(/ब्लैक होल|प्रकाश वर्ष/.test(spaceRes.text), `Got: ${spaceRes.text}`);
+
+    const rbiRes = await processAssistantQuery('rbi aur gst kya hai');
+    assert.ok(/रिज़र्व बैंक|जीएसटी|RBI|GST/.test(rbiRes.text), `Got: ${rbiRes.text}`);
+
+    // Universal shorthand, Hinglish & regional phrasings
+    const smsApi = await processAssistantQuery('wht is api mtlb btao');
+    assert.ok(/एपीआई|API|फ़्रंटएंड|फ्रंटएंड/.test(smsApi.text), `Got: ${smsApi.text}`);
+
+    const bhojInternet = await processAssistantQuery('internet ka hot ba');
+    assert.ok(bhojInternet.text.includes('नेटवर्क') || bhojInternet.text.includes('इंटरनेट'), `Got: ${bhojInternet.text}`);
+
+    const smsPm = await processAssistantQuery('pradhanmantri kn h');
+    assert.ok(smsPm.text.includes('नरेन्द्र मोदी'), `Got: ${smsPm.text}`);
+
+    const smsFees = await processAssistantQuery('fees ktna lagta hai', { siteData: DEFAULT_SITE_DATA });
+    assert.equal(smsFees.topicId, 'fees_and_admission');
+
+    const bookRes = await processAssistantQuery('godan lekhak kaun hain');
+    assert.ok(bookRes.text.includes('प्रेमचंद'), `Got: ${bookRes.text}`);
+
+    const japanShort = await processAssistantQuery('japan info');
+    assert.ok(japanShort.text.includes('टोक्यो'), `Got: ${japanShort.text}`);
   });
 });
 

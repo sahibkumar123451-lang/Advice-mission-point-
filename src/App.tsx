@@ -50,6 +50,10 @@ import {
   makeNoteId,
   type SelfNoteDocument,
 } from './utils/selfNotesLogic';
+import {
+  clearAdminTabSession,
+  loadAdminTabSession,
+} from './utils/adminSessionClient';
 import { loadStudentProfile } from './utils/studentProfile';
 
 function upsertMetaTag(attr: 'name' | 'property', key: string, content: string): void {
@@ -124,8 +128,11 @@ export default function App() {
     return window.location.hash === '#admin' || params.get('admin') === '1';
   });
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('dashboard');
-  const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
-  const [adminProofHash, setAdminProofHash] = useState<string | null>(null);
+  const [initialTabSession] = useState(() => loadAdminTabSession());
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(() => Boolean(initialTabSession));
+  const [adminProofHash, setAdminProofHash] = useState<string | null>(
+    () => initialTabSession?.proofHash || null,
+  );
 
   const t = useMemo(
     () => getTranslations(settings.language),
@@ -797,11 +804,15 @@ export default function App() {
           <AdminPanel
             isOpen={adminOpen}
             initialTab={adminInitialTab}
+            sharedAdminProofHash={adminProofHash}
             onClose={() => setAdminOpen(false)}
             onSiteUpdated={loadSiteData}
             onAdminSessionChange={(unlocked, proofHash) => {
               setIsAdminUnlocked(unlocked);
               setAdminProofHash(unlocked ? proofHash || null : null);
+              if (!unlocked) {
+                clearAdminTabSession();
+              }
             }}
           />
 

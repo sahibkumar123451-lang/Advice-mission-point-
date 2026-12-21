@@ -408,6 +408,76 @@ const WORLD_AND_WEB_TOPICS: WorldTopicEntry[] = [
     hi: 'प्रमुख देशों की राजधानियाँ व मुद्राएँ: अमेरिका (वाशिंगटन डी. सी., डॉलर), ब्रिटेन (लंदन, पाउंड), जापान (टोक्यो, येन), चीन (बीजिंग, युआन), रूस (मास्को, रूबल), नेपाल (काठमांडू, नेपाली रुपया) और बांग्लादेश (ढाका, टका)।',
     en: 'Major world capitals & currencies: USA (Washington, D.C. – Dollar), UK (London – Pound), Japan (Tokyo – Yen), China (Beijing – Yuan), Russia (Moscow – Ruble), Nepal (Kathmandu – Rupee), and Bangladesh (Dhaka – Taka).',
   },
+  // ================= DEEP WEB DEVELOPMENT, APIs, SEO, CACHE & TECH =================
+  {
+    id: 'web_frontend_backend_api',
+    strongPhrases: [
+      /(फ़्रंटएंड|फ्रंटएंड|बैकएंड|frontend|backend|\bapi\b|\bjson\b|\brest\s*api|react|typescript|फुल\s*स्टैक|full\s*stack|वेब\s*डेवलपमेंट|web\s*development)/i,
+    ],
+    conceptGroups: [
+      [/(\bapi\b|frontend|backend|react|json|वेब\s*डेवलप|web\s*dev)/i],
+      [/(क्या|कैसे|मतलब|काम|अंतर|what|how|work|mean|explain|batao)/i],
+    ],
+    hi: 'वेबसाइट के दो हिस्से होते हैं: फ़्रंटएंड वह है जो आप स्क्रीन पर देखते और छूते हैं (जैसे बटन, डिज़ाइन, चैट — HTML, CSS, JavaScript या React से बनता है)। बैकएंड पर्दे के पीछे सर्वर पर चलता है जो पासवर्ड जाँचता है और डेटाबेस से जानकारी लाता है। दोनों के बीच बात कराने वाला पुल API कहलाता है, और डेटा अक्सर हल्के JSON प्रारूप में भेजा जाता है।',
+    en: 'Web apps have two main parts: the Frontend is what you see and tap (built with HTML, CSS, JS/React), while the Backend runs on the server to verify logins and manage databases. An API acts as the messenger bridge between them, usually exchanging data in lightweight JSON format.',
+  },
+  {
+    id: 'web_cookies_cache_seo_git',
+    strongPhrases: [
+      /(कुकीज़|कुकी|cookie|cookies|कैश\s*मेमोरी|browser\s*cache|\bcache\b|seo\b|एसईओ|साइटमैप|sitemap|github|गिटहब|\bgit\b|होस्टिंग|hosting|deployment)/i,
+    ],
+    hi: 'वेब की कुछ प्रमुख तकनीकें: कैश (Cache) बार-बार खुलने वाली फ़ाइलों को फ़ोन में रख लेता है ताकि वेबसाइट तुरंत खुले और डेटा बचे। कुकीज़ लॉगिन व भाषा जैसी पसंद याद रखती हैं। SEO (सर्च इंजन ऑप्टिमाइज़ेशन) और Sitemap गूगल को वेबसाइट सही ढंग से खोजने में मदद करते हैं। वहीं Git और GitHub कोड के बदलाव सहेजने और होस्टिंग वेबसाइट को 24 घंटे ऑनलाइन रखने का काम करते हैं।',
+    en: 'Essential web concepts: Cache stores frequent files locally for instant loading; Cookies remember session/login preferences; SEO & Sitemaps help search engines index pages properly; Git/GitHub track code safely; and Web Hosting keeps websites live online 24/7.',
+  },
+  {
+    id: 'web_2fa_privacy_vpn',
+    strongPhrases: [
+      /(2fa|two\s*factor|टू\s*फैक्टर|incognito|इन्कॉग्निटो|प्राइवेट\s*मोड|\bvpn\b|वीपीएन|डेटा\s*प्राइवेसी|data\s*privacy|वायरस|malware)/i,
+    ],
+    hi: 'ऑनलाइन सुरक्षा के लिए टू-फ़ैक्टर ऑथेंटिकेशन (2FA) बहुत ज़रूरी है—इसमें पासवर्ड के बाद भी एक ओटीपी या सुरक्षा कोड लगता है। इन्कॉग्निटो मोड आपके फ़ोन पर सर्च इतिहास सहेजने से रोकता है, लेकिन इंटरनेट प्रदाता से गतिविधि नहीं छिपाता। अनजान एपीके फ़ाइल या फर्जी लिंक कभी डाउनलोड न करें वरना फ़ोन में मालवेयर आ सकता है।',
+    en: 'Two-Factor Authentication (2FA) protects accounts with a second verification step beyond your password. Incognito mode avoids saving local browser history on your device, and avoiding unknown APKs or suspicious links keeps your device free from malware.',
+  },
+  // ================= ALAG JANKARI: SPACE, WORLD ORGS, BANKING, EXAMS, WHY-HOW SCIENCE =================
+  {
+    id: 'world_space_blackhole_lightyear',
+    strongPhrases: [
+      /(ब्लैक\s*होल|black\s*hole|प्रकाश\s*वर्ष|light\s*year|गगनयान|gaganyaan|मंगलयान|mangalyaan|नासा|\bnasa\b|उपग्रह|satellite|आकाशगंगा|galaxy|मिल्की\s*वे)/i,
+    ],
+    hi: 'अंतरिक्ष विज्ञान रोचक तथ्यों से भरा है: प्रकाश एक साल में जितनी दूरी तय करता है उसे "प्रकाश वर्ष" (लगभग 9.46 ट्रिलियन किमी) कहते हैं। ब्लैक होल अंतरिक्ष का वह क्षेत्र है जहाँ गुरुत्वाकर्षण इतना प्रबल होता है कि प्रकाश भी बाहर नहीं निकल सकता। भारत का पहला सौर मिशन आदित्य-एल1, चंद्रयान-3 और मानव अंतरिक्ष मिशन गगनयान हैं। हमारी आकाशगंगा का नाम मंदाकिनी (Milky Way) है।',
+    en: 'Space highlights: A Light Year (~9.46 trillion km) measures astronomical distance. A Black Hole has gravity so strong that even light cannot escape. India’s key space programs include Chandrayaan-3, Aditya-L1, Mangalyaan, and Gaganyaan, and our home galaxy is the Milky Way.',
+  },
+  {
+    id: 'world_global_organizations',
+    strongPhrases: [
+      /(संयुक्त\s*राष्ट्र|united\s*nations|\bun\b|\bwho\b|विश्व\s*स्वास्थ्य|unesco|यूनिसेफ|unicef|\bg20\b|जी-?20|ब्रिक्स|brics|विश्व\s*बैंक|world\s*bank)/i,
+    ],
+    hi: 'प्रमुख अंतर्राष्ट्रीय संगठन: संयुक्त राष्ट्र (UN — स्थापना 24 अक्टूबर 1945, मुख्यालय न्यूयॉर्क) विश्व शांति के लिए कार्य करता है। WHO (विश्व स्वास्थ्य संगठन, जिनेवा) वैश्विक स्वास्थ्य सँभालता है। UNESCO (पेरिस) शिक्षा, विज्ञान और विश्व धरोहर का संरक्षण करता है। भारत G20 और BRICS दोनों प्रमुख वैश्विक समूहों का सक्रिय सदस्य है।',
+    en: 'Key global organizations: The United Nations (founded 24 Oct 1945, HQ New York) promotes peace; WHO (Geneva) leads global health; UNESCO (Paris) protects education and heritage; and India plays a leading role in both G20 and BRICS.',
+  },
+  {
+    id: 'world_banking_rbi_gst_sip',
+    strongPhrases: [
+      /(\brbi\b|रिज़र्व\s*बैंक|रिजर्व\s*बैंक|रेपो\s*रेट|repo\s*rate|\bgst\b|जीएसटी|\bgdp\b|जीडीपी|\bsip\b|म्यूचुअल\s*फंड|mutual\s*fund|\bemi\b|ईएमआई|चेक\s*बुक|नेफ्ट|neft|rtgs)/i,
+    ],
+    hi: 'बैंकिंग व अर्थव्यवस्था की सरल समझ: भारतीय रिज़र्व बैंक (RBI — भारत का केंद्रीय बैंक, मुंबई) नोट जारी करता है और रेपो रेट के ज़रिए ब्याज व महंगाई नियंत्रित करता है। GST (वस्तु एवं सेवा कर, लागू 1 जुलाई 2017) एकीकृत अप्रत्यक्ष कर है। देश में बने कुल वस्तुओं व सेवाओं का मूल्य GDP कहलाता है। नियमित छोटी बचत के लिए RD या अनुभवी सलाह के साथ SIP का उपयोग होता है।',
+    en: 'Banking & Economy essentials: The Reserve Bank of India (RBI, Mumbai) is India’s central bank regulating currency and repo rates. GST (implemented 1 July 2017) unifies indirect taxes. GDP measures total national output of goods and services.',
+  },
+  {
+    id: 'world_why_how_daily_science',
+    strongPhrases: [
+      /(आसमान\s*नीला|sky\s*blue|इंद्रधनुष|rainbow|बिजली\s*क्यों\s*चमकती|तारे\s*क्यों\s*टिमटिमाते|ग्रहण|eclipse|सूर्य\s*ग्रहण|चंद्र\s*ग्रहण|ऋतु\s*परिवर्तन|दिन\s*रात\s*क्यों|गुरुत्वाकर्षण|gravity)/i,
+    ],
+    hi: 'दैनिक विज्ञान के रोचक कारण: आकाश प्रकाश के प्रकीर्णन (Rayleigh Scattering — नीले रंग का अधिक बिखराव) के कारण नीला दिखता है। तारे वायुमंडलीय अपवर्तन से टिमटिमाते हैं। वर्षा के बाद सूर्य की किरणों के विक्षेपण से इंद्रधनुष बनता है। पृथ्वी के अपनी धुरी पर घूमने से दिन-रात और सूर्य के चारों ओर झुकी कक्षा में परिक्रमा से मौसम बदलते हैं। चंद्र ग्रहण में पृथ्वी, सूर्य व चंद्रमा के बीच आती है।',
+    en: 'Everyday Science explained: The sky looks blue due to Rayleigh scattering of shorter blue light; stars twinkle from atmospheric refraction; rainbows form via light dispersion and refraction in raindrops; Earth’s rotation creates day & night while axial tilt during orbit creates seasons.',
+  },
+  {
+    id: 'world_competitive_exams',
+    strongPhrases: [
+      /(\bupsc\b|\bbpsc\b|\bssc\b|\bneet\b|\bjee\b|\bnda\b|आईएएस|\bias\b|\bips\b|सरकारी\s*नौकरी|sarkari\s*naukri|बिहार\s*पुलिस|दरोगा|रेलवे\s*परीक्षा)/i,
+    ],
+    hi: 'प्रमुख प्रतियोगी परीक्षाएँ: कक्षा 12 विज्ञान के बाद इंजीनियरिंग के लिए JEE और चिकित्सा के लिए NEET होती है; सेना में अधिकारी बनने के लिए NDA परीक्षा है। स्नातक के बाद सिविल सेवा (IAS/IPS) के लिए UPSC, बिहार प्रशासनिक सेवा के लिए BPSC तथा केंद्रीय सेवाओं के लिए SSC CGL/CHSL आयोजित होती हैं। इन सबकी मज़बूत नींव कक्षा 6 से 12 की NCERT व बुनियादी समझ से ही बनती है!',
+    en: 'Major Indian exams: After Class 12 Science, JEE opens engineering and NEET opens medical colleges, while NDA leads to Defence officer training. After graduation, UPSC (IAS/IPS), BPSC (Bihar Civil Services), and SSC recruit for civil & government services—and strong Class 6–12 basics build the foundation for all of them.',
+  },
 ];
 
 /**

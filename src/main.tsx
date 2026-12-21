@@ -9,6 +9,20 @@ import './index.css';
 initPWAInstallListener();
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || swReloaded) return;
+    try {
+      if (sessionStorage.getItem('acc_sw_reloaded_v1') === '1') return;
+      sessionStorage.setItem('acc_sw_reloaded_v1', '1');
+    } catch {
+      // ignore storage errors
+    }
+    swReloaded = true;
+    window.location.reload();
+  });
+
   const updateSW = registerSW({
     immediate: true,
     onNeedRefresh() {

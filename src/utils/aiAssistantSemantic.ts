@@ -703,7 +703,9 @@ async function processAssistantQueryInternal(
     };
   }
 
-  const worldHit = matchWorldAndWebKnowledge(effectiveQuery, queryNorm, activeLang);
+  const worldHit =
+    matchWorldAndWebKnowledge(effectiveQuery, queryNorm, activeLang) ||
+    matchWorldAndWebKnowledge(queryNorm, queryNorm, activeLang);
 
   // 9. Fast hybrid keyword + fuzzy + context coaching knowledge base search
   const fastResult = searchKnowledgeBaseFast(enrichedQuery, {
@@ -713,7 +715,7 @@ async function processAssistantQueryInternal(
 
   const isCoachingMentioned =
     /(advice|एडवाइस|coaching|कोचिंग|surendra|सुरेंद्र|hariom|हरिओम|ramauli|रामौली|fee|fees|फीस|शुल्क|batch|बैच|admission|एडमिशन|classes\s+are\s+taught|कौन.?कौन.?सी\s+कक्षा|this\s+website|यह\s+वेबसाइट|यह\s+ऐप|pdf|नोट्स|notes)/i.test(
-      effectiveQuery,
+      `${effectiveQuery} ${queryNorm}`,
     );
 
   if (isCoachingMentioned && fastResult.item && fastResult.score >= 12) {
@@ -731,7 +733,9 @@ async function processAssistantQueryInternal(
   }
 
   // 9c. Comprehensive Offline Encyclopedia (All Indian States/UTs Capitals, 40+ World Countries, Science Formulas, Polity, Tech & Days)
-  const encyclopediaHit = matchEncyclopediaKnowledge(effectiveQuery, queryNorm, activeLang);
+  const encyclopediaHit =
+    matchEncyclopediaKnowledge(effectiveQuery, queryNorm, activeLang) ||
+    matchEncyclopediaKnowledge(queryNorm, queryNorm, activeLang);
   if (encyclopediaHit) {
     return {
       text: encyclopediaHit,
@@ -743,6 +747,18 @@ async function processAssistantQueryInternal(
 
   if (fastResult.item && fastResult.score >= 22) {
     return buildResultFromItem(fastResult.item, activeLang, queryNorm, 'exact_kb', options.siteData);
+  }
+
+  // 9d. Light semantic summary + keyword overlap check for rephrased/colloquial questions
+  if (fastResult.item && fastResult.score >= 15) {
+    const semSummaryNorm = normalizeQueryText(
+      `${fastResult.item.titleEn} ${fastResult.item.titleHi} ${fastResult.item.semanticSummary}`,
+    );
+    const queryTokens = queryNorm.split(/\s+/).filter((t) => t.length >= 3);
+    const overlapCount = queryTokens.filter((t) => semSummaryNorm.includes(t)).length;
+    if (overlapCount >= 2) {
+      return buildResultFromItem(fastResult.item, activeLang, queryNorm, 'semantic_kb', options.siteData);
+    }
   }
 
   // 10. Optional lazy-loaded semantic model (when online & cached)

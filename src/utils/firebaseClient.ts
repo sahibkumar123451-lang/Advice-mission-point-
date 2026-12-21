@@ -761,12 +761,10 @@ export function subscribeToPublicSiteFromFirestore(
 }
 
 export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteData>> {
-  const result = await loadPublicSiteFromFirestore();
-
   const listAllByPublishedFlag = async (collectionName: string) => {
     const pubSnap = await retryWithExponentialBackoff(
       () => getDocs(query(collection(db, collectionName), where('published', '==', true))),
-      { maxRetries: 3, baseDelayMs: 500, maxDelayMs: 2500 },
+      { maxRetries: 1, baseDelayMs: 350, maxDelayMs: 1200 },
     );
     const byId = new Map<string, Record<string, unknown>>();
     for (const d of pubSnap.docs) byId.set(d.id, d.data());
@@ -783,43 +781,47 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
     return Array.from(byId.entries());
   };
 
-  try {
-    const galEntries = await listAllByPublishedFlag('galleryItems');
-    if (galEntries.length > 0) {
-      result.gallery = galEntries
-        .map(([id, data]) => mapGalleryDoc(id, data))
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    }
-  } catch (error) {
-    if (!isQuotaOrOfflineError(error)) {
-      handleFirestoreError(error, OperationType.LIST, 'galleryItems');
-    }
+  const [publicRes, galEntries, hubEntries, updEntries, studentsList] = await Promise.all([
+    loadPublicSiteFromFirestore(),
+    listAllByPublishedFlag('galleryItems').catch((error) => {
+      if (!isQuotaOrOfflineError(error)) {
+        handleFirestoreError(error, OperationType.LIST, 'galleryItems');
+      }
+      return [] as Array<[string, Record<string, unknown>]>;
+    }),
+    listAllByPublishedFlag('learningHubItems').catch((error) => {
+      if (!isQuotaOrOfflineError(error)) {
+        handleFirestoreError(error, OperationType.LIST, 'learningHubItems');
+      }
+      return [] as Array<[string, Record<string, unknown>]>;
+    }),
+    listAllByPublishedFlag('dailyUpdates').catch((error) => {
+      if (!isQuotaOrOfflineError(error)) {
+        handleFirestoreError(error, OperationType.LIST, 'dailyUpdates');
+      }
+      return [] as Array<[string, Record<string, unknown>]>;
+    }),
+    loadStudentDirectoryFromCloud().catch(() => []),
+  ]);
+
+  const result: Partial<SiteData> = { ...publicRes };
+
+  if (galEntries.length > 0) {
+    result.gallery = galEntries
+      .map(([id, data]) => mapGalleryDoc(id, data))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  try {
-    const hubEntries = await listAllByPublishedFlag('learningHubItems');
-    if (hubEntries.length > 0) {
-      result.learningHub = hubEntries
-        .map(([id, data]) => mapLearningDoc(id, data))
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    }
-  } catch (error) {
-    if (!isQuotaOrOfflineError(error)) {
-      handleFirestoreError(error, OperationType.LIST, 'learningHubItems');
-    }
+  if (hubEntries.length > 0) {
+    result.learningHub = hubEntries
+      .map(([id, data]) => mapLearningDoc(id, data))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  try {
-    const updEntries = await listAllByPublishedFlag('dailyUpdates');
-    if (updEntries.length > 0) {
-      result.dailyUpdates = sortDailyUpdatesByDate(
-        updEntries.map(([id, data]) => mapDailyUpdateDoc(id, data)),
-      );
-    }
-  } catch (error) {
-    if (!isQuotaOrOfflineError(error)) {
-      handleFirestoreError(error, OperationType.LIST, 'dailyUpdates');
-    }
+  if (updEntries.length > 0) {
+    result.dailyUpdates = sortDailyUpdatesByDate(
+      updEntries.map(([id, data]) => mapDailyUpdateDoc(id, data)),
+    );
   }
 
   if (getSignedInAdminQueueEmail()) {
@@ -833,7 +835,7 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
               where('rating', '>=', 1),
             ),
           ),
-        { maxRetries: 2, baseDelayMs: 400, maxDelayMs: 1800 },
+        { maxRetries: 1, baseDelayMs: 350, maxDelayMs: 1200 },
       );
       if (!fbSnap.empty) {
         result.feedbacks = fbSnap.docs
@@ -847,7 +849,7 @@ export async function loadAllAdminSiteDataFromFirestore(): Promise<Partial<SiteD
     result.feedbacks = result.publicFeedbacks.map((f) => ({ ...f }));
   }
 
-  result.students = await loadStudentDirectoryFromCloud();
+  result.students = studentsList;
 
   return result;
 }

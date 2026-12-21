@@ -103,8 +103,8 @@ export function ContactScreen({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-5 space-y-5">
-          <div className="acc-card-beam rounded-2xl shadow-lg">
-          <div className="rounded-[14.5px] bg-white dark:bg-[#0B162C] p-6 space-y-4">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
+          <div className="bg-white dark:bg-[#0B162C] p-6 space-y-4">
             <div className="flex items-start gap-3">
               <MapPin className="w-5 h-5 text-[#0D9488] mt-0.5 shrink-0" aria-hidden="true" />
               <div>
@@ -178,8 +178,8 @@ export function ContactScreen({
           </div>
           </div>
 
-          <div className="acc-card-beam rounded-2xl shadow-lg">
-          <div className="rounded-[14.5px] bg-white dark:bg-[#0B162C] p-6 space-y-3">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
+          <div className="bg-white dark:bg-[#0B162C] p-6 space-y-3">
             <h2 className="font-display text-base font-bold text-[#0F1E3D] dark:text-white">
               {t.contact.socialsHeading}
             </h2>
@@ -230,8 +230,8 @@ export function ContactScreen({
         </div>
 
         {/* Validated Feedback & Rating Form */}
-        <div className="lg:col-span-7 acc-card-beam rounded-2xl shadow-lg">
-        <div className="rounded-[14.5px] bg-white dark:bg-[#0B162C] p-6 sm:p-8">
+        <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
+        <div className="bg-white dark:bg-[#0B162C] p-6 sm:p-8">
           <h2 className="font-display text-xl font-bold text-[#0F1E3D] dark:text-white">
             {t.contact.feedbackHeading}
           </h2>

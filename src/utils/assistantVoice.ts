@@ -561,8 +561,8 @@ export function getHumanProsody(
   const isKnownMale = voice ? KNOWN_MALE_VOICE_RE.test(voice.name || '') : false;
 
   // Native adult male voices sound best near 0.94 (natural register without muddiness).
-  // Unlabeled/female fallback voices stay at a clean mild 0.87 (never 0.72, which warps formants).
-  const basePitch = isKnownMale ? 0.94 : 0.87;
+  // Offline unlabeled/female Web Speech fallbacks use a clean 0.76 male register.
+  const basePitch = isKnownMale ? 0.94 : 0.76;
   const pitchOffset = isQuestion ? 0.02 : isExclaim ? 0.01 : chunkIdx % 2 === 0 ? 0.0 : -0.01;
 
   if (lang === 'en') {
@@ -814,7 +814,7 @@ async function fetchTtsArrayBuffer(
   signal.addEventListener('abort', onParentAbort, { once: true });
   const timeoutTimer =
     typeof window !== 'undefined'
-      ? window.setTimeout(() => localController.abort(), 1600)
+      ? window.setTimeout(() => localController.abort(), 3500)
       : null;
 
   try {
@@ -826,14 +826,14 @@ async function fetchTtsArrayBuffer(
     });
     if (!res.ok) {
       if (res.status === 404 || res.status === 405 || res.status === 502 || res.status === 503) {
-        serverTtsDisabledUntil = Date.now() + 3 * 60 * 1000;
+        serverTtsDisabledUntil = Date.now() + 2 * 60 * 1000;
       }
       return null;
     }
     const ctype = (res.headers.get('content-type') || '').toLowerCase();
     // Guard against SPA index.html fallback being returned with 200 OK
     if (!ctype.includes('audio') && !ctype.includes('octet-stream')) {
-      serverTtsDisabledUntil = Date.now() + 3 * 60 * 1000;
+      serverTtsDisabledUntil = Date.now() + 2 * 60 * 1000;
       return null;
     }
     const ab = await res.arrayBuffer();
@@ -847,7 +847,7 @@ async function fetchTtsArrayBuffer(
     return ab;
   } catch {
     if (!signal.aborted) {
-      serverTtsDisabledUntil = Date.now() + 2 * 60 * 1000;
+      serverTtsDisabledUntil = Date.now() + 25 * 1000;
     }
     return null;
   } finally {
@@ -859,19 +859,19 @@ async function fetchTtsArrayBuffer(
 }
 
 /**
- * Keep server TTS playback crisp and natural without distorted extreme down-pitching.
+ * Fallback playback rate on legacy browsers without Web Audio API decodeAudioData.
  */
 function applyNaturalPlaybackRate(audio: HTMLAudioElement, lang: AssistantLang): void {
-  const rate = lang === 'hi' ? 0.97 : 0.98;
+  const rate = lang === 'hi' ? 0.86 : 0.87;
   const el = audio as HTMLAudioElement & {
     preservesPitch?: boolean;
     mozPreservesPitch?: boolean;
     webkitPreservesPitch?: boolean;
   };
   try {
-    el.preservesPitch = true;
-    el.mozPreservesPitch = true;
-    el.webkitPreservesPitch = true;
+    el.preservesPitch = false;
+    el.mozPreservesPitch = false;
+    el.webkitPreservesPitch = false;
   } catch {
     // ignore
   }
@@ -880,8 +880,139 @@ function applyNaturalPlaybackRate(audio: HTMLAudioElement, lang: AssistantLang):
 }
 
 /**
- * Play MP3 ArrayBuffer through the unlocked Web Audio API AudioContext.
- * Uses natural crisp pacing + gentle warm chest EQ without distorted formant clash.
+ * Clean Pitch-Synchronous WSOLA (Waveform Similarity Overlap-Add):
+ * - Enforces strictly forward monotone frame progression (zero frame repeat buzz)
+ * - Uses voiced/unvoiced guard so consonants (स, श, प, त, क) stay crisp & human
+ * - Exact per-sample weight normalization for smooth, distortion-free adult male pitch
+ */
+export function timeCompressForMalePitch(
+  input: Float32Array,
+  sampleRate: number,
+  compressRatio: number,
+): Float32Array {
+  if (
+    !input ||
+    input.length === 0 ||
+    sampleRate <= 0 ||
+    compressRatio >= 0.98 ||
+    compressRatio <= 0.35
+  ) {
+    return input;
+  }
+  let winLen = Math.round(0.03 * sampleRate);
+  if (winLen < 64) winLen = 64;
+  if (winLen % 2 !== 0) winLen += 1;
+  if (input.length < winLen * 2) return input;
+
+  const halfWin = winLen >> 1;
+  const outLen = Math.max(winLen, Math.round(input.length * compressRatio));
+  const output = new Float32Array(outLen);
+  const weightSum = new Float32Array(outLen);
+  const hann = new Float32Array(winLen);
+  for (let n = 0; n < winLen; n += 1) {
+    hann[n] = 0.5 * (1 - Math.cos((2 * Math.PI * n) / winLen));
+  }
+
+  // First frame: full gain on initial half, Hann taper on overlap tail
+  for (let n = 0; n < halfWin; n += 1) {
+    output[n] = input[n];
+    weightSum[n] = 1;
+  }
+  for (let n = halfWin; n < winLen; n += 1) {
+    output[n] = input[n] * hann[n];
+    weightSum[n] = hann[n];
+  }
+
+  const maxInStart = input.length - winLen;
+  const searchTol = Math.round(0.01 * sampleRate);
+  const minStep = Math.round(halfWin * 0.88);
+  let prevInPos = 0;
+
+  for (let outPos = halfWin; outPos + winLen <= outLen; outPos += halfWin) {
+    const idealIn = Math.min(maxInStart, Math.round((outPos / outLen) * maxInStart));
+    const refStart = prevInPos + halfWin;
+
+    const minFloor = Math.min(maxInStart, prevInPos + minStep);
+    const minCand = Math.max(0, Math.max(idealIn - searchTol, minFloor));
+    const maxCand = Math.min(maxInStart, Math.max(minCand, idealIn + searchTol));
+    let bestPos = Math.min(maxCand, Math.max(minCand, idealIn));
+
+    if (refStart + halfWin <= input.length && maxCand > minCand) {
+      let refEnergy = 0;
+      for (let i = 0; i < halfWin; i += 2) {
+        const r = input[refStart + i];
+        refEnergy += r * r;
+      }
+
+      if (refEnergy > 1e-5) {
+        let bestScore = -Infinity;
+        let bestRawCorr = 0;
+        let matchedPos = bestPos;
+
+        const scoreCand = (cand: number): number => {
+          let dot = 0;
+          let e1 = 0;
+          for (let i = 0; i < halfWin; i += 2) {
+            const a = input[cand + i];
+            const b = input[refStart + i];
+            dot += a * b;
+            e1 += a * a;
+          }
+          return dot / (Math.sqrt(e1 * refEnergy) + 1e-6);
+        };
+
+        for (let cand = minCand; cand <= maxCand; cand += 2) {
+          const corr = scoreCand(cand);
+          const score = corr - 0.015 * (Math.abs(cand - idealIn) / (searchTol + 1));
+          if (score > bestScore) {
+            bestScore = score;
+            bestRawCorr = corr;
+            matchedPos = cand;
+          }
+        }
+        for (
+          let cand = Math.max(minCand, matchedPos - 1);
+          cand <= Math.min(maxCand, matchedPos + 1);
+          cand += 1
+        ) {
+          const corr = scoreCand(cand);
+          const score = corr - 0.015 * (Math.abs(cand - idealIn) / (searchTol + 1));
+          if (score > bestScore) {
+            bestScore = score;
+            bestRawCorr = corr;
+            matchedPos = cand;
+          }
+        }
+
+        // Only shift frame phase on clearly voiced speech; keep consonants & breaths cleanly aligned
+        if (bestRawCorr >= 0.34) {
+          bestPos = matchedPos;
+        }
+      }
+    }
+
+    for (let n = 0; n < winLen; n += 1) {
+      const w = hann[n];
+      output[outPos + n] += input[bestPos + n] * w;
+      weightSum[outPos + n] += w;
+    }
+    prevInPos = bestPos;
+  }
+
+  for (let i = 0; i < outLen; i += 1) {
+    const w = weightSum[i];
+    if (w > 1e-4) {
+      const v = output[i] / w;
+      output[i] = v > 0.98 ? 0.98 : v < -0.98 ? -0.98 : v;
+    }
+  }
+
+  return output;
+}
+
+/**
+ * Play MP3 ArrayBuffer through the unlocked Web Audio API AudioContext
+ * using clean pitch-synchronous WSOLA + Warm Human Male Vocal EQ (clear, natural, zero robotic buzz).
  * Returns 'ok', 'error', or 'aborted'.
  */
 async function playViaAudioContext(
@@ -901,31 +1032,69 @@ async function playViaAudioContext(
     const decoded = await ctx.decodeAudioData(ab.slice(0));
     if (myToken !== activeSpeechToken) return 'aborted';
 
+    // Warm, crystal-clear adult male register (~145 Hz @ 1.01x conversational pace) without formant distortion
+    const pitchRate = lang === 'hi' ? 0.785 : 0.8;
+    const targetSpeed = 1.01;
+    const compressRatio = pitchRate / targetSpeed;
+
+    const monoIn = new Float32Array(decoded.length);
+    if (decoded.numberOfChannels <= 1) {
+      monoIn.set(decoded.getChannelData(0));
+    } else {
+      const ch0 = decoded.getChannelData(0);
+      const ch1 = decoded.getChannelData(1);
+      for (let i = 0; i < decoded.length; i += 1) {
+        monoIn[i] = 0.5 * (ch0[i] + ch1[i]);
+      }
+    }
+
+    const stretched = timeCompressForMalePitch(monoIn, decoded.sampleRate, compressRatio);
+    const playBuf = ctx.createBuffer(1, stretched.length, decoded.sampleRate);
+    playBuf.getChannelData(0).set(stretched);
+
     return await new Promise<'ok' | 'error' | 'aborted'>((resolve) => {
       if (myToken !== activeSpeechToken) {
         resolve('aborted');
         return;
       }
       const source = ctx.createBufferSource();
-      source.buffer = decoded;
-      // Gentle -1 semitone warmth keeps speech crisp and natural without slurring or distortion
-      source.playbackRate.value = lang === 'hi' ? 0.95 : 0.96;
+      source.buffer = playBuf;
+      source.playbackRate.value = pitchRate;
       try {
         if (typeof ctx.createBiquadFilter === 'function') {
-          const warmth = ctx.createBiquadFilter();
-          warmth.type = 'lowshelf';
-          warmth.frequency.value = 220;
-          warmth.gain.value = 2.6;
+          const subCut = ctx.createBiquadFilter();
+          subCut.type = 'highpass';
+          subCut.frequency.value = 75;
+          subCut.Q.value = 0.7;
 
-          const smoothHighs = ctx.createBiquadFilter();
-          smoothHighs.type = 'peaking';
-          smoothHighs.frequency.value = 4200;
-          smoothHighs.Q.value = 1.0;
-          smoothHighs.gain.value = -2.2;
+          const chestWarmth = ctx.createBiquadFilter();
+          chestWarmth.type = 'lowshelf';
+          chestWarmth.frequency.value = 165;
+          chestWarmth.gain.value = 2.4;
 
-          source.connect(warmth);
-          warmth.connect(smoothHighs);
-          smoothHighs.connect(ctx.destination);
+          const antiBox = ctx.createBiquadFilter();
+          antiBox.type = 'peaking';
+          antiBox.frequency.value = 360;
+          antiBox.Q.value = 1.0;
+          antiBox.gain.value = -1.6;
+
+          const dictionClarity = ctx.createBiquadFilter();
+          dictionClarity.type = 'peaking';
+          dictionClarity.frequency.value = 2900;
+          dictionClarity.Q.value = 0.8;
+          dictionClarity.gain.value = 1.6;
+
+          const velvetTop = ctx.createBiquadFilter();
+          velvetTop.type = 'lowpass';
+          velvetTop.frequency.value = 7400;
+          velvetTop.Q.value = 0.6;
+
+          source.connect(subCut);
+          subCut.connect(chestWarmth);
+          chestWarmth.connect(antiBox);
+          antiBox.connect(dictionClarity);
+          dictionClarity.connect(velvetTop);
+          velvetTop.connect(ctx.destination);
         } else {
           source.connect(ctx.destination);
         }
@@ -1132,21 +1301,21 @@ export function speakAssistantText(
   const isOnline = typeof navigator === 'undefined' || navigator.onLine;
   const serverAllowed = isOnline && Date.now() >= serverTtsDisabledUntil;
 
-  // Check if Web Speech can run immediately inside the tap gesture
+  // Prefer native neural male Web Speech voices immediately when genuinely present on the device.
+  // Otherwise (e.g. Android/Chrome default female Google हिन्दी), use Studio Male WSOLA DSP over /api/tts!
   if (isBrowserSpeechAvailable()) {
     bindVoiceListener();
     const allVoices = refreshCachedVoices();
     const matchingVoices = rankVoicesForLang(allVoices, lang, !isOnline);
+    const hasVerifiedMaleVoice =
+      matchingVoices.length > 0 && KNOWN_MALE_VOICE_RE.test(matchingVoices[0].name || '');
 
-    // If voices are not enumerated yet (common on first Android/iOS load) OR matching voice exists:
-    // speak synchronously right now (~50ms) so mobile gesture lock NEVER expires!
-    if (allVoices.length === 0 || matchingVoices.length > 0 || !serverAllowed) {
+    if (hasVerifiedMaleVoice || !serverAllowed) {
       speakViaWebSpeechFallback(chunks, lang, myToken, callbacks, serverAllowed);
       return true;
     }
   }
 
-  // Only reached when browser voices are loaded and explicitly lack the requested language
   void playChunksMultiEngine(chunks, lang, myToken, callbacks, isBrowserSpeechAvailable());
   return true;
 }

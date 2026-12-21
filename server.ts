@@ -152,6 +152,10 @@ async function startServer() {
       res.setHeader('Set-Cookie', result.cookieHeader);
     }
     const { cookieHeader: _omitCookie, status, ...publicBody } = result;
+    if (result.code === 'PASSCODE_NOT_CONFIGURED') {
+      res.status(status).json({ ...publicBody, canClaimBootstrap: true });
+      return;
+    }
     res.status(status).json(publicBody);
   });
 
@@ -219,7 +223,7 @@ async function startServer() {
         `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(lang)}&q=${encodeURIComponent(text)}`;
 
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 2200);
+      const timeout = setTimeout(() => controller.abort(), 3200);
       const upstream = await fetch(upstreamUrl, {
         headers: {
           'User-Agent':
@@ -256,24 +260,28 @@ async function startServer() {
     }
   });
 
-  // Zero-key cached general knowledge lookup via Wikipedia (Hindi default, English when requested)
+  // Zero-key cached general & web knowledge lookup via Wikipedia + DuckDuckGo Instant Answer
   const knowledgeCache = new Map<string, { title: string; summary: string; ts: number }>();
-  const KNOWLEDGE_CACHE_MAX = 150;
+  const KNOWLEDGE_CACHE_MAX = 240;
   const KNOWLEDGE_CACHE_TTL_MS = 1000 * 60 * 60 * 12;
 
   const cleanKnowledgeQuery = (raw: string): string =>
     raw
       .replace(/[?!।,;:()"'“”‘’]+/g, ' ')
       .replace(
-        /(के बारे में बताओ|के बारे में बताइए|के बारे में|क्या होता है|क्या होती है|क्या होते हैं|क्या है|किसे कहते हैं|कौन थे|कौन थी|कौन हैं|कौन है|कहाँ है|कहाँ स्थित है|कब हुआ था|कब हुई थी|कैसे होता है|का मतलब|का अर्थ|की परिभाषा|समझाओ|समझाइए|बताओ|बताइए|tell me about|what is the|what is a|what is an|what is|who was the|who was|who is the|who is|where is|define|explain|meaning of|\b(?:kya|kaun|kon|kab|kaha|kahan|kaise|kisne|kisko|kitna|kitni|kitne|kyu|kyon|ke|ki|ka|ko|se|me|mein|hai|hain|tha|the|thi|hota|hoti|hote|batao|bataiye|bataye|bata|samjhao|samjho|matlab|arth|baare|bare)\b)/gi,
+        /(के बारे में बताओ|के बारे में बताइए|के बारे में|क्या होता है|क्या होती है|क्या होते हैं|क्या है|किसे कहते हैं|कौन थे|कौन थी|कौन हैं|कौन है|कहाँ है|कहाँ स्थित है|कब हुआ था|कब हुई थी|कैसे होता है|कैसे काम करता है|कैसे काम करती है|का मतलब|का अर्थ|की परिभाषा|समझाओ|समझाइए|बताओ|बताइए|बतावा|बुझाओ|tell me about|how does|what are the|what is the|what is a|what is an|what is|who was the|who was|who is the|who is|where is|define|explain|meaning of|\b(?:kya|kaun|kon|kab|kaha|kahan|kaise|kisne|kisko|kitna|kitni|kitne|kyu|kyon|kahe|ba|hau|hola|ke|ki|ka|ko|se|me|mein|hai|hain|tha|the|thi|hota|hoti|hote|batao|bataiye|bataye|bata|btao|btaiye|smjhao|samjhao|samjho|matlab|mtlb|arth|baare|bare|bhai|plz|please)\b)/gi,
         ' ',
       )
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 120);
 
-  const trimSummary = (raw: string, maxLen = 460): string => {
-    const collapsed = raw.replace(/\s+/g, ' ').trim();
+  const trimSummary = (raw: string, maxLen = 480): string => {
+    const collapsed = raw
+      .replace(/\([^)]{1,60}\)/g, '')
+      .replace(/\[[^\]]{1,20}\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (!collapsed) return '';
     const parts = collapsed.match(/[^।.?!]+[।.?!]*/g) || [collapsed];
     let out = '';
@@ -299,16 +307,19 @@ async function startServer() {
       'User-Agent': 'AdviceCoachingClassesAssistant/1.0 (https://advice-mission-point.vercel.app)',
       Accept: 'application/json',
     };
-    const searchUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=1`;
+    const searchUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=3`;
     const searchRes = await fetch(searchUrl, { headers, signal });
     if (!searchRes.ok) return null;
     const searchJson = (await searchRes.json()) as {
-      query?: { search?: Array<{ title?: string }> };
+      query?: { search?: Array<{ title?: string; snippet?: string }> };
     };
-    const title = searchJson?.query?.search?.[0]?.title?.trim();
-    if (!title) return null;
+    const candidates = (searchJson?.query?.search || [])
+      .map((s) => s.title?.trim() || '')
+      .filter((t) => t && !/disambiguation|बहुविकल्पी/i.test(t));
 
-    const extractUrl = `https://${host}/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&titles=${encodeURIComponent(title)}&format=json&utf8=1`;
+    if (candidates.length === 0) return null;
+
+    const extractUrl = `https://${host}/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&titles=${encodeURIComponent(candidates[0])}&format=json&utf8=1`;
     const extractRes = await fetch(extractUrl, { headers, signal });
     if (!extractRes.ok) return null;
     const extractJson = (await extractRes.json()) as {
@@ -316,13 +327,36 @@ async function startServer() {
     };
     const pages = extractJson?.query?.pages || {};
     const firstPage = Object.values(pages)[0];
-    const summary = trimSummary(firstPage?.extract || '', 460);
-    if (summary.length < 20) return null;
+    const summary = trimSummary(firstPage?.extract || '', 480);
+    if (summary.length < 24) return null;
 
     return {
-      title: (firstPage?.title || title).trim(),
+      title: (firstPage?.title || candidates[0]).trim(),
       summary,
     };
+  };
+
+  const queryDuckDuckGoInstant = async (
+    query: string,
+    signal: AbortSignal,
+  ): Promise<{ title: string; summary: string } | null> => {
+    try {
+      const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
+      const res = await fetch(ddgUrl, {
+        headers: {
+          'User-Agent': 'AdviceCoachingClassesAssistant/1.0 (https://advice-mission-point.vercel.app)',
+          Accept: 'application/json',
+        },
+        signal,
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { Heading?: string; AbstractText?: string };
+      const summary = trimSummary(data?.AbstractText || '', 480);
+      if (summary.length < 25) return null;
+      return { title: (data.Heading || query).trim(), summary };
+    } catch {
+      return null;
+    }
   };
 
   app.get('/api/knowledge', async (req: Request, res: Response) => {
@@ -348,11 +382,14 @@ async function startServer() {
       const fallbackHost = lang === 'en' ? 'hi.wikipedia.org' : 'en.wikipedia.org';
 
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 4800);
+      const timeout = setTimeout(() => controller.abort(), 5500);
       try {
         let hit = await queryWikipediaHost(primaryHost, cleaned, controller.signal);
         if (!hit) {
           hit = await queryWikipediaHost(fallbackHost, cleaned, controller.signal);
+        }
+        if (!hit) {
+          hit = await queryDuckDuckGoInstant(cleaned, controller.signal);
         }
         if (!hit) {
           res.status(404).json({ error: 'No match' });

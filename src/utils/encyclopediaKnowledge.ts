@@ -287,11 +287,37 @@ const ENCYCLOPEDIA_FACTS: EncyclopediaFact[] = [
     hi: '⌨️ कंप्यूटर व शॉर्टकट की:\n• Ctrl+C = Copy, Ctrl+X = Cut, Ctrl+V = Paste, Ctrl+Z = Undo, Ctrl+S = Save, Ctrl+A = Select All, Ctrl+P = Print\n• WWW (World Wide Web) के आविष्कारक टिम बर्नर्स-ली हैं।\n• ऑपरेटिंग सिस्टम (जैसे Windows, Android, Linux) हार्डवेयर और यूज़र के बीच सेतु का काम करता है।',
     en: '⌨️ Computer Basics & Shortcuts:\n• Ctrl+C (Copy), Ctrl+X (Cut), Ctrl+V (Paste), Ctrl+Z (Undo), Ctrl+S (Save), Ctrl+A (Select All), Ctrl+P (Print).\n• Tim Berners-Lee invented the World Wide Web (WWW). Operating Systems (Android, Windows, Linux) manage hardware and apps.',
   },
+  // ==================== BOOKS, AWARDS, REVOLUTIONS & SUPERLATIVES ====================
+  {
+    pattern: /(?:पुस्तक|किताब|लेखक|lekhak|author|writer|kisne\s+likh|गोदान|godan|गबन|gaban|गीतांजलि|gitanjali|कामायनी|kamayani|पंचतंत्र|panchatantra|विंग्स\s*ऑफ\s*फायर|wings\s*of\s*fire|डिस्कवरी\s*ऑफ\s*इंडिया|discovery\s*of\s*india|प्रेमचंद|premchand|ramayana|mahabharata)/i,
+    hi: '📖 प्रसिद्ध पुस्तकें व लेखक: गोदान व गबन (मुंशी प्रेमचंद), गीतांजलि (रबीन्द्रनाथ टैगोर — 1913 नोबेल), कामायनी (जयशंकर प्रसाद), डिस्कवरी ऑफ इंडिया (जवाहरलाल नेहरू), विंग्स ऑफ फायर (डॉ. ए.पी.जे. अब्दुल कलाम), पंचतंत्र (विष्णु शर्मा), रामायण (महर्षि वाल्मीकि), रामचरितमानस (गोस्वामी तुलसीदास) और महाभारत (महर्षि वेदव्यास)।',
+    en: '📖 Famous Books & Authors: Godan/Gaban (Munshi Premchand), Gitanjali (Rabindranath Tagore), Kamayani (Jaishankar Prasad), Discovery of India (Jawaharlal Nehru), Wings of Fire (Dr. A.P.J. Abdul Kalam), Panchatantra (Vishnu Sharma), Ramayana (Valmiki), and Mahabharata (Ved Vyasa).',
+  },
+  {
+    pattern: /(?:हरित\s*क्रांति|harit\s*kranti|श्वेत\s*क्रांति|shwet\s*kranti|नीली\s*क्रांति|neeli\s*kranti|पीली\s*क्रांति|दुग्ध\s*क्रांति|green\s*revolution|white\s*revolution|वर्गीज\s*कुरियन|kurien|स्वामीनाथन|swaminathan)/i,
+    hi: '🌾 प्रमुख कृषि व उत्पादन क्रांतियाँ: हरित क्रांति (खाद्यान्न/गेहूँ-धान — भारत में जनक एम.एस. स्वामीनाथन), श्वेत क्रांति / ऑपरेशन फ्लड (दुग्ध उत्पादन — वर्गीज कुरियन), नीली क्रांति (मत्स्य पालन), पीली क्रांति (तिलहन), सुनहरी क्रांति (फल/बागवानी) और रजत क्रांति (अंडा उत्पादन)।',
+    en: '🌾 Major Indian Revolutions: Green Revolution (Food grains — M.S. Swaminathan), White Revolution / Operation Flood (Milk — Verghese Kurien), Blue (Fisheries), Yellow (Oilseeds), Golden (Horticulture), and Silver (Eggs).',
+  },
+  {
+    pattern: /(?:सबसे\s*बड़ा\s*महासागर|sabse\s*bada\s*mahasagar|largest\s*ocean|सबसे\s*ऊँचा\s*पर्वत|माउंट\s*एवरेस्ट|mount\s*everest|सबसे\s*लंबी\s*नदी|longest\s*river|नील\s*नदी|nile\s*river|अमेज़न|amazon\s*river|सहारा|sahara\s*desert|थार\s*मरुस्थल|सबसे\s*बड़ा\s*महाद्वीप|महाद्वीप\s*कितने|महासागर\s*कितने|how\s*many\s*oceans)/i,
+    hi: '🌏 विश्व भूगोल प्रमुख तथ्य: पृथ्वी पर 7 महाद्वीप (एशिया सबसे बड़ा, ऑस्ट्रेलिया सबसे छोटा) और 5 महासागर (प्रशांत महासागर सबसे बड़ा व गहरा) हैं। विश्व की सबसे ऊँची चोटी माउंट एवरेस्ट (8,848.86 मी.), सबसे लंबी नदी नील (अफ्रीका), चौड़ी नदी अमेज़न और विश्व का सबसे बड़ा मरुस्थल सहारा है (भारत में थार मरुस्थल)।',
+    en: '🌏 World Geography Highlights: Earth has 7 continents (Asia largest, Australia smallest) and 5 oceans (Pacific Ocean is largest & deepest). Highest peak: Mount Everest (8,848.86 m); Longest river: Nile; Largest desert: Sahara (India’s largest: Thar).',
+  },
+  {
+    pattern: /(?:नोबेल\s*पुरस्कार|nobel\s*prize|nobel\s*puraskar|अमर्त्य\s*सेन|amartya\s*sen|मदर\s*टेरेसा|mother\s*teresa|कैलाश\s*सत्यार्थी|kailash\s*satyarthi|दादासाहेब\s*फाल्के|dadasaheb\s*phalke|परमवीर\s*चक्र|param\s*vir\s*chakra)/i,
+    hi: '🏅 प्रमुख राष्ट्रीय व अंतर्राष्ट्रीय सम्मान: नोबेल पुरस्कार पाने वाले प्रमुख भारतीय/भारतीय मूल के व्यक्तित्व—रबीन्द्रनाथ टैगोर (1913 साहित्य), सी.वी. रमन (1930 भौतिकी), हरगोबिंद खुराना (1968 चिकित्सा), मदर टेरेसा (1979 शांति), अमर्त्य सेन (1998 अर्थशास्त्र), कैलाश सत्यार्थी (2014 शांति)। भारत में वीरता का सर्वोच्च सम्मान परमवीर चक्र और सिनेमा का सर्वोच्च सम्मान दादासाहेब फाल्के पुरस्कार है।',
+    en: '🏅 Prestigious Awards: Indian Nobel laureates include Rabindranath Tagore (1913), C.V. Raman (1930), Hargobind Khorana (1968), Mother Teresa (1979), Amartya Sen (1998), and Kailash Satyarthi (2014). Param Vir Chakra is India’s highest gallantry award, and Dadasaheb Phalke honors lifetime cinema achievement.',
+  },
+  {
+    pattern: /(?:प्रमुख\s*नदियाँ|भारत\s*की\s*प्रमुख\s*नदियाँ|indian\s*rivers|nadiyan|दक्षिण\s*गंगा|गोदावरी|godavari|नर्मदा|narmada|गंगा\s*की\s*लंबाई|ganga\s*river|गंगोत्री|gangotri|भाखड़ा|bhakra|टिहरी\s*बांध|tehri\s*dam|सरदार\s*सरोवर|hirakud|हीराकुंड)/i,
+    hi: '🌊 भारत की प्रमुख नदियाँ व बांध: गंगा (लंबाई ~2,525 किमी, उद्गम गंगोत्री), ब्रह्मपुत्र, सिंधु, यमुना, नर्मदा (पश्चिम दिशा में बहती है), गोदावरी (दक्षिण भारत की सबसे लंबी नदी — वृद्ध गंगा), कृष्णा व कावेरी। प्रमुख बांध: टिहरी (उत्तराखंड — भारत का सबसे ऊँचा बांध), हीराकुंड (महानदी, ओडिशा — सबसे लंबा), भाखड़ा नांगल (सतलुज) और सरदार सरोवर (नर्मदा)।',
+    en: '🌊 Major Indian Rivers & Dams: Ganga (~2,525 km from Gangotri), Yamuna, Brahmaputra, Narmada (west-flowing), Godavari (longest peninsular river). Key dams: Tehri (tallest in India), Hirakud (longest, Odisha), Bhakra Nangal (Sutlej), Sardar Sarovar (Narmada).',
+  },
 ];
 
 /**
  * Pure-JS comprehensive offline encyclopedia for Indian States/UTs, World Capitals/Currencies,
- * Bihar & Darbhanga GK, Science formulas/SI units/Human body, History/Polity, Tech & Sports.
+ * Bihar & Darbhanga GK, Science formulas/SI units/Human body, History/Polity, Tech, Books & Geography.
  */
 export function matchEncyclopediaKnowledge(
   rawQuery: string,
@@ -312,9 +338,9 @@ export function matchEncyclopediaKnowledge(
     }
   }
 
-  // 2. Indian States & UTs Capitals
+  // 2. Indian States & UTs Capitals (works across Hindi, English, Hinglish, short or "about" phrasing)
   const asksCapitalOrState =
-    /(?:capital|राजधानी|rajdhani|rajdani|state|राज्य|मुख्यमंत्री|जिला|district|के\s+बारे\s+में|about|kahan|कहाँ)/i.test(
+    /(?:capital|राजधानी|rajdhani|rajdani|state|राज्य|मुख्यमंत्री|जिला|district|के\s+बारे\s+में|about|batao|बताओ|kya\s+hai|क्या\s+है|kaha|कहाँ)/i.test(
       combined,
     );
   if (asksCapitalOrState) {
@@ -328,9 +354,9 @@ export function matchEncyclopediaKnowledge(
     }
   }
 
-  // 3. World Countries Capitals & Currencies
+  // 3. World Countries Capitals & Currencies (works across languages and short phrasing)
   const asksCountryInfo =
-    /(?:capital|राजधानी|rajdhani|rajdani|currency|मुद्रा|पैसा|देश|country|about|के\s+बारे\s+में)/i.test(
+    /(?:capital|राजधानी|rajdhani|rajdani|currency|मुद्रा|पैसा|देश|country|about|के\s+बारे\s+में|batao|बताओ|kya\s+hai|क्या\s+है|info)/i.test(
       combined,
     );
   if (asksCountryInfo) {

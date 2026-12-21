@@ -12,6 +12,25 @@ export interface AppUpdateEntry {
 
 export const APP_UPDATE_HISTORY: AppUpdateEntry[] = [
   {
+    updateNumber: 13,
+    version: '2.7.0',
+    date: '2026-12-21',
+    titleHi: 'अपडेट #13 — साफ़ प्राकृतिक पुरुष आवाज़, गहरा वेब व विश्व ज्ञान और हर भाषा-शैली की समझ',
+    titleEn: 'Update #13 — Natural Non-Robotic Male Voice, Deep Web & World Knowledge & Universal Query Comprehension',
+    changesHi: [
+      'एडमिन पैनल और AI ट्रेनिंग अनलॉक को ऐप/PWA में तेज़ और सिंगल-पासवर्ड आधारित बनाया गया (एक बार अनलॉक पर दोनों तुरंत खुलते हैं)।',
+      'AI आवाज़ से रोबोटिक गूँज हटाकर बिल्कुल साफ़, प्राकृतिक इंसान जैसी पुरुष आवाज़ (Natural Studio Male DSP) तैयार की गई।',
+      'वेब डेवलपमेंट (API, Frontend, Backend, SEO, Cookies, Hosting, Git), अंतरिक्ष, RBI/GST, पुरस्कार, नदियाँ व दैनिक विज्ञान का गहरा ज्ञान जोड़ा गया।',
+      'हिंदी, अंग्रेज़ी, हिंग्लिश, शॉर्ट-हैंड और क्षेत्रीय बोलचाल के हर अंदाज़ को समझकर सही उत्तर देने और लाइव वेब खोज को तेज़ किया गया।',
+    ],
+    changesEn: [
+      'Sped up Admin Panel & AI Training single-passcode unlock in installed PWA and shared tabs with instant error clearing.',
+      'Rebuilt Studio Male DSP with monotone phase continuity and consonant guard for crisp, natural non-robotic male human speech.',
+      'Expanded Web architecture (APIs, Frontend/Backend, SEO, Cookies, Hosting, Git), Space, Banking/GST, Awards, Rivers & Daily Science knowledge.',
+      'Upgraded query normalization and live Wikipedia/DuckDuckGo fallback so questions in Hindi, English, Hinglish, shorthand, or regional phrasing work seamlessly.',
+    ],
+  },
+  {
     updateNumber: 12,
     version: '2.6.0',
     date: '2026-12-21',

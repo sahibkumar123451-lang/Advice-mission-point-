@@ -18,10 +18,58 @@ export interface AdminAuthResponse {
   idleTimeoutMs?: number;
   rateLimited?: boolean;
   notConfigured?: boolean;
+  canClaimBootstrap?: boolean;
   attemptsRemaining?: number;
   retryAfterSeconds?: number;
   lockedUntil?: number;
   error?: string;
+}
+
+const ADMIN_TAB_SESSION_KEY = 'acc_admin_tab_session_v1';
+
+export function saveAdminTabSession(proofHash: string, expiresAt?: number): void {
+  if (typeof window === 'undefined' || !proofHash) return;
+  try {
+    sessionStorage.setItem(
+      ADMIN_TAB_SESSION_KEY,
+      JSON.stringify({
+        proofHash,
+        expiresAt: expiresAt || Date.now() + DEFAULT_ADMIN_MAX_TTL_MS,
+      }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadAdminTabSession(): { proofHash: string; expiresAt: number } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(ADMIN_TAB_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { proofHash?: string; expiresAt?: number };
+    if (
+      typeof parsed.proofHash === 'string' &&
+      parsed.proofHash.length >= 16 &&
+      typeof parsed.expiresAt === 'number' &&
+      parsed.expiresAt > Date.now()
+    ) {
+      return { proofHash: parsed.proofHash, expiresAt: parsed.expiresAt };
+    }
+    sessionStorage.removeItem(ADMIN_TAB_SESSION_KEY);
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearAdminTabSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.removeItem(ADMIN_TAB_SESSION_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 const MAX_CLIENT_FAILURES = 5;
@@ -95,11 +143,13 @@ export async function claimAdminPasscodeOnServer(passcode: string): Promise<Admi
       clientFailedCount = 0;
       clientLockedUntil = 0;
       const proofHash = await computeAdminProofHash(clean);
+      const expiresAt = body.expiresAt || Date.now() + DEFAULT_ADMIN_MAX_TTL_MS;
+      saveAdminTabSession(proofHash, expiresAt);
       return {
         ok: true,
         proofHash,
         method: 'passcode',
-        expiresAt: body.expiresAt || Date.now() + DEFAULT_ADMIN_MAX_TTL_MS,
+        expiresAt,
         idleTimeoutMs: body.idleTimeoutMs || DEFAULT_ADMIN_IDLE_TIMEOUT_MS,
       };
     }
@@ -127,6 +177,7 @@ async function postBackendPasscodeLogin(
     error?: string;
     expiresAt?: number;
     idleTimeoutMs?: number;
+    canClaimBootstrap?: boolean;
     attemptsRemaining?: number;
     retryAfterSeconds?: number;
     lockedUntil?: number;
@@ -159,6 +210,7 @@ async function postBackendPasscodeLogin(
       error?: string;
       expiresAt?: number;
       idleTimeoutMs?: number;
+      canClaimBootstrap?: boolean;
       attemptsRemaining?: number;
       retryAfterSeconds?: number;
       lockedUntil?: number;
@@ -196,15 +248,16 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
     };
   }
 
-  // 1. Primary path: verify passcode on trusted backend `/api/admin/login` (with generous mobile timeout + 1 retry)
+  // 1. Primary path: verify passcode on trusted backend `/api/admin/login` (fast 4s timeout, single retry on 502/504)
   let shouldFallbackToCloud = false;
   let backendNotConfigured = false;
+  let backendCanClaim = false;
   let backendNetworkTimedOut = false;
   let backendErrorText = '';
 
-  let attempt = await postBackendPasscodeLogin(clean, 9500);
+  let attempt = await postBackendPasscodeLogin(clean, 4000);
   if (attempt.kind === 'unavailable' || attempt.status === 502 || attempt.status === 504) {
-    attempt = await postBackendPasscodeLogin(clean, 9500);
+    attempt = await postBackendPasscodeLogin(clean, 3500);
   }
 
   if (attempt.kind === 'json' && attempt.body) {
@@ -215,11 +268,13 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
       clientFailedCount = 0;
       clientLockedUntil = 0;
       const proofHash = await computeAdminProofHash(clean);
+      const expiresAt = body.expiresAt || Date.now() + DEFAULT_ADMIN_MAX_TTL_MS;
+      saveAdminTabSession(proofHash, expiresAt);
       return {
         ok: true,
         proofHash,
         method: 'passcode',
-        expiresAt: body.expiresAt || Date.now() + DEFAULT_ADMIN_MAX_TTL_MS,
+        expiresAt,
         idleTimeoutMs: body.idleTimeoutMs || DEFAULT_ADMIN_IDLE_TIMEOUT_MS,
       };
     }
@@ -237,7 +292,8 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
 
     if (status === 503 || body.code === 'PASSCODE_NOT_CONFIGURED') {
       backendNotConfigured = true;
-      shouldFallbackToCloud = true;
+      backendCanClaim = Boolean(body.canClaimBootstrap);
+      shouldFallbackToCloud = !backendCanClaim;
     } else if (status === 404 || status === 405 || status === 502 || status === 504) {
       backendNetworkTimedOut = true;
       shouldFallbackToCloud = true;
@@ -251,18 +307,20 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
     shouldFallbackToCloud = true;
   }
 
-  // 2. Fallback to Cloud Firestore check only when backend endpoint is unavailable/unconfigured
+  // 2. Fallback to Cloud Firestore check when backend is offline/unavailable or non-bootstrap 503
   let cloudRes: { ok: boolean; proofHash?: string; error?: string } | null = null;
   if (shouldFallbackToCloud) {
     cloudRes = await verifyAdminPasscodeInCloud(clean);
     if (cloudRes.ok && cloudRes.proofHash) {
       clientFailedCount = 0;
       clientLockedUntil = 0;
+      const expiresAt = Date.now() + DEFAULT_ADMIN_MAX_TTL_MS;
+      saveAdminTabSession(cloudRes.proofHash, expiresAt);
       return {
         ok: true,
         proofHash: cloudRes.proofHash,
         method: 'passcode',
-        expiresAt: Date.now() + DEFAULT_ADMIN_MAX_TTL_MS,
+        expiresAt,
         idleTimeoutMs: DEFAULT_ADMIN_IDLE_TIMEOUT_MS,
       };
     }
@@ -272,6 +330,7 @@ export async function loginAdminWithPasscode(passcode: string): Promise<AdminAut
     return {
       ok: false,
       notConfigured: true,
+      canClaimBootstrap: backendCanClaim,
       error:
         'Server ADMIN_PASSCODE is not configured on this host yet, and cloud passcode did not match.',
     };
@@ -425,6 +484,7 @@ export async function refreshBackendAdminSession(): Promise<{
 }
 
 export async function logoutAdminBackendSession(): Promise<void> {
+  clearAdminTabSession();
   try {
     await fetch('/api/admin/logout', {
       method: 'POST',

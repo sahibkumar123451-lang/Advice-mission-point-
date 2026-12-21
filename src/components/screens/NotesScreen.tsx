@@ -148,16 +148,16 @@ export function NotesScreen({
           </div>
         </header>
 
-        {/* 1. Main Menu View: 4 Boxes with Smooth Moving Border Beam */}
+        {/* 1. Main Menu View: 4 Clean Cards */}
         {subView === 'menu' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
             {/* PDF Notes */}
             <button
               type="button"
               onClick={() => setSubView('pdf')}
-              className="acc-card-beam rounded-3xl text-left cursor-pointer shadow-lg group"
+              className="rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] overflow-hidden text-left cursor-pointer shadow-lg group"
             >
-              <div className="p-6 rounded-[22.5px] bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
+              <div className="p-6 bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
                 <div className="w-14 h-14 rounded-2xl bg-teal-600/20 border border-teal-500/40 flex items-center justify-center text-teal-400 shrink-0 group-hover:scale-110 transition-transform">
                   <FileText className="w-7 h-7" />
                 </div>
@@ -172,9 +172,9 @@ export function NotesScreen({
             <button
               type="button"
               onClick={() => setSubView('photo')}
-              className="acc-card-beam rounded-3xl text-left cursor-pointer shadow-lg group"
+              className="rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] overflow-hidden text-left cursor-pointer shadow-lg group"
             >
-              <div className="p-6 rounded-[22.5px] bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
+              <div className="p-6 bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
                 <div className="w-14 h-14 rounded-2xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-[#38BDF8] shrink-0 group-hover:scale-110 transition-transform">
                   <ImageIcon className="w-7 h-7" />
                 </div>
@@ -189,9 +189,9 @@ export function NotesScreen({
             <button
               type="button"
               onClick={() => setSubView('mynotes')}
-              className="acc-card-beam rounded-3xl text-left cursor-pointer shadow-lg group"
+              className="rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] overflow-hidden text-left cursor-pointer shadow-lg group"
             >
-              <div className="p-6 rounded-[22.5px] bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
+              <div className="p-6 bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
                 <div className="w-14 h-14 rounded-2xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shrink-0 group-hover:scale-110 transition-transform">
                   <PenLine className="w-7 h-7" />
                 </div>
@@ -206,9 +206,9 @@ export function NotesScreen({
             <button
               type="button"
               onClick={onCreateNewSelfNote}
-              className="acc-card-beam rounded-3xl text-left cursor-pointer shadow-lg group"
+              className="rounded-3xl border border-[var(--acc-border)] bg-[var(--acc-card)] overflow-hidden text-left cursor-pointer shadow-lg group"
             >
-              <div className="p-6 rounded-[22.5px] bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
+              <div className="p-6 bg-[var(--acc-card)] group-hover:bg-[var(--acc-secondary)] transition-colors flex items-center gap-5">
                 <div className="w-14 h-14 rounded-2xl bg-amber-600/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0 group-hover:scale-110 transition-transform">
                   <Plus className="w-7 h-7" />
                 </div>

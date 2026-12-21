@@ -324,8 +324,8 @@ export function AiTrainingModePanel({
         onAdminAuthenticated(res.proofHash);
       } else {
         if (res.notConfigured) {
-          const st = await checkAdminBackendStatus();
-          if (st.canClaimBootstrap) {
+          const shouldClaim = res.canClaimBootstrap || (await checkAdminBackendStatus()).canClaimBootstrap;
+          if (shouldClaim) {
             const claimed = await claimAdminPasscodeOnServer(clean);
             if (claimed.ok && claimed.proofHash) {
               setCanClaimServerBootstrap(false);
@@ -1194,7 +1194,10 @@ export function AiTrainingModePanel({
                   type={showPasscode ? 'text' : 'password'}
                   value={passcode}
                   disabled={lockSecondsLeft > 0}
-                  onChange={(e) => setPasscode(e.target.value)}
+                  onChange={(e) => {
+                    setPasscode(e.target.value);
+                    if (authError) setAuthError('');
+                  }}
                   placeholder={isHindi ? 'एडमिन पासवर्ड डालें' : 'Enter Admin Password'}
                   autoComplete="off"
                   autoCapitalize="none"

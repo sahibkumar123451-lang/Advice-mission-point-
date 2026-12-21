@@ -312,9 +312,9 @@ export function SettingsScreen({
         </div>
       </header>
 
-      {/* Top Student Profile Summary Strip with Moving Light Strip */}
-      <section className="acc-card-beam rounded-2xl shadow-lg">
-      <div className="rounded-[14.5px] bg-[var(--acc-card)] p-4 sm:p-5">
+      {/* Top Student Profile Summary Strip */}
+      <section className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] shadow-lg overflow-hidden">
+      <div className="bg-[var(--acc-card)] p-4 sm:p-5">
         {student ? (
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
@@ -389,8 +389,8 @@ export function SettingsScreen({
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--acc-muted)] px-1">
           {isHindi ? 'Self Note (मेरी कॉपी)' : 'Self Note'}
         </h2>
-        <section className="acc-card-beam rounded-2xl shadow-sm">
-        <div className="rounded-[14.5px] bg-[var(--acc-card)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <section className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] shadow-sm overflow-hidden">
+        <div className="bg-[var(--acc-card)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-400 flex items-center justify-center shrink-0">
               <PenLine className="w-5 h-5" aria-hidden="true" />
@@ -448,8 +448,8 @@ export function SettingsScreen({
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--acc-muted)] px-1">
           {isHindi ? 'पसंद और दिखावट' : 'Preferences'}
         </h2>
-        <section className="acc-card-beam rounded-2xl shadow-sm">
-        <div className="rounded-[14.5px] bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
+        <section className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] shadow-sm overflow-hidden">
+        <div className="bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
           {/* Theme Segmented Control */}
           <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
@@ -590,8 +590,8 @@ export function SettingsScreen({
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--acc-muted)] px-1">
           {isHindi ? 'ऑफ़लाइन नोट्स, अनुमतियाँ और ऐप' : 'Offline Notes, Permissions & App'}
         </h2>
-        <section className="acc-card-beam rounded-2xl shadow-sm">
-        <div className="rounded-[14.5px] bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
+        <section className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] shadow-sm overflow-hidden">
+        <div className="bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
           {/* Network & Sync */}
           <div className="p-4 sm:p-5 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -776,8 +776,8 @@ export function SettingsScreen({
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--acc-muted)] px-1">
           {isHindi ? 'संस्थान, शेयर और प्रबंधन' : 'Coaching, Share & Management'}
         </h2>
-        <section className="acc-card-beam rounded-2xl shadow-sm">
-        <div className="rounded-[14.5px] bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
+        <section className="rounded-2xl border border-[var(--acc-border)] bg-[var(--acc-card)] shadow-sm overflow-hidden">
+        <div className="bg-[var(--acc-card)] divide-y divide-[var(--acc-border)] overflow-hidden">
           {/* Coaching Info */}
           <div className="p-4 sm:p-5 flex items-start gap-3">
             <Building2 className="w-4 h-4 text-[var(--acc-accent)] mt-0.5 shrink-0" aria-hidden="true" />

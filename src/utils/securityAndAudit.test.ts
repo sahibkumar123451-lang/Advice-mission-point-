@@ -86,18 +86,18 @@ test('adminAuth rejects unset ADMIN_PASSCODE with 503 and zero hardcoded fallbac
 test('adminAuth normalizes NFC/whitespace and verifies scrypt claimed passcodes safely', async () => {
   resetAdminRateLimitsForTests();
   const prevPass = process.env.ADMIN_PASSCODE;
-  process.env.ADMIN_PASSCODE = '  hariomkumar@000  ';
+  process.env.ADMIN_PASSCODE = '  hariomyadav@000  ';
 
   try {
     const envOk = await authenticateAdminLogin({
       clientKey: '198.51.100.21',
       isHttps: false,
-      passcode: 'hariomkumar@000',
+      passcode: 'hariomyadav@000',
     });
     assert.equal(envOk.status, 200);
     assert.equal(envOk.ok, true);
 
-    const record = hashAdminPasscodeScrypt('hariomkumar@000');
+    const record = hashAdminPasscodeScrypt('hariomyadav@000');
     assert.ok(record.salt.length === 32);
     assert.ok(record.hash.length === 64);
 
@@ -113,7 +113,7 @@ test('adminAuth normalizes NFC/whitespace and verifies scrypt claimed passcodes 
     const okClaim = verifyClaimedAdminPasscodeLogin({
       clientKey: '198.51.100.22',
       isHttps: true,
-      passcode: ' hariomkumar@000 ',
+      passcode: ' hariomyadav@000 ',
       record,
     });
     assert.equal(okClaim.status, 200);

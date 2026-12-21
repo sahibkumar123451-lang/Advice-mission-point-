@@ -97,7 +97,34 @@ export function normalizeQueryText(input: string): string {
     .replace(/\bhari\s+om\b/g, 'hariom')
     .replace(/\bfee+s+\b|\bfess+\b|\bfis+\b|\bphiss?\b/g, 'fees')
     .replace(/\btim+i?ng+s?\b|\btyming\b|\btimng\b/g, 'timing')
-    .replace(/\badm+is+i?o+n\b|\badmison\b|\badmishn\b/g, 'admission')
+    .replace(/\badm+is+i?o+n\b|\badmison\b|\badmishn\b|\bnamankan\b/g, 'admission')
+    .replace(/\bwht\b|\bwot\b/g, 'what')
+    .replace(/\bhw\b/g, 'how')
+    .replace(/\bwhr\b|\bkha\b|\bkathe\b|\bkidhar\b/g, 'kaha')
+    .replace(/\bkn\b|\bkon\b|\bkone\b/g, 'kaun')
+    .replace(/\bbtao\b|\btawo\b|\bbatawa\b|\bbujhao\b|\bsmjhao\b/g, 'batao')
+    .replace(/\bmtlb\b/g, 'matlab')
+    .replace(/\bktna\b|\bketna\b/g, 'kitna')
+    .replace(/\bktne\b/g, 'kitne')
+    .replace(/\bktni\b/g, 'kitni')
+    .replace(/\bkyu\b|\bkahe\b|\bkye\b/g, 'kyon')
+    .replace(/\bka\s+hot\s*ba\b|\bkaisen\s+ba\b|\bka\s+ba\b/g, 'kya hai')
+    .replace(/\bkaise\s+hola\b/g, 'kaise hota hai')
+    .replace(/\bhot\s*ba\b|\bhola\b|\bbanela\b|\bhavela\b/g, 'hota hai')
+    .replace(/\bkaam\s+karela\b|\bkam\s+karela\b/g, 'kaam karta hai')
+    .replace(/\bkhulela\b/g, 'khulta hai')
+    .replace(/\bkrta\b/g, 'karta')
+    .replace(/\bkrti\b/g, 'karti')
+    .replace(/\bkrte\b/g, 'karte')
+    .replace(/\b(kaun|kya|kitna|kitne|kitni|kaha|kahan|kab|kyon)\s+h\b/g, '$1 hai')
+    .replace(/\bh$/g, 'hai')
+    .replace(/\bweb\s*site\b/g, 'website')
+    .replace(/\bclr\b/g, 'colour')
+    .replace(/\bflwr\b/g, 'flower')
+    .replace(/\bpradhan\s*mantri\b/g, 'pradhanmantri')
+    .replace(/\bmukhya\s*mantri\b/g, 'mukhyamantri')
+    .replace(/\brashtra\s*pati\b/g, 'rashtrapati')
+    .replace(/\braj\s*dhani\b|\brajdani\b/g, 'rajdhani')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -455,12 +482,12 @@ export function matchGeneralKnowledge(
 
   const gkEntries: Array<{ test: RegExp; hi: string; en: string }> = [
     {
-      test: /(bharat ka pradhanmantri|bharat ke pradhanmantri|india prime minister|prime minister of india|pm of india|भारत का प्रधानमंत्री|भारत के प्रधानमंत्री|प्रधानमंत्री कौन|प्रधानमंत्री का नाम)/,
+      test: /(bharat ka pradhanmantri|bharat ke pradhanmantri|pradhanmantri kaun|india prime minister|prime minister of india|pm of india|pm kaun|भारत का प्रधानमंत्री|भारत के प्रधानमंत्री|प्रधानमंत्री कौन|प्रधानमंत्री का नाम)/,
       hi: 'जी, भारत के माननीय प्रधानमंत्री श्री नरेन्द्र मोदी जी हैं।',
       en: 'The Prime Minister of India is Shri Narendra Modi.',
     },
     {
-      test: /(bharat ka rashtrapati|bharat ke rashtrapati|president of india|भारत का राष्ट्रपति|भारत के राष्ट्रपति|राष्ट्रपति कौन)/,
+      test: /(bharat ka rashtrapati|bharat ke rashtrapati|rashtrapati kaun|president of india|भारत का राष्ट्रपति|भारत के राष्ट्रपति|राष्ट्रपति कौन)/,
       hi: 'जी, भारत की माननीय राष्ट्रपति श्रीमती द्रौपदी मुर्मू जी हैं।',
       en: 'The President of India is Smt. Droupadi Murmu.',
     },
@@ -470,7 +497,7 @@ export function matchGeneralKnowledge(
       en: 'The capital of India is New Delhi.',
     },
     {
-      test: /(bihar ka mukhyamantri|bihar ke mukhyamantri|chief minister of bihar|cm of bihar|बिहार का मुख्यमंत्री|बिहार के मुख्यमंत्री|मुख्यमंत्री कौन)/,
+      test: /(bihar ka mukhyamantri|bihar ke mukhyamantri|mukhyamantri kaun|chief minister of bihar|cm of bihar|बिहार का मुख्यमंत्री|बिहार के मुख्यमंत्री|मुख्यमंत्री कौन)/,
       hi: 'जी, बिहार के माननीय मुख्यमंत्री श्री नीतीश कुमार जी हैं।',
       en: 'The Chief Minister of Bihar is Shri Nitish Kumar.',
     },
@@ -1338,7 +1365,7 @@ export function searchKnowledgeBaseFast(
         /(hariom|developer|kisne banayi|kisne banaya|who made|who built|first student|pehla student|387|commerce|2028)/.test(
           norm,
         ) ||
-        (/(matric|10th|मैट्रिक)/.test(norm) && /(marks|number|result|kitne|अंक|नंबर)/.test(norm))
+        (/(matric|10th|मैट्रिक)/.test(norm) && /(marks|number|result|kitne|kitna|अंक|नंबर)/.test(norm))
       ) {
         score += 22;
       }
@@ -1359,7 +1386,7 @@ export function searchKnowledgeBaseFast(
       }
     }
     if (item.id === 'fees_and_admission') {
-      if (/(fee|fees|admission|batch|timing|time|schedule|shulk|फीस|प्रवेश|एडमिशन|बैच|समय)/.test(norm)) {
+      if (/(fee|fees|admission|batch|timing|time|schedule|shulk|namankan|फीस|प्रवेश|एडमिशन|नामांकन|बैच|समय)/.test(norm)) {
         score += 18;
       }
     }
