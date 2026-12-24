@@ -15,7 +15,7 @@ export const TRANSLATIONS = {
   en: {
     brandName: 'Advice Coaching Classes',
     brandShort: 'Advice Coaching Classes',
-    tagline: 'To Struggle, Take Success',
+    tagline: 'TO Struggle, Take Success',
     nav: {
       home: 'Home',
       notes: 'Notes',
@@ -46,12 +46,12 @@ export const TRANSLATIONS = {
       subjectFocusLabel: 'Primary Subject',
       subjectFocusValue: 'Class 12 English',
       locationLabel: 'Location',
-      locationValue: 'Ramauli, Darbhanga',
+      locationValue: 'Ramauli, Darbhanga, Bihar',
       experienceLabel: 'Experience',
       experienceValue: '8 Years',
       teacherSectionTitle: 'Meet Your Mentor',
       teacherName: 'Surendra Sir',
-      teacherQualifications: 'M.A. (P.S.), ITI, CITS (Electrician)',
+      teacherQualifications: 'M.A., ITI, CITS Electrician',
       teacherExperience: '8 Years of Teaching Experience',
       teacherDefaultBio:
         'Dedicated academic mentorship helping Class 6 to Class 12 students build strong English grammar, literature comprehension, and exam confidence.',
@@ -215,7 +215,7 @@ export const TRANSLATIONS = {
   hi: {
     brandName: 'एडवाइस कोचिंग क्लासेस',
     brandShort: 'एडवाइस कोचिंग क्लासेस',
-    tagline: 'To Struggle, Take Success',
+    tagline: 'TO Struggle, Take Success',
     nav: {
       home: 'होम',
       notes: 'नोट्स',
@@ -251,7 +251,7 @@ export const TRANSLATIONS = {
       experienceValue: '8 वर्ष',
       teacherSectionTitle: 'शिक्षक परिचय',
       teacherName: 'सुरेन्द्र सर',
-      teacherQualifications: 'M.A. (P.S.), ITI, CITS (Electrician)',
+      teacherQualifications: 'M.A., ITI, CITS Electrician',
       teacherExperience: '8 वर्षों का शिक्षण अनुभव',
       teacherDefaultBio:
         'कक्षा 6 से 12 के विद्यार्थियों को अंग्रेज़ी व्याकरण, साहित्य की गहरी समझ और परीक्षा के लिए आत्मविश्वास दिलाने हेतु समर्पित शिक्षण।',

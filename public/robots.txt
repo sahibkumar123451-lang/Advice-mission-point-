@@ -1,4 +1,6 @@
 User-agent: *
 Allow: /
+Disallow: /api/
 
-Sitemap: https://advice-mission-point.vercel.app/sitemap.xml
+Sitemap: https://advicecoachingclasses.vercel.app/sitemap.xml
+

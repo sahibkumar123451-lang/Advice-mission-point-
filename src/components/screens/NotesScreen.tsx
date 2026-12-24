@@ -510,13 +510,13 @@ export function NotesScreen({
         }}
       />
 
-      {/* Footer: Developed by Hariom Kumar */}
+      {/* Footer: Created by Hariom Kumar */}
       <footer className="mt-12 border-t border-[var(--acc-border)] bg-[var(--acc-footer)] py-6 text-center space-y-1.5">
         <p className="font-display text-sm font-bold text-[var(--acc-text)] tracking-tight">
           Advice Coaching Classes
         </p>
         <p className="text-xs text-[var(--acc-muted)] font-medium">
-          Developed by <span className="text-[#38BDF8] font-semibold">Hariom Kumar</span>
+          Created by <span className="text-[#38BDF8] font-semibold">Hariom Kumar</span> · Website Developer
         </p>
       </footer>
     </div>

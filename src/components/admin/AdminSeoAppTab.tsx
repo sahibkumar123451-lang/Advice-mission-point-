@@ -152,7 +152,7 @@ export function AdminSeoAppTab({
               type="url"
               value={form.canonicalUrl}
               onChange={(e) => setForm((p) => ({ ...p, canonicalUrl: e.target.value }))}
-              placeholder="https://advicecoachingclasses.example"
+              placeholder="https://advicecoachingclasses.vercel.app/"
               className={INPUT_CLASS}
             />
           </div>

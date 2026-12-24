@@ -308,7 +308,7 @@ export function HomeScreen({
                       src={photo.mediaUrl}
                       alt="Coaching Photo"
                       className="w-full h-full object-cover"
-                      fallbackLabel="Advice Coaching"
+                      fallbackLabel="Advice Coaching Classes"
                     />
                   </div>
                 </div>
@@ -318,13 +318,13 @@ export function HomeScreen({
         )}
       </div>
 
-      {/* Footer: Advice Coaching Classes & Developed by Hariom Kumar */}
+      {/* Footer: Advice Coaching Classes & Created by Hariom Kumar */}
       <footer className="mt-8 border-t border-[var(--acc-border)] bg-[var(--acc-footer)] py-5 text-center space-y-1">
         <p className="font-display text-xs sm:text-sm font-bold text-[var(--acc-text)] tracking-tight">
           Advice Coaching Classes
         </p>
         <p className="text-[11px] text-[var(--acc-muted)] font-medium">
-          Developed by <span className="text-[var(--acc-accent)] font-semibold">Hariom Kumar</span>
+          Created by <span className="text-[var(--acc-accent)] font-semibold">Hariom Kumar</span> · Website Developer
         </p>
       </footer>
     </div>

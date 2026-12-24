@@ -344,6 +344,16 @@ export function ContactScreen({
         </div>
         </div>
       </div>
+
+      {/* Footer: Advice Coaching Classes & Created by Hariom Kumar */}
+      <footer className="mt-8 border-t border-[var(--acc-border)] bg-[var(--acc-footer)] rounded-2xl py-5 text-center space-y-1">
+        <p className="font-display text-xs sm:text-sm font-bold text-[var(--acc-text)] tracking-tight">
+          Advice Coaching Classes
+        </p>
+        <p className="text-[11px] text-[var(--acc-muted)] font-medium">
+          Created by <span className="text-[var(--acc-accent)] font-semibold">Hariom Kumar</span> · Website Developer
+        </p>
+      </footer>
     </div>
   );
 }

@@ -758,8 +758,8 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
       const addr = getVerifiedAddress(siteData);
       const addrHi = toPureHindiAddress(addr);
       const teacherName = siteData?.teacher?.name?.trim() || 'Surendra Sir';
-      const classes = siteData?.coaching?.classesRangeText?.trim() || 'Class 6 to Class 12';
-      const tagline = siteData?.coaching?.tagline?.trim() || 'TO STRUGGLE, TAKE SUCCESS.';
+      const classes = siteData?.coaching?.classesRangeText?.trim() || 'Class 6 to 12';
+      const tagline = siteData?.coaching?.tagline?.trim() || 'TO Struggle, Take Success';
 
       if (lang === 'en') {
         return {
@@ -795,12 +795,12 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
       'सुरेंद्र', 'सर', 'शिक्षक', 'संचालक', 'योग्यता', 'अनुभव', 'डिग्री',
     ],
     semanticSummary:
-      'Surendra Sir is the founder and teacher of Advice Coaching Classes with M.A. (Political Science), ITI, CITS (Electrician) qualifications and 8 years of teaching experience.',
+      'Surendra Sir is the founder and teacher of Advice Coaching Classes with M.A., ITI, CITS Electrician qualifications and 8 Years of teaching experience.',
     buildAnswer: (lang, queryNorm, siteData) => {
       const quals =
-        siteData?.teacher?.qualifications?.trim() || 'M.A. (Political Science), ITI, CITS (Electrician)';
+        siteData?.teacher?.qualifications?.trim() || 'M.A., ITI, CITS Electrician';
       const qualsHi = toPureHindiQuals(quals);
-      const exp = siteData?.teacher?.experience?.trim() || '8 years';
+      const exp = siteData?.teacher?.experience?.trim() || '8 Years';
       const expHi = exp.replace(/years?/i, 'वर्ष').replace(/yrs?/i, 'वर्ष');
 
       const askingQual = /(qualification|degree|padhai|yogyata|योग्यता|डिग्री|पढ़े)/.test(queryNorm);
@@ -1164,9 +1164,9 @@ export const KNOWLEDGE_BASE_ITEMS: KnowledgeItem[] = [
       'motto', 'tagline', 'vision', 'struggle', 'success', 'dhyey',
       'ध्येय', 'मोटो', 'टैगलाइन', 'संघर्ष', 'सफलता',
     ],
-    semanticSummary: 'The motto of Advice Coaching Classes is TO STRUGGLE, TAKE SUCCESS.',
+    semanticSummary: 'The motto of Advice Coaching Classes is TO Struggle, Take Success.',
     buildAnswer: (lang, _queryNorm, siteData) => {
-      const motto = siteData?.coaching?.tagline?.trim() || 'TO STRUGGLE, TAKE SUCCESS.';
+      const motto = siteData?.coaching?.tagline?.trim() || 'TO Struggle, Take Success';
       return {
         text:
           lang === 'en'

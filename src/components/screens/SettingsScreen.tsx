@@ -1067,7 +1067,7 @@ export function SettingsScreen({
 
       {/* Attribution Footer */}
       <footer className="pt-4 pb-2 text-center border-t border-[var(--acc-border)]">
-        <p className="text-xs font-medium text-[var(--acc-footer)]">Developed by Hariom Kumar</p>
+        <p className="text-xs font-medium text-[var(--acc-footer)]">Created by Hariom Kumar · Website Developer</p>
       </footer>
     </div>
   );

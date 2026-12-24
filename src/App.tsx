@@ -160,15 +160,19 @@ export default function App() {
     }
     if (cfg.ogTitle) {
       upsertMetaTag('property', 'og:title', cfg.ogTitle);
+      upsertMetaTag('name', 'twitter:title', cfg.ogTitle);
     }
     if (cfg.ogDescription) {
       upsertMetaTag('property', 'og:description', cfg.ogDescription);
+      upsertMetaTag('name', 'twitter:description', cfg.ogDescription);
     }
     if (cfg.ogImageUrl) {
       upsertMetaTag('property', 'og:image', cfg.ogImageUrl);
+      upsertMetaTag('name', 'twitter:image', cfg.ogImageUrl);
     }
     if (cfg.canonicalUrl) {
       upsertLinkTag('canonical', cfg.canonicalUrl);
+      upsertMetaTag('property', 'og:url', cfg.canonicalUrl);
     }
     if (cfg.faviconUrl) {
       upsertLinkTag('icon', cfg.faviconUrl);

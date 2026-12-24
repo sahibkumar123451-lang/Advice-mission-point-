@@ -29,7 +29,7 @@ export default defineConfig(() => {
           name: 'Advice Coaching Classes',
           short_name: 'Advice Coaching Classes',
           description:
-            'Official coaching PWA for Advice Coaching Classes in Ramauli, Darbhanga, Bihar — TO STRUGGLE, TAKE SUCCESS.',
+            'Advice Coaching Classes by Surendra Sir in Ramauli, Darbhanga, Bihar. Class 6 to 12 English coaching, notes, videos & PDFs. TO Struggle, Take Success. Created by Hariom Kumar.',
           theme_color: '#071426',
           background_color: '#071426',
           display: 'standalone',

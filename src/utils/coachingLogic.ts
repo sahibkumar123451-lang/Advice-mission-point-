@@ -690,7 +690,39 @@ export function normalizeSiteBrandData(data: SiteData): SiteData {
       description: replaceLegacyCoachingBrand(upd.description),
     })),
     publicFeedbacks: (data.publicFeedbacks || []).filter((f) => f.approvedForPublic === true),
-    ...(data.appConfig ? { appConfig: { ...data.appConfig } } : {}),
+    ...(data.appConfig
+      ? {
+          appConfig: {
+            ...data.appConfig,
+            canonicalUrl:
+              data.appConfig.canonicalUrl &&
+              /^https?:\/\/[a-z0-9-]+\.vercel\.app/i.test(data.appConfig.canonicalUrl) &&
+              !/^https?:\/\/advicecoachingclasses\.vercel\.app/i.test(data.appConfig.canonicalUrl)
+                ? 'https://advicecoachingclasses.vercel.app/'
+                : data.appConfig.canonicalUrl,
+            ogImageUrl:
+              data.appConfig.ogImageUrl &&
+              /^https?:\/\/[a-z0-9-]+\.vercel\.app/i.test(data.appConfig.ogImageUrl) &&
+              !/^https?:\/\/advicecoachingclasses\.vercel\.app/i.test(data.appConfig.ogImageUrl)
+                ? 'https://advicecoachingclasses.vercel.app/logo.png'
+                : data.appConfig.ogImageUrl,
+            robotsTxt:
+              typeof data.appConfig.robotsTxt === 'string'
+                ? data.appConfig.robotsTxt.replace(
+                    /https?:\/\/(?!advicecoachingclasses\.vercel\.app)[a-z0-9-]+\.vercel\.app/gi,
+                    'https://advicecoachingclasses.vercel.app',
+                  )
+                : data.appConfig.robotsTxt,
+            sitemapXml:
+              typeof data.appConfig.sitemapXml === 'string'
+                ? data.appConfig.sitemapXml.replace(
+                    /https?:\/\/(?!advicecoachingclasses\.vercel\.app)[a-z0-9-]+\.vercel\.app/gi,
+                    'https://advicecoachingclasses.vercel.app',
+                  )
+                : data.appConfig.sitemapXml,
+          },
+        }
+      : {}),
   };
 }
 

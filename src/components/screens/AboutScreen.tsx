@@ -92,7 +92,7 @@ export function AboutScreen({ siteData, onBack }: AboutScreenProps) {
     },
     {
       id: 'meet_developer' as AboutSectionKey,
-      title: 'About Developer',
+      title: 'Website Developer',
       subtitle: 'Hariom Kumar (First Student)',
       icon: Award,
       color: 'from-cyan-600/20 to-cyan-900/20 text-cyan-400',
@@ -100,7 +100,7 @@ export function AboutScreen({ siteData, onBack }: AboutScreenProps) {
     {
       id: 'our_motto' as AboutSectionKey,
       title: 'Our Motto',
-      subtitle: 'To Struggle, Take Success',
+      subtitle: 'TO Struggle, Take Success',
       icon: Sparkles,
       color: 'from-purple-600/20 to-purple-900/20 text-purple-400',
     },
@@ -392,7 +392,7 @@ export function AboutScreen({ siteData, onBack }: AboutScreenProps) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                   <div className="p-3.5 rounded-xl bg-[var(--acc-secondary)] border border-[var(--acc-border)]">
                     <span className="text-[11px] text-[var(--acc-muted)] block uppercase">Qualifications</span>
-                    <span className="font-semibold text-[var(--acc-text)] text-sm">M.A., ITI, CITS (Electrician)</span>
+                    <span className="font-semibold text-[var(--acc-text)] text-sm">M.A., ITI, CITS Electrician</span>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-[var(--acc-secondary)] border border-[var(--acc-border)]">
@@ -622,16 +622,22 @@ export function AboutScreen({ siteData, onBack }: AboutScreenProps) {
 
       </div>
 
-      {/* Footer: Developed by Hariom Kumar */}
+      {/* Footer: Created by Hariom Kumar */}
       <footer className="mt-12 border-t border-[var(--acc-border)] bg-[var(--acc-footer)] py-6 text-center space-y-2">
         <p className="font-display text-sm font-bold text-[var(--acc-text)] tracking-tight">
           Advice Coaching Classes
         </p>
         <p className="text-xs text-[var(--acc-muted)] font-medium">
-          Website Developed by <span className="text-[#38BDF8] font-bold">Hariom Kumar</span> (First Student of Surendra Sir · Class 11th Commerce, BSEB · 387 Marks in Matric)
+          Created by <span className="text-[#38BDF8] font-bold">Hariom Kumar</span> — Website Developer (First Student of Surendra Sir · Class 11th Commerce, BSEB · 387 Marks in Matric)
         </p>
         <p className="text-[11px] text-slate-500">
-          Ramauli, Darbhanga, Bihar · Official Advice Coaching Classes Platform
+          Ramauli, Darbhanga, Bihar ·{' '}
+          <a
+            href="https://advicecoachingclasses.vercel.app/"
+            className="text-sky-400 hover:underline"
+          >
+            advicecoachingclasses.vercel.app
+          </a>
         </p>
       </footer>
     </div>
